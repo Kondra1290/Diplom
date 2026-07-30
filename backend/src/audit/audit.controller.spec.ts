@@ -5,11 +5,13 @@ import { CertificateRevocationService } from '../auth/certificate-revocation.ser
 import { LdapService } from '../ldap/ldap.service';
 import { AuditController } from './audit.controller';
 import { AuditService } from './audit.service';
+import { AuditQueryDto } from './dto/audit-query.dto';
 
 describe('AuditController', () => {
   let controller: AuditController;
   const auditService = {
     findRecent: jest.fn(),
+    exportCsv: jest.fn(),
   };
   const ldapService = {
     findIdentity: jest.fn(),
@@ -53,10 +55,12 @@ describe('AuditController', () => {
     });
     auditService.findRecent.mockResolvedValue([{ id: '1' }]);
 
-    await expect(controller.list('admin', { limit: 25 })).resolves.toEqual([
+    const query = Object.assign(new AuditQueryDto(), { limit: 25 });
+
+    await expect(controller.list('admin', query)).resolves.toEqual([
       { id: '1' },
     ]);
-    expect(auditService.findRecent).toHaveBeenCalledWith(25);
+    expect(auditService.findRecent).toHaveBeenCalledWith(query);
   });
 
   it('rejects a non-administrator', async () => {
@@ -67,7 +71,7 @@ describe('AuditController', () => {
     });
 
     await expect(
-      controller.list('ivanov', { limit: 50 }),
+      controller.list('ivanov', new AuditQueryDto()),
     ).rejects.toBeInstanceOf(ForbiddenException);
     expect(auditService.findRecent).not.toHaveBeenCalled();
   });

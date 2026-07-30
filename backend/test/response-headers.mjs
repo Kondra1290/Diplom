@@ -61,6 +61,16 @@ assert(
   response.headers['x-frame-options'] === 'DENY',
   'X-Frame-Options is not DENY',
 );
+assert(
+  response.headers['content-security-policy']?.includes(
+    "default-src 'none'",
+  ),
+  'Content-Security-Policy does not deny content by default',
+);
+assert(
+  response.headers['strict-transport-security'] === 'max-age=31536000',
+  'Strict-Transport-Security is missing or invalid',
+);
 
 console.log(
   JSON.stringify(
@@ -71,6 +81,9 @@ console.log(
         cacheControl: response.headers['cache-control'],
         contentTypeOptions: response.headers['x-content-type-options'],
         frameOptions: response.headers['x-frame-options'],
+        contentSecurityPolicy: response.headers['content-security-policy'],
+        strictTransportSecurity:
+          response.headers['strict-transport-security'],
         referrerPolicy: response.headers['referrer-policy'],
         permissionsPolicy: response.headers['permissions-policy'],
       },

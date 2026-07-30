@@ -2,6 +2,7 @@ import {
   Controller,
   ForbiddenException,
   Get,
+  Header,
   Query,
   UseGuards,
 } from '@nestjs/common';
@@ -20,11 +21,29 @@ export class AuditController {
     private readonly ldapService: LdapService,
   ) {}
 
+  @Get('export')
+  @Header('Content-Type', 'text/csv; charset=utf-8')
+  @Header('Content-Disposition', 'attachment; filename="audit.csv"')
+  async export(
+    @ClientIdentity() clientIdentity: string,
+    @Query() query: AuditQueryDto,
+  ): Promise<string> {
+    await this.requireAdministrator(clientIdentity);
+
+    return this.auditService.exportCsv(query);
+  }
+
   @Get()
   async list(
     @ClientIdentity() clientIdentity: string,
     @Query() query: AuditQueryDto,
   ) {
+    await this.requireAdministrator(clientIdentity);
+
+    return this.auditService.findRecent(query);
+  }
+
+  private async requireAdministrator(clientIdentity: string): Promise<void> {
     const identity = await this.ldapService.findIdentity(clientIdentity);
 
     if (identity.role !== 'admin') {
@@ -32,7 +51,5 @@ export class AuditController {
         'Журнал аудита доступен только администраторам',
       );
     }
-
-    return this.auditService.findRecent(query.limit);
   }
 }

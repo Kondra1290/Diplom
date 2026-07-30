@@ -5,6 +5,8 @@ import "./App.css";
 const API_URL = (
   import.meta.env.VITE_API_URL ?? "https://localhost:3000"
 ).replace(/\/+$/, "");
+const AUDIT_PAGE_SIZE = 30;
+const SECRET_DISPLAY_SECONDS = 60;
 
 interface CredentialSecret {
   username: string;
@@ -55,6 +57,18 @@ interface CertificateRevocationSummary {
   active: boolean;
   revokedAt: string;
   restoredAt: string | null;
+}
+
+interface ResourceAdministrationSummary {
+  code: string;
+  name: string;
+  description: string | null;
+  vaultMount: string;
+  vaultPath: string;
+  allowedAction: string;
+  active: boolean;
+  createdAt: string;
+  updatedAt: string;
 }
 
 function readErrorMessage(status: number, payload: ErrorResponse): string {
@@ -112,6 +126,26 @@ async function postJson<T>(path: string, body: unknown): Promise<T> {
   return payload as T;
 }
 
+async function patchJson<T>(path: string, body: unknown): Promise<T> {
+  const response = await fetch(`${API_URL}${path}`, {
+    method: "PATCH",
+    cache: "no-store",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(body),
+  });
+  const payload = (await response.json()) as T | ErrorResponse;
+
+  if (!response.ok) {
+    throw new Error(
+      readErrorMessage(response.status, payload as ErrorResponse),
+    );
+  }
+
+  return payload as T;
+}
+
 function App() {
   const [resources, setResources] = useState<ResourceSummary[]>([]);
   const [resource, setResource] = useState("");
@@ -121,21 +155,40 @@ function App() {
   const [revocations, setRevocations] = useState<
     CertificateRevocationSummary[]
   >([]);
+  const [adminResources, setAdminResources] = useState<
+    ResourceAdministrationSummary[]
+  >([]);
   const [catalogError, setCatalogError] = useState<string>();
   const [auditError, setAuditError] = useState<string>();
+  const [auditActorFilter, setAuditActorFilter] = useState("");
+  const [auditEventFilter, setAuditEventFilter] = useState("");
+  const [auditResultFilter, setAuditResultFilter] = useState("");
+  const [auditFromFilter, setAuditFromFilter] = useState("");
+  const [auditToFilter, setAuditToFilter] = useState("");
+  const [auditOffset, setAuditOffset] = useState(0);
   const [certificateError, setCertificateError] = useState<string>();
   const [certificateMessage, setCertificateMessage] = useState<string>();
+  const [resourceAdminError, setResourceAdminError] = useState<string>();
+  const [resourceAdminMessage, setResourceAdminMessage] = useState<string>();
+  const [newResourceCode, setNewResourceCode] = useState("");
+  const [newResourceName, setNewResourceName] = useState("");
+  const [newResourceDescription, setNewResourceDescription] = useState("");
+  const [newResourceVaultMount, setNewResourceVaultMount] = useState("secret");
+  const [newResourceVaultPath, setNewResourceVaultPath] = useState("");
   const [certificatePem, setCertificatePem] = useState("");
   const [certificateFileName, setCertificateFileName] = useState("");
   const [revocationReason, setRevocationReason] = useState("");
   const [certificateInputKey, setCertificateInputKey] = useState(0);
   const [isCatalogLoading, setIsCatalogLoading] = useState(true);
   const [result, setResult] = useState<AccessAllowedResponse | null>(null);
+  const [secretSecondsRemaining, setSecretSecondsRemaining] = useState(0);
+  const [secretNotice, setSecretNotice] = useState<string>();
   const [correlationId, setCorrelationId] = useState<string>();
   const [error, setError] = useState<string>();
   const [isLoading, setIsLoading] = useState(false);
   const [isCertificateActionLoading, setIsCertificateActionLoading] =
     useState(false);
+  const [isResourceActionLoading, setIsResourceActionLoading] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -161,7 +214,9 @@ function App() {
 
         if (currentIdentity.role === "admin") {
           try {
-            const logs = await getJson<AuditLogSummary[]>("/audit?limit=30");
+            const logs = await getJson<AuditLogSummary[]>(
+              `/audit?limit=${AUDIT_PAGE_SIZE}`,
+            );
 
             if (!cancelled) {
               setAuditLogs(logs);
@@ -193,6 +248,24 @@ function App() {
               );
             }
           }
+
+          try {
+            const catalog = await getJson<ResourceAdministrationSummary[]>(
+              "/admin/resources",
+            );
+
+            if (!cancelled) {
+              setAdminResources(catalog);
+            }
+          } catch (loadResourceError: unknown) {
+            if (!cancelled) {
+              setResourceAdminError(
+                loadResourceError instanceof Error
+                  ? loadResourceError.message
+                  : "Не удалось загрузить административный каталог ресурсов.",
+              );
+            }
+          }
         }
       } catch (loadError: unknown) {
         if (!cancelled) {
@@ -218,19 +291,111 @@ function App() {
     };
   }, []);
 
-  async function refreshAudit(): Promise<void> {
+  useEffect(() => {
+    if (!result) {
+      return;
+    }
+
+    const intervalId = window.setInterval(() => {
+      setSecretSecondsRemaining((value) => Math.max(0, value - 1));
+    }, 1000);
+    const timeoutId = window.setTimeout(() => {
+      setResult(null);
+      setSecretSecondsRemaining(0);
+      setSecretNotice(
+        "Секрет автоматически скрыт по истечении безопасного времени отображения.",
+      );
+    }, SECRET_DISPLAY_SECONDS * 1000);
+
+    return () => {
+      window.clearInterval(intervalId);
+      window.clearTimeout(timeoutId);
+    };
+  }, [result]);
+
+  function buildAuditQuery(offset = auditOffset): URLSearchParams {
+    const parameters = new URLSearchParams({
+      limit: String(AUDIT_PAGE_SIZE),
+      offset: String(offset),
+    });
+
+    if (auditActorFilter.trim()) {
+      parameters.set("actorUsername", auditActorFilter.trim());
+    }
+
+    if (auditEventFilter) {
+      parameters.set("eventType", auditEventFilter);
+    }
+
+    if (auditResultFilter) {
+      parameters.set("result", auditResultFilter);
+    }
+
+    if (auditFromFilter) {
+      parameters.set("from", new Date(auditFromFilter).toISOString());
+    }
+
+    if (auditToFilter) {
+      parameters.set("to", new Date(auditToFilter).toISOString());
+    }
+
+    return parameters;
+  }
+
+  async function refreshAudit(nextOffset = auditOffset): Promise<void> {
     if (identity?.role !== "admin") {
       return;
     }
 
     try {
-      setAuditLogs(await getJson<AuditLogSummary[]>("/audit?limit=30"));
+      const parameters = buildAuditQuery(nextOffset);
+      setAuditLogs(
+        await getJson<AuditLogSummary[]>(`/audit?${parameters.toString()}`),
+      );
+      setAuditOffset(nextOffset);
       setAuditError(undefined);
     } catch (refreshError: unknown) {
       setAuditError(
         refreshError instanceof Error
           ? refreshError.message
           : "Не удалось обновить журнал аудита.",
+      );
+    }
+  }
+
+  async function applyAuditFilters(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    await refreshAudit(0);
+  }
+
+  async function exportAudit(): Promise<void> {
+    try {
+      const parameters = buildAuditQuery(0);
+      parameters.delete("limit");
+      parameters.delete("offset");
+      const response = await fetch(
+        `${API_URL}/audit/export?${parameters.toString()}`,
+        { cache: "no-store" },
+      );
+
+      if (!response.ok) {
+        const payload = (await response.json()) as ErrorResponse;
+        throw new Error(readErrorMessage(response.status, payload));
+      }
+
+      const blob = await response.blob();
+      const downloadUrl = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = downloadUrl;
+      link.download = `audit-${new Date().toISOString().slice(0, 10)}.csv`;
+      link.click();
+      URL.revokeObjectURL(downloadUrl);
+      setAuditError(undefined);
+    } catch (exportError: unknown) {
+      setAuditError(
+        exportError instanceof Error
+          ? exportError.message
+          : "Не удалось экспортировать журнал аудита.",
       );
     }
   }
@@ -253,6 +418,118 @@ function App() {
           ? refreshError.message
           : "Не удалось обновить реестр отзыва сертификатов.",
       );
+    }
+  }
+
+  async function refreshAdminResources(): Promise<void> {
+    if (identity?.role !== "admin") {
+      return;
+    }
+
+    try {
+      setAdminResources(
+        await getJson<ResourceAdministrationSummary[]>("/admin/resources"),
+      );
+      setResourceAdminError(undefined);
+    } catch (refreshError: unknown) {
+      setResourceAdminError(
+        refreshError instanceof Error
+          ? refreshError.message
+          : "Не удалось обновить каталог ресурсов.",
+      );
+    }
+  }
+
+  async function refreshResourceCatalog(): Promise<void> {
+    try {
+      const availableResources =
+        await getJson<ResourceSummary[]>("/resources");
+      setResources(availableResources);
+
+      if (
+        availableResources.length > 0 &&
+        !availableResources.some((item) => item.code === resource)
+      ) {
+        setResource(availableResources[0].code);
+        setAction(availableResources[0].allowedAction);
+      }
+    } catch (refreshError: unknown) {
+      setCatalogError(
+        refreshError instanceof Error
+          ? refreshError.message
+          : "Не удалось обновить каталог ресурсов.",
+      );
+    }
+  }
+
+  async function createResource(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setIsResourceActionLoading(true);
+    setResourceAdminError(undefined);
+    setResourceAdminMessage(undefined);
+
+    try {
+      const created = await postJson<ResourceAdministrationSummary>(
+        "/admin/resources",
+        {
+          code: newResourceCode,
+          name: newResourceName,
+          description: newResourceDescription,
+          vaultMount: newResourceVaultMount,
+          vaultPath: newResourceVaultPath,
+          allowedAction: "read_secret",
+          active: true,
+        },
+      );
+
+      setResourceAdminMessage(`Ресурс ${created.code} добавлен в каталог.`);
+      setNewResourceCode("");
+      setNewResourceName("");
+      setNewResourceDescription("");
+      setNewResourceVaultPath("");
+      await Promise.all([
+        refreshAdminResources(),
+        refreshResourceCatalog(),
+        refreshAudit(),
+      ]);
+    } catch (requestError: unknown) {
+      setResourceAdminError(
+        requestError instanceof Error
+          ? requestError.message
+          : "Не удалось добавить ресурс.",
+      );
+    } finally {
+      setIsResourceActionLoading(false);
+    }
+  }
+
+  async function setResourceActive(code: string, active: boolean) {
+    setIsResourceActionLoading(true);
+    setResourceAdminError(undefined);
+    setResourceAdminMessage(undefined);
+
+    try {
+      const updated = await patchJson<ResourceAdministrationSummary>(
+        `/admin/resources/${encodeURIComponent(code)}`,
+        { active },
+      );
+
+      setResourceAdminMessage(
+        `Ресурс ${updated.code} ${updated.active ? "включён" : "отключён"}.`,
+      );
+      await Promise.all([
+        refreshAdminResources(),
+        refreshResourceCatalog(),
+        refreshAudit(),
+      ]);
+    } catch (requestError: unknown) {
+      setResourceAdminError(
+        requestError instanceof Error
+          ? requestError.message
+          : "Не удалось изменить состояние ресурса.",
+      );
+    } finally {
+      setIsResourceActionLoading(false);
     }
   }
 
@@ -349,6 +626,8 @@ function App() {
     event.preventDefault();
     setIsLoading(true);
     setResult(null);
+    setSecretSecondsRemaining(0);
+    setSecretNotice(undefined);
     setCorrelationId(undefined);
     setError(undefined);
 
@@ -371,6 +650,7 @@ function App() {
       }
 
       setResult(payload as AccessAllowedResponse);
+      setSecretSecondsRemaining(SECRET_DISPLAY_SECONDS);
       setCorrelationId((payload as AccessAllowedResponse).correlationId);
       await refreshAudit();
     } catch (requestError: unknown) {
@@ -392,6 +672,14 @@ function App() {
     setResource(code);
     setAction(selected?.allowedAction ?? "read_secret");
     setResult(null);
+    setSecretSecondsRemaining(0);
+    setSecretNotice(undefined);
+  }
+
+  function hideSecret(): void {
+    setResult(null);
+    setSecretSecondsRemaining(0);
+    setSecretNotice("Секрет скрыт.");
   }
 
   return (
@@ -504,12 +792,19 @@ function App() {
             <span className="step">02</span>
           </div>
 
-          {!result && !error && (
+          {!result && !error && !secretNotice && (
             <div className="empty-state">
               <div className="empty-icon" aria-hidden="true">
                 ◇
               </div>
               <p>Результат появится после проверки LDAP и политики OPA.</p>
+            </div>
+          )}
+
+          {!result && !error && secretNotice && (
+            <div className="message success-message">
+              <strong>Секрет больше не отображается</strong>
+              <p>{secretNotice}</p>
             </div>
           )}
 
@@ -524,7 +819,10 @@ function App() {
             <div className="secret-card">
               <div className="message success-message">
                 <strong>Доступ разрешён</strong>
-                <p>Секрет получен из Vault.</p>
+                <p>
+                  Секрет получен из Vault и будет автоматически скрыт через{" "}
+                  {secretSecondsRemaining} сек.
+                </p>
               </div>
               <dl>
                 <div>
@@ -539,7 +837,7 @@ function App() {
               <button
                 className="secondary"
                 type="button"
-                onClick={() => setResult(null)}
+                onClick={hideSecret}
               >
                 Скрыть секрет
               </button>
@@ -553,6 +851,176 @@ function App() {
           )}
         </section>
       </div>
+
+      {identity?.role === "admin" && (
+        <section className="admin-panel">
+          <div className="audit-heading">
+            <div>
+              <p className="eyebrow">Только для администратора</p>
+              <h2>Каталог ресурсов</h2>
+            </div>
+            <button
+              className="secondary"
+              type="button"
+              onClick={refreshAdminResources}
+              disabled={isResourceActionLoading}
+            >
+              Обновить
+            </button>
+          </div>
+
+          <p className="admin-description">
+            Здесь хранятся только название ресурса, действие и служебный путь
+            Vault. Значения секретов остаются исключительно в Vault. Перед
+            включением ресурса его секрет и разрешение AppRole необходимо
+            подготовить в Vault.
+          </p>
+
+          <form className="resource-form" onSubmit={createResource}>
+            <label>
+              Код
+              <input
+                type="text"
+                value={newResourceCode}
+                onChange={(event) => setNewResourceCode(event.target.value)}
+                pattern="[a-z0-9][a-z0-9._-]+"
+                minLength={2}
+                maxLength={128}
+                placeholder="reports"
+                required
+              />
+            </label>
+            <label>
+              Название
+              <input
+                type="text"
+                value={newResourceName}
+                onChange={(event) => setNewResourceName(event.target.value)}
+                minLength={2}
+                maxLength={255}
+                placeholder="Сервис отчётов"
+                required
+              />
+            </label>
+            <label>
+              Vault mount
+              <input
+                type="text"
+                value={newResourceVaultMount}
+                onChange={(event) =>
+                  setNewResourceVaultMount(event.target.value)
+                }
+                pattern="[A-Za-z0-9_-]+"
+                maxLength={128}
+                required
+              />
+            </label>
+            <label>
+              Vault path
+              <input
+                type="text"
+                value={newResourceVaultPath}
+                onChange={(event) =>
+                  setNewResourceVaultPath(event.target.value)
+                }
+                maxLength={512}
+                placeholder="reports"
+                required
+              />
+            </label>
+            <label className="resource-description-field">
+              Описание
+              <input
+                type="text"
+                value={newResourceDescription}
+                onChange={(event) =>
+                  setNewResourceDescription(event.target.value)
+                }
+                maxLength={2000}
+                placeholder="Назначение ресурса"
+              />
+            </label>
+            <button
+              type="submit"
+              disabled={
+                isResourceActionLoading ||
+                !newResourceCode ||
+                !newResourceName ||
+                !newResourceVaultMount ||
+                !newResourceVaultPath
+              }
+            >
+              {isResourceActionLoading ? "Выполняется…" : "Добавить ресурс"}
+            </button>
+          </form>
+
+          {resourceAdminError && (
+            <p className="certificate-feedback error-text">
+              {resourceAdminError}
+            </p>
+          )}
+          {resourceAdminMessage && (
+            <p className="certificate-feedback success-text">
+              {resourceAdminMessage}
+            </p>
+          )}
+
+          <div className="audit-table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Код</th>
+                  <th>Название</th>
+                  <th>Путь Vault</th>
+                  <th>Статус</th>
+                  <th>Действие</th>
+                </tr>
+              </thead>
+              <tbody>
+                {adminResources.map((item) => (
+                  <tr key={item.code}>
+                    <td>
+                      <code className="serial-number">{item.code}</code>
+                    </td>
+                    <td>{item.name}</td>
+                    <td>
+                      <code className="serial-number">
+                        {item.vaultMount}/{item.vaultPath}
+                      </code>
+                    </td>
+                    <td>
+                      <span
+                        className={`result-tag ${
+                          item.active ? "result-SUCCESS" : "result-DENY"
+                        }`}
+                      >
+                        {item.active ? "ACTIVE" : "DISABLED"}
+                      </span>
+                    </td>
+                    <td>
+                      <button
+                        className="secondary table-action"
+                        type="button"
+                        disabled={isResourceActionLoading}
+                        onClick={() =>
+                          void setResourceActive(item.code, !item.active)
+                        }
+                      >
+                        {item.active ? "Отключить" : "Включить"}
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+                {adminResources.length === 0 && (
+                  <tr>
+                    <td colSpan={5}>Каталог ресурсов пуст.</td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
 
       {identity?.role === "admin" && (
         <section className="admin-panel">
@@ -699,10 +1167,86 @@ function App() {
               <p className="eyebrow">Только для администратора</p>
               <h2>Последние события аудита</h2>
             </div>
-            <button className="secondary" type="button" onClick={refreshAudit}>
-              Обновить
-            </button>
+            <div className="audit-actions">
+              <button
+                className="secondary"
+                type="button"
+                onClick={() => void exportAudit()}
+              >
+                Экспорт CSV
+              </button>
+              <button
+                className="secondary"
+                type="button"
+                onClick={() => void refreshAudit()}
+              >
+                Обновить
+              </button>
+            </div>
           </div>
+
+          <form className="audit-filter-form" onSubmit={applyAuditFilters}>
+            <label>
+              Пользователь
+              <input
+                type="text"
+                value={auditActorFilter}
+                onChange={(event) => setAuditActorFilter(event.target.value)}
+                maxLength={128}
+                placeholder="ivanov"
+              />
+            </label>
+            <label>
+              Событие
+              <select
+                value={auditEventFilter}
+                onChange={(event) => setAuditEventFilter(event.target.value)}
+              >
+                <option value="">Все</option>
+                <option value="OPA_ALLOW">OPA_ALLOW</option>
+                <option value="OPA_DENY">OPA_DENY</option>
+                <option value="SECRET_ISSUED">SECRET_ISSUED</option>
+                <option value="RESOURCE_CREATED">RESOURCE_CREATED</option>
+                <option value="RESOURCE_UPDATED">RESOURCE_UPDATED</option>
+                <option value="CLIENT_CERTIFICATE_REVOKED">
+                  CLIENT_CERTIFICATE_REVOKED
+                </option>
+                <option value="CLIENT_CERTIFICATE_RESTORED">
+                  CLIENT_CERTIFICATE_RESTORED
+                </option>
+              </select>
+            </label>
+            <label>
+              Результат
+              <select
+                value={auditResultFilter}
+                onChange={(event) => setAuditResultFilter(event.target.value)}
+              >
+                <option value="">Все</option>
+                <option value="SUCCESS">SUCCESS</option>
+                <option value="ALLOW">ALLOW</option>
+                <option value="DENY">DENY</option>
+                <option value="ERROR">ERROR</option>
+              </select>
+            </label>
+            <label>
+              От
+              <input
+                type="datetime-local"
+                value={auditFromFilter}
+                onChange={(event) => setAuditFromFilter(event.target.value)}
+              />
+            </label>
+            <label>
+              До
+              <input
+                type="datetime-local"
+                value={auditToFilter}
+                onChange={(event) => setAuditToFilter(event.target.value)}
+              />
+            </label>
+            <button type="submit">Применить</button>
+          </form>
 
           {auditError && <p className="audit-error">{auditError}</p>}
 
@@ -738,6 +1282,32 @@ function App() {
                 )}
               </tbody>
             </table>
+          </div>
+          <div className="audit-pagination">
+            <button
+              className="secondary"
+              type="button"
+              disabled={auditOffset === 0}
+              onClick={() =>
+                void refreshAudit(Math.max(0, auditOffset - AUDIT_PAGE_SIZE))
+              }
+            >
+              Назад
+            </button>
+            <span>
+              Записи {auditOffset + 1}–
+              {auditOffset + Math.max(auditLogs.length, 1)}
+            </span>
+            <button
+              className="secondary"
+              type="button"
+              disabled={auditLogs.length < AUDIT_PAGE_SIZE}
+              onClick={() =>
+                void refreshAudit(auditOffset + AUDIT_PAGE_SIZE)
+              }
+            >
+              Далее
+            </button>
           </div>
         </section>
       )}

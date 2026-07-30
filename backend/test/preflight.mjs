@@ -23,7 +23,7 @@ function checkTcp(name, host, port) {
   });
 }
 
-function checkHttp(name, url, options = {}) {
+function checkHttp(name, url, options = {}, requiredHeaders = {}) {
   return new Promise((resolve) => {
     const transport = url.protocol === 'https:' ? https : http;
     const request = transport.get(
@@ -33,11 +33,22 @@ function checkHttp(name, url, options = {}) {
         timeout: 5000,
       },
       (response) => {
+        const missingHeaders = Object.entries(requiredHeaders)
+          .filter(
+            ([header, expectedValue]) =>
+              !response.headers[header]?.includes(expectedValue),
+          )
+          .map(([header]) => header);
+
         response.resume();
         resolve({
           name,
-          available: response.statusCode >= 200 && response.statusCode < 300,
+          available:
+            response.statusCode >= 200 &&
+            response.statusCode < 300 &&
+            missingHeaders.length === 0,
           status: response.statusCode,
+          ...(missingHeaders.length > 0 ? { missingHeaders } : {}),
         });
       },
     );
@@ -56,6 +67,10 @@ function checkHttp(name, url, options = {}) {
 const ldapUrl = new URL(process.env.LDAP_URL);
 const vaultUrl = new URL('/v1/sys/health', process.env.VAULT_ADDR);
 const backendPort = Number(process.env.PORT ?? 3000);
+const frontendUrl = new URL(
+  process.env.FRONTEND_ORIGINS?.split(',')[0]?.trim() ??
+    'https://localhost:5173',
+);
 const checks = await Promise.all([
   checkTcp('OpenLDAP', ldapUrl.hostname, Number(ldapUrl.port || 636)),
   checkTcp('Backend', 'localhost', backendPort),
@@ -64,7 +79,23 @@ const checks = await Promise.all([
     ca: readFileSync(process.env.VAULT_CA_PATH),
     rejectUnauthorized: true,
   }),
-  checkHttp('Frontend', new URL('http://localhost:5173')),
+  checkHttp(
+    'Frontend',
+    frontendUrl,
+    frontendUrl.protocol === 'https:'
+      ? {
+          ca: readFileSync(process.env.HTTPS_CA_PATH),
+          rejectUnauthorized: true,
+        }
+      : {},
+    {
+      'cache-control': 'no-store',
+      'content-security-policy': "default-src 'self'",
+      'strict-transport-security': 'max-age=31536000',
+      'x-content-type-options': 'nosniff',
+      'x-frame-options': 'DENY',
+    },
+  ),
 ]);
 
 const { Client } = pg;

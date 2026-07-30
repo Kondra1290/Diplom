@@ -1,14 +1,50 @@
 param(
-  [switch]$SkipFrontend
+  [switch]$SkipFrontend,
+  [switch]$Production
 )
 
 $ErrorActionPreference = 'Stop'
 
 . (Join-Path $PSScriptRoot 'common.ps1')
 
+& (Join-Path $PSScriptRoot 'check-prerequisites.ps1') -SkipFrontend:$SkipFrontend
+
 New-Item -ItemType Directory -Path $script:RuntimeDirectory -Force | Out-Null
 New-Item -ItemType Directory -Path $script:LogDirectory -Force | Out-Null
 Repair-DuplicatePathEnvironmentVariable
+
+$backendRoot = Join-Path $script:ProjectRoot 'backend'
+$frontendRoot = Join-Path $script:ProjectRoot 'frontend'
+
+if ($Production) {
+  Push-Location $backendRoot
+
+  try {
+    & npm.cmd run build
+
+    if ($LASTEXITCODE -ne 0) {
+      throw "Backend production build failed with exit code $LASTEXITCODE."
+    }
+  } finally {
+    Pop-Location
+  }
+
+  if (-not $SkipFrontend) {
+    Push-Location $frontendRoot
+
+    try {
+      & npm.cmd run build
+
+      if ($LASTEXITCODE -ne 0) {
+        throw "Frontend production build failed with exit code $LASTEXITCODE."
+      }
+    } finally {
+      Pop-Location
+    }
+  }
+
+  & (Join-Path $PSScriptRoot 'check-production-readiness.ps1')
+}
 
 $existingState = Read-StackState
 $trackedProcesses = @()
@@ -113,6 +149,12 @@ if ($LASTEXITCODE -ne 0) {
 $commandProcessor = $env:ComSpec
 
 if (-not (Test-TcpPort -HostName 'localhost' -Port 3000)) {
+  $backendCommand = if ($Production) {
+    'npm.cmd run start:prod'
+  } else {
+    'npm.cmd run start:dev'
+  }
+
   Start-TrackedProcess `
     -ServiceName 'backend' `
     -FilePath $commandProcessor `
@@ -120,14 +162,20 @@ if (-not (Test-TcpPort -HostName 'localhost' -Port 3000)) {
       '/d',
       '/s',
       '/c',
-      'npm.cmd run start:dev'
+      $backendCommand
     ) `
-    -WorkingDirectory (Join-Path $script:ProjectRoot 'backend') `
+    -WorkingDirectory $backendRoot `
     -ExpectedProcessName 'cmd'
   Wait-TcpPort -HostName 'localhost' -Port 3000 -ServiceName 'Backend' -TimeoutSeconds 45
 }
 
 if (-not $SkipFrontend -and -not (Test-TcpPort -HostName 'localhost' -Port 5173)) {
+  $frontendCommand = if ($Production) {
+    'npm.cmd run preview'
+  } else {
+    'npm.cmd run dev'
+  }
+
   Start-TrackedProcess `
     -ServiceName 'frontend' `
     -FilePath $commandProcessor `
@@ -135,16 +183,31 @@ if (-not $SkipFrontend -and -not (Test-TcpPort -HostName 'localhost' -Port 5173)
       '/d',
       '/s',
       '/c',
-      'npm.cmd run dev'
+      $frontendCommand
     ) `
-    -WorkingDirectory (Join-Path $script:ProjectRoot 'frontend') `
+    -WorkingDirectory $frontendRoot `
     -ExpectedProcessName 'cmd'
   Wait-TcpPort -HostName 'localhost' -Port 5173 -ServiceName 'Frontend' -TimeoutSeconds 45
 }
 
 Write-StackState `
   -Processes $trackedProcesses `
-  -PostgreSqlStartedByScript $postgreSqlStartedByScript
+  -PostgreSqlStartedByScript $postgreSqlStartedByScript `
+  -Mode $(if ($Production) { 'production' } else { 'development' })
+
+if ($Production -and -not $SkipFrontend) {
+  Push-Location $backendRoot
+
+  try {
+    & (Get-Command node.exe).Source '.\test\preflight.mjs'
+
+    if ($LASTEXITCODE -ne 0) {
+      throw "Production integration preflight failed with exit code $LASTEXITCODE."
+    }
+  } finally {
+    Pop-Location
+  }
+}
 
 Get-StackServiceStatus | Format-Table -AutoSize
-Write-Output "Stack startup completed. Runtime state: $script:StatePath"
+Write-Output "Stack startup completed in $(if ($Production) { 'production' } else { 'development' }) mode. Runtime state: $script:StatePath"

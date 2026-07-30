@@ -102,6 +102,7 @@ if (-not $DatabaseOnly) {
 }
 
 $manifest = @{
+  formatVersion = 2
   createdAt = [DateTime]::UtcNow.ToString('o')
   database = $settings.PGDATABASE
   vaultIncluded = -not $DatabaseOnly

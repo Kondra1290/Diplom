@@ -1,17 +1,37 @@
-import { Injectable, ServiceUnavailableException } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  OnApplicationBootstrap,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { DataSource, LessThan, Repository } from 'typeorm';
 
+import { AuditService } from '../audit/audit.service';
 import { LdapUserIdentity } from '../ldap/ldap.service';
 import { Resource } from '../resources/resource.entity';
 import { AccessRequest, AccessRequestStatus } from './access-request.entity';
 
 @Injectable()
-export class AccessRequestService {
+export class AccessRequestService implements OnApplicationBootstrap {
+  private readonly logger = new Logger(AccessRequestService.name);
+
   constructor(
     @InjectRepository(AccessRequest)
     private readonly accessRequestRepository: Repository<AccessRequest>,
+    private readonly dataSource: DataSource,
+    private readonly auditService: AuditService,
   ) {}
+
+  async onApplicationBootstrap(): Promise<void> {
+    const recovered = await this.recoverStaleRequests();
+
+    if (recovered > 0) {
+      this.logger.warn(
+        `Recovered ${recovered} stale pending access request(s).`,
+      );
+    }
+  }
 
   async createPending(
     correlationId: string,
@@ -58,6 +78,64 @@ export class AccessRequestService {
       status,
       decidedAt: status === 'PENDING' ? null : new Date(),
     });
+  }
+
+  async recoverStaleRequests(maximumAgeMinutes = 5): Promise<number> {
+    const cutoff = new Date(Date.now() - maximumAgeMinutes * 60_000);
+
+    try {
+      return await this.dataSource.transaction(async (entityManager) => {
+        const repository = entityManager.getRepository(AccessRequest);
+        const staleRequests = await repository.find({
+          where: {
+            status: 'PENDING',
+            requestedAt: LessThan(cutoff),
+          },
+        });
+        let recovered = 0;
+
+        for (const request of staleRequests) {
+          const updateResult = await repository.update(
+            { correlationId: request.correlationId, status: 'PENDING' },
+            {
+              status: 'ERROR',
+              decidedAt: new Date(),
+            },
+          );
+
+          if (updateResult.affected !== 1) {
+            continue;
+          }
+
+          await this.auditService.record(
+            {
+              correlationId: request.correlationId,
+              eventTypeCode: 'ACCESS_REQUEST_RECOVERED',
+              resultCode: 'ERROR',
+              severityCode: 'WARN',
+              actionCode: 'recover_request',
+              actorUsername: request.actorUsername,
+              actorRole: request.actorRole ?? undefined,
+              actorGroups: request.actorGroups
+                ? request.actorGroups.split(',').filter(Boolean)
+                : undefined,
+              objectName: request.resource.code,
+              ipAddress: request.ipAddress ?? undefined,
+              message:
+                'Зависший запрос завершён после прерывания предыдущего процесса',
+            },
+            entityManager,
+          );
+          recovered += 1;
+        }
+
+        return recovered;
+      });
+    } catch {
+      throw new ServiceUnavailableException(
+        'Не удалось восстановить зависшие заявки на доступ',
+      );
+    }
   }
 
   private async update(

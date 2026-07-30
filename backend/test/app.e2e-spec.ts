@@ -1,29 +1,244 @@
-import { Test, TestingModule } from '@nestjs/testing';
-import { INestApplication } from '@nestjs/common';
-import request from 'supertest';
-import { App } from 'supertest/types';
-import { AppModule } from './../src/app.module';
+import { existsSync, readFileSync } from 'node:fs';
+import type { IncomingHttpHeaders } from 'node:http';
+import https from 'node:https';
+import { isAbsolute, resolve } from 'node:path';
 
-describe('AppController (e2e)', () => {
-  let app: INestApplication<App>;
+interface ApiResponse<T = unknown> {
+  statusCode: number;
+  headers: IncomingHttpHeaders;
+  body: T;
+}
 
-  beforeEach(async () => {
-    const moduleFixture: TestingModule = await Test.createTestingModule({
-      imports: [AppModule],
-    }).compile();
+interface IdentityResponse {
+  username: string;
+  displayName: string;
+  groups: string[];
+  role: 'admin' | 'user';
+}
 
-    app = moduleFixture.createNestApplication();
-    await app.init();
+interface ResourceResponse {
+  code: string;
+  name: string;
+  description: string | null;
+  allowedAction: string;
+}
+
+interface ResourceAdministrationSummary extends ResourceResponse {
+  vaultMount: string;
+  vaultPath: string;
+  active: boolean;
+}
+
+interface AuditLogResponse {
+  actorUsername: string;
+}
+
+interface ClientMaterial {
+  cert: Buffer;
+  key: Buffer;
+}
+
+const backendRoot = resolve(__dirname, '..');
+const environmentPath = resolve(backendRoot, '.env');
+const environmentSettings = Object.fromEntries(
+  readFileSync(environmentPath, 'utf8')
+    .split(/\r?\n/)
+    .map((line) => line.match(/^\s*([^#=\s]+)\s*=\s*(.*)\s*$/))
+    .filter((match): match is RegExpMatchArray => match !== null)
+    .map((match) => [
+      match[1],
+      match[2].trim().replace(/^(['"])(.*)\1$/, '$2'),
+    ]),
+);
+
+const port = Number(process.env.PORT ?? environmentSettings.PORT ?? 3000);
+const configuredCaPath =
+  process.env.HTTPS_CA_PATH ?? environmentSettings.HTTPS_CA_PATH;
+
+if (!configuredCaPath) {
+  throw new Error('HTTPS_CA_PATH is missing from backend/.env');
+}
+
+const resolveBackendPath = (path: string) =>
+  isAbsolute(path) ? path : resolve(backendRoot, path);
+const caPath = resolveBackendPath(configuredCaPath);
+const requiredFiles = [
+  caPath,
+  resolveBackendPath('certs/ivanov-cert.pem'),
+  resolveBackendPath('certs/ivanov-key.pem'),
+  resolveBackendPath('certs/petrov-cert.pem'),
+  resolveBackendPath('certs/petrov-key.pem'),
+];
+
+for (const path of requiredFiles) {
+  if (!existsSync(path)) {
+    throw new Error(`Required e2e certificate material is missing: ${path}`);
+  }
+}
+
+const ca = readFileSync(caPath);
+const clients: Record<'ivanov' | 'petrov', ClientMaterial> = {
+  ivanov: {
+    cert: readFileSync(resolveBackendPath('certs/ivanov-cert.pem')),
+    key: readFileSync(resolveBackendPath('certs/ivanov-key.pem')),
+  },
+  petrov: {
+    cert: readFileSync(resolveBackendPath('certs/petrov-cert.pem')),
+    key: readFileSync(resolveBackendPath('certs/petrov-key.pem')),
+  },
+};
+
+function apiRequest<T>(
+  path: string,
+  client?: ClientMaterial,
+): Promise<ApiResponse<T>> {
+  return new Promise((resolve, reject) => {
+    const request = https.request(
+      {
+        hostname: 'localhost',
+        port,
+        path,
+        method: 'GET',
+        ca,
+        ...client,
+        rejectUnauthorized: true,
+        timeout: 5000,
+      },
+      (response) => {
+        let raw = '';
+        response.setEncoding('utf8');
+        response.on('data', (chunk: string) => {
+          raw += chunk;
+        });
+        response.on('end', () => {
+          const contentType = response.headers['content-type'] ?? '';
+          const body: unknown =
+            raw && contentType.includes('application/json')
+              ? (JSON.parse(raw) as unknown)
+              : raw;
+
+          resolve({
+            statusCode: response.statusCode ?? 0,
+            headers: response.headers,
+            body: body as T,
+          });
+        });
+      },
+    );
+
+    request.once('timeout', () => {
+      request.destroy(
+        Object.assign(new Error('Request timed out'), { code: 'ETIMEDOUT' }),
+      );
+    });
+    request.once('error', reject);
+    request.end();
+  });
+}
+
+describe('Password Manager mTLS API (e2e)', () => {
+  jest.setTimeout(15_000);
+
+  it('rejects a TLS client without a certificate', async () => {
+    let tlsError: unknown;
+
+    try {
+      await apiRequest('/ldap/me');
+    } catch (error: unknown) {
+      tlsError = error;
+    }
+
+    expect(tlsError).toBeDefined();
+    expect((tlsError as { code?: string }).code).toMatch(
+      /ERR_SSL_TLSV13_ALERT_CERTIFICATE_REQUIRED|ECONNRESET/,
+    );
   });
 
-  it('/ (GET)', () => {
-    return request(app.getHttpServer())
-      .get('/')
-      .expect(200)
-      .expect('Hello World!');
+  it('resolves the administrator from the certificate CN', async () => {
+    const response = await apiRequest<IdentityResponse>(
+      '/ldap/me',
+      clients.ivanov,
+    );
+
+    expect(response.statusCode).toBe(200);
+    expect(response.headers['cache-control']).toContain('no-store');
+    expect(response.body).toMatchObject({
+      username: 'ivanov',
+      role: 'admin',
+    });
+    expect(response.body.groups).toContain('password-manager-admins');
   });
 
-  afterEach(async () => {
-    await app.close();
+  it('returns only OPA-authorized resources to an ordinary user', async () => {
+    const response = await apiRequest<ResourceResponse[]>(
+      '/resources',
+      clients.petrov,
+    );
+
+    expect(response.statusCode).toBe(200);
+    expect(response.body.map((resource) => resource.code)).toEqual([
+      'test-app',
+    ]);
+  });
+
+  it('denies the audit endpoint to an ordinary user', async () => {
+    const response = await apiRequest('/audit?limit=1', clients.petrov);
+
+    expect(response.statusCode).toBe(403);
+  });
+
+  it('does not expose operational integration-check routes', async () => {
+    const opaResponse = await apiRequest(
+      '/integration-check/opa',
+      clients.ivanov,
+    );
+    const vaultResponse = await apiRequest(
+      '/integration-check/vault',
+      clients.ivanov,
+    );
+
+    expect(opaResponse.statusCode).toBe(404);
+    expect(vaultResponse.statusCode).toBe(404);
+  });
+
+  it('allows only an administrator to inspect resource metadata', async () => {
+    const administratorResponse = await apiRequest<
+      ResourceAdministrationSummary[]
+    >('/admin/resources', clients.ivanov);
+    const ordinaryUserResponse = await apiRequest(
+      '/admin/resources',
+      clients.petrov,
+    );
+
+    expect(administratorResponse.statusCode).toBe(200);
+    expect(administratorResponse.body).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          code: 'test-app',
+          vaultMount: 'secret',
+          vaultPath: 'test-app',
+        }),
+      ]),
+    );
+    expect(ordinaryUserResponse.statusCode).toBe(403);
+  });
+
+  it('filters and exports audit data for an administrator', async () => {
+    const filtered = await apiRequest<AuditLogResponse[]>(
+      '/audit?limit=10&offset=0&actorUsername=ivanov',
+      clients.ivanov,
+    );
+    const exported = await apiRequest<string>(
+      '/audit/export?actorUsername=ivanov',
+      clients.ivanov,
+    );
+
+    expect(filtered.statusCode).toBe(200);
+    expect(
+      filtered.body.every((event) => event.actorUsername === 'ivanov'),
+    ).toBe(true);
+    expect(exported.statusCode).toBe(200);
+    expect(exported.headers['content-type']).toContain('text/csv');
+    expect(exported.body).toContain('actor_username');
   });
 });

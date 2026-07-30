@@ -18,6 +18,14 @@ describe('securityHeadersMiddleware', () => {
     );
     expect(setHeader).toHaveBeenCalledWith('X-Content-Type-Options', 'nosniff');
     expect(setHeader).toHaveBeenCalledWith('X-Frame-Options', 'DENY');
+    expect(setHeader).toHaveBeenCalledWith(
+      'Content-Security-Policy',
+      "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+    );
+    expect(setHeader).toHaveBeenCalledWith(
+      'Strict-Transport-Security',
+      'max-age=31536000',
+    );
     expect(next).toHaveBeenCalledTimes(1);
   });
 });

@@ -2,7 +2,6 @@ import { HttpModule } from '@nestjs/axios';
 import { Module } from '@nestjs/common';
 
 import { AuthModule } from '../auth/auth.module';
-import { IntegrationCheckController } from './integration-check.controller';
 import { OpaService } from './opa.service';
 import { VaultService } from './vault.service';
 
@@ -14,7 +13,6 @@ import { VaultService } from './vault.service';
       maxRedirects: 0,
     }),
   ],
-  controllers: [IntegrationCheckController],
   providers: [OpaService, VaultService],
   exports: [OpaService, VaultService],
 })

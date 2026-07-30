@@ -2,7 +2,12 @@ param(
   [ValidatePattern('^[a-zA-Z0-9._-]+$')]
   [string]$Username = 'petrov',
 
-  [switch]$SkipPfx
+  [switch]$SkipPfx,
+
+  [ValidateRange(30, 825)]
+  [int]$ValidityDays = 825,
+
+  [switch]$Renew
 )
 
 $ErrorActionPreference = 'Stop'
@@ -44,7 +49,23 @@ $existingTargets = $targets | Where-Object {
 }
 
 if ($existingTargets.Count -gt 0) {
-  throw "Certificate files already exist for CN=$Username. Existing files were not overwritten."
+  if (-not $Renew) {
+    throw "Certificate files already exist for CN=$Username. Use -Renew to archive them before issuing a replacement."
+  }
+
+  $archiveRoot = Join-Path $certificateDirectory 'archive'
+  $archiveDirectory = Join-Path `
+    $archiveRoot `
+    "$Username-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
+  New-Item -ItemType Directory -Path $archiveDirectory -Force | Out-Null
+
+  foreach ($existingTarget in $existingTargets) {
+    Move-Item `
+      -LiteralPath $existingTarget `
+      -Destination (Join-Path $archiveDirectory (Split-Path -Leaf $existingTarget))
+  }
+
+  Write-Output "Previous certificate material archived: $archiveDirectory"
 }
 
 [IO.File]::WriteAllText(
@@ -80,7 +101,7 @@ $signArguments = @(
   '-CAkey',
   $caKeyPath,
   '-days',
-  '825',
+  [string]$ValidityDays,
   '-extfile',
   $extensionPath,
   '-out',
@@ -109,6 +130,7 @@ if (-not $SkipPfx) {
 }
 
 Write-Output "Client certificate created: $certificatePath"
+Write-Output "Certificate validity: $ValidityDays days"
 
 if ($SkipPfx) {
   Write-Output 'PFX export skipped. The PEM certificate is intended for automated API testing only.'

@@ -7,11 +7,16 @@ import {
   DataSource,
   EntityManager,
   EntityTarget,
+  FindOptionsWhere,
+  Between,
+  LessThanOrEqual,
+  MoreThanOrEqual,
   ObjectLiteral,
   Repository,
 } from 'typeorm';
 
 import { AuditLog } from './audit-log.entity';
+import { AuditQueryDto } from './dto/audit-query.dto';
 import {
   AuditAction,
   AuditEventType,
@@ -32,7 +37,10 @@ export type AuditEventTypeCode =
   | 'VAULT_READ_FAILED'
   | 'SECRET_ISSUED'
   | 'CLIENT_CERTIFICATE_REVOKED'
-  | 'CLIENT_CERTIFICATE_RESTORED';
+  | 'CLIENT_CERTIFICATE_RESTORED'
+  | 'RESOURCE_CREATED'
+  | 'RESOURCE_UPDATED'
+  | 'ACCESS_REQUEST_RECOVERED';
 
 export type AuditResultCode = 'SUCCESS' | 'ALLOW' | 'DENY' | 'ERROR';
 export type AuditSeverityCode = 'INFO' | 'WARN' | 'ERROR';
@@ -43,7 +51,10 @@ export type AuditActionCode =
   | 'read_secret'
   | 'issue_secret'
   | 'revoke_certificate'
-  | 'restore_certificate';
+  | 'restore_certificate'
+  | 'create_resource'
+  | 'update_resource'
+  | 'recover_request';
 
 export type AuditObjectTypeCode = 'SECRET_RESOURCE' | 'CLIENT_CERTIFICATE';
 
@@ -99,6 +110,9 @@ const EVENT_TYPES: Record<AuditEventTypeCode, string> = {
   SECRET_ISSUED: 'Секрет выдан пользователю',
   CLIENT_CERTIFICATE_REVOKED: 'Клиентский сертификат отозван',
   CLIENT_CERTIFICATE_RESTORED: 'Клиентский сертификат восстановлен',
+  RESOURCE_CREATED: 'Ресурс добавлен в каталог',
+  RESOURCE_UPDATED: 'Ресурс изменён',
+  ACCESS_REQUEST_RECOVERED: 'Зависший запрос доступа завершён',
 };
 
 const RESULTS: Record<AuditResultCode, string> = {
@@ -122,6 +136,9 @@ const ACTIONS: Record<AuditActionCode, string> = {
   issue_secret: 'Выдача секрета',
   revoke_certificate: 'Отзыв клиентского сертификата',
   restore_certificate: 'Восстановление клиентского сертификата',
+  create_resource: 'Создание ресурса',
+  update_resource: 'Изменение ресурса',
+  recover_request: 'Восстановление состояния запроса',
 };
 
 @Injectable()
@@ -190,13 +207,97 @@ export class AuditService implements OnModuleInit {
     }
   }
 
-  async findRecent(limit: number): Promise<AuditLogSummary[]> {
+  async findRecent(
+    query: AuditQueryDto | number,
+    maximumLimit = 200,
+  ): Promise<AuditLogSummary[]> {
+    const normalizedQuery: AuditQueryDto =
+      typeof query === 'number'
+        ? Object.assign(new AuditQueryDto(), { limit: query })
+        : query;
+    const where: FindOptionsWhere<AuditLog> = {};
+
+    if (normalizedQuery.actorUsername) {
+      where.actorUsername = normalizedQuery.actorUsername;
+    }
+
+    if (normalizedQuery.eventType) {
+      where.eventType = { code: normalizedQuery.eventType };
+    }
+
+    if (normalizedQuery.result) {
+      where.result = { code: normalizedQuery.result };
+    }
+
+    const from = normalizedQuery.from
+      ? new Date(normalizedQuery.from)
+      : undefined;
+    const to = normalizedQuery.to ? new Date(normalizedQuery.to) : undefined;
+
+    if (from && to) {
+      where.createdAt = Between(from, to);
+    } else if (from) {
+      where.createdAt = MoreThanOrEqual(from);
+    } else if (to) {
+      where.createdAt = LessThanOrEqual(to);
+    }
+
     const logs = await this.dataSource.getRepository(AuditLog).find({
+      where,
       order: { createdAt: 'DESC' },
-      take: limit,
+      skip: normalizedQuery.offset,
+      take: Math.min(normalizedQuery.limit, maximumLimit),
     });
 
-    return logs.map((log) => ({
+    return logs.map((log) => this.toSummary(log));
+  }
+
+  async exportCsv(query: AuditQueryDto): Promise<string> {
+    const logs = await this.findRecent(
+      Object.assign(new AuditQueryDto(), query, {
+        limit: 5000,
+        offset: 0,
+      }),
+      5000,
+    );
+    const headers = [
+      'created_at',
+      'correlation_id',
+      'event_type',
+      'result',
+      'severity',
+      'action',
+      'actor_username',
+      'actor_role',
+      'actor_groups',
+      'object_name',
+      'ip_address',
+      'message',
+    ];
+    const rows = logs.map((log) =>
+      [
+        log.createdAt.toISOString(),
+        log.correlationId,
+        log.eventType,
+        log.result,
+        log.severity,
+        log.action,
+        log.actorUsername,
+        log.actorRole ?? '',
+        log.actorGroups.join(','),
+        log.objectName ?? '',
+        log.ipAddress ?? '',
+        log.message ?? '',
+      ]
+        .map((value) => this.escapeCsv(value))
+        .join(','),
+    );
+
+    return `\uFEFF${[headers.join(','), ...rows].join('\r\n')}\r\n`;
+  }
+
+  private toSummary(log: AuditLog): AuditLogSummary {
+    return {
       id: log.id,
       createdAt: log.createdAt,
       correlationId: log.correlationId,
@@ -212,7 +313,13 @@ export class AuditService implements OnModuleInit {
       objectName: log.objectName,
       ipAddress: log.ipAddress,
       message: log.message,
-    }));
+    };
+  }
+
+  private escapeCsv(value: string): string {
+    const spreadsheetSafeValue = /^[=+\-@]/.test(value) ? `'${value}` : value;
+
+    return `"${spreadsheetSafeValue.replaceAll('"', '""')}"`;
   }
 
   private async seedReferences(): Promise<void> {

@@ -122,13 +122,17 @@ function Write-StackState {
     [object[]]$Processes,
 
     [Parameter(Mandatory)]
-    [bool]$PostgreSqlStartedByScript
+    [bool]$PostgreSqlStartedByScript,
+
+    [ValidateSet('development', 'production')]
+    [string]$Mode = 'development'
   )
 
   New-Item -ItemType Directory -Path $script:RuntimeDirectory -Force | Out-Null
   @{
-    version = 1
+    version = 2
     updatedAt = [DateTime]::UtcNow.ToString('o')
+    mode = $Mode
     postgreSqlStartedByScript = $PostgreSqlStartedByScript
     processes = @($Processes)
   } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $script:StatePath -Encoding utf8

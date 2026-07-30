@@ -67,7 +67,8 @@
 
 - **Frontend**: только отправка запросов и отображение результата.
 - **Backend API**: orchestration, mapping ролей, вызовы LDAP/OPA/Vault, запись аудита.
-- **Authentication module**: проверка логина/пароля через LDAP.
+- **Authentication module**: проверка доверенного клиентского сертификата,
+  получение идентификатора из его `CN` и поиск пользователя по `uid` в LDAP.
 - **Decision module**: формирование input для OPA.
 - **Secrets module**: чтение/обновление секрета в Vault.
 - **Audit module**: единый формат и запись событий.
@@ -77,8 +78,10 @@
 
 ### Пошаговый сценарий запроса доступа
 
-1. Пользователь открывает UI и отправляет логин/пароль.  
-2. Backend проверяет пользователя в OpenLDAP и получает группы/атрибуты.  
+1. Браузер устанавливает mTLS-соединение и предъявляет клиентский сертификат;
+   пользователь не вводит логин и пароль.  
+2. Backend проверяет сертификат, получает идентификатор из `CN`, находит
+   пользователя в OpenLDAP по `uid` и получает группы/атрибуты.  
 3. Backend сопоставляет LDAP-группы с ролью системы.  
 4. Пользователь выбирает ресурс и действие.  
 5. Backend создаёт `correlation_id` и событие заявки.  
@@ -257,4 +260,3 @@ create table audit_logs (
 - **Основной PDF проекта**: глава 2 «Архитектура менеджера паролей», бизнес-правила, функциональные требования, ER-диаграмма и стек технологий (стр. 10–25). fileciteturn0file0
 - **PDF по UML компонентам**: компоненты, интерфейсы, зависимости, overview-представление, порты и соединители (стр. 1–6). fileciteturn0file1
 - **Официальные сайты технологий**: NestJS CLI и dev run citeturn5search6turn0search4; Vite `react-ts` scaffold и Node requirements citeturn5search0; Node.js LTS citeturn1search5; OPA server mode и Data API citeturn4search1turn4search0; Vault dev mode и KV engine citeturn0search1turn0search8turn3search3; PostgreSQL current docs and Windows installer citeturn1search7turn1search0; OpenLDAP 2.6 quick start and LTS release citeturn6search1turn2search0; Apache Directory Studio citeturn7search0turn7search1; DBeaver Community citeturn8search1; Git for Windows citeturn7search3; VS Code Windows setup citeturn9search1
-

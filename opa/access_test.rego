@@ -12,6 +12,18 @@ test_admin_can_read_admin_panel if {
     }
 }
 
+test_admin_can_read_registered_resource if {
+    allow with input as {
+        "user": {
+            "username": "ivanov",
+            "role": "admin",
+            "groups": ["employees", "password-manager-admins"],
+        },
+        "resource": "new-resource",
+        "action": "read_secret",
+    }
+}
+
 test_user_cannot_read_admin_panel if {
     not allow with input as {
         "user": {

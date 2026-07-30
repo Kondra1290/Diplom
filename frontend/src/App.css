@@ -336,6 +336,18 @@ footer {
   margin-bottom: 18px;
 }
 
+.resource-form {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(150px, 1fr));
+  align-items: end;
+  gap: 14px;
+  margin-bottom: 18px;
+}
+
+.resource-description-field {
+  grid-column: span 3;
+}
+
 .selected-file {
   color: var(--muted);
   font: 500 11px/1.3 var(--mono);
@@ -387,6 +399,43 @@ footer {
 
 .audit-heading button {
   padding: 10px 14px;
+}
+
+.audit-actions {
+  display: flex;
+  gap: 10px;
+}
+
+.audit-filter-form {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(130px, 1fr)) auto;
+  align-items: end;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.audit-filter-form input,
+.audit-filter-form select {
+  padding: 10px 11px;
+  font-size: 13px;
+}
+
+.audit-filter-form button {
+  padding: 12px 14px;
+}
+
+.audit-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  padding-top: 18px;
+  color: var(--muted);
+  font: 600 11px/1.2 var(--mono);
+}
+
+.audit-pagination button {
+  padding: 9px 12px;
 }
 
 .audit-error {
@@ -479,6 +528,23 @@ th {
   }
 
   .revocation-form {
+    grid-template-columns: 1fr;
+  }
+
+  .resource-form {
+    grid-template-columns: 1fr;
+  }
+
+  .resource-description-field {
+    grid-column: auto;
+  }
+
+  .audit-actions {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .audit-filter-form {
     grid-template-columns: 1fr;
   }
 }

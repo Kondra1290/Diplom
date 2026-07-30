@@ -27,6 +27,8 @@
     "test:unknown": "node ./test/live-unknown-user.mjs",
     "test:revocation": "node ./test/live-revocation.mjs",
     "test:security": "node ./test/security-smoke.mjs",
+    "test:catalog": "node ./scripts/check-resource-catalog.mjs",
+    "test:database-integrity": "node ./scripts/check-database-integrity.mjs",
     "cert:revoke": "node ./scripts/manage-client-certificate.mjs revoke",
     "cert:restore": "node ./scripts/manage-client-certificate.mjs restore",
     "cert:status": "node ./scripts/manage-client-certificate.mjs status"

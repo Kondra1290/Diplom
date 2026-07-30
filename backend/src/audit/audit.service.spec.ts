@@ -1,6 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { DataSource } from 'typeorm';
 import { AuditService } from './audit.service';
+import { AuditQueryDto } from './dto/audit-query.dto';
 
 describe('AuditService', () => {
   let service: AuditService;
@@ -23,5 +24,29 @@ describe('AuditService', () => {
 
   it('should be defined', () => {
     expect(service).toBeDefined();
+  });
+
+  it('protects CSV export from spreadsheet formula injection', async () => {
+    jest.spyOn(service, 'findRecent').mockResolvedValue([
+      {
+        id: '1',
+        createdAt: new Date('2026-07-30T12:00:00Z'),
+        correlationId: '00000000-0000-4000-8000-000000000001',
+        eventType: 'RESOURCE_UPDATED',
+        result: 'SUCCESS',
+        severity: 'INFO',
+        action: 'update_resource',
+        actorUsername: 'ivanov',
+        actorRole: 'admin',
+        actorGroups: ['password-manager-admins'],
+        objectName: 'reports',
+        ipAddress: '127.0.0.1',
+        message: '=HYPERLINK("https://example.invalid")',
+      },
+    ]);
+
+    const csv = await service.exportCsv(new AuditQueryDto());
+
+    expect(csv).toContain('"\'=HYPERLINK(""https://example.invalid"")"');
   });
 });
