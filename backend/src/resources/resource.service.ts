@@ -1,0 +1,84 @@
+import { Injectable, NotFoundException, OnModuleInit } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository } from 'typeorm';
+
+import { Resource } from './resource.entity';
+
+export interface ResourceSummary {
+  code: string;
+  name: string;
+  description: string | null;
+  allowedAction: string;
+}
+
+@Injectable()
+export class ResourceService implements OnModuleInit {
+  constructor(
+    @InjectRepository(Resource)
+    private readonly resourceRepository: Repository<Resource>,
+    private readonly configService: ConfigService,
+  ) {}
+
+  async onModuleInit(): Promise<void> {
+    const defaultResources: Array<Partial<Resource> & Pick<Resource, 'code'>> =
+      [
+        {
+          code: 'test-app',
+          name: 'Тестовое приложение',
+          description: 'Тестовый ресурс для проверки полного контура доступа',
+          vaultMount:
+            this.configService.get<string>('VAULT_SECRET_MOUNT') ?? 'secret',
+          vaultPath:
+            this.configService.get<string>('VAULT_SECRET_PATH') ?? 'test-app',
+          allowedAction: 'read_secret',
+          active: true,
+        },
+        {
+          code: 'admin-panel',
+          name: 'Панель администратора',
+          description: 'Ресурс, доступный только администраторам',
+          vaultMount: 'secret',
+          vaultPath: 'admin-panel',
+          allowedAction: 'read_secret',
+          active: true,
+        },
+      ];
+
+    for (const resource of defaultResources) {
+      const exists = await this.resourceRepository.exists({
+        where: { code: resource.code },
+      });
+
+      if (!exists) {
+        await this.resourceRepository.save(resource);
+      }
+    }
+  }
+
+  async listActive(): Promise<ResourceSummary[]> {
+    const resources = await this.resourceRepository.find({
+      where: { active: true },
+      order: { name: 'ASC' },
+    });
+
+    return resources.map((resource) => ({
+      code: resource.code,
+      name: resource.name,
+      description: resource.description,
+      allowedAction: resource.allowedAction,
+    }));
+  }
+
+  async findActiveByCode(code: string): Promise<Resource> {
+    const resource = await this.resourceRepository.findOne({
+      where: { code, active: true },
+    });
+
+    if (!resource) {
+      throw new NotFoundException('Запрошенный ресурс не найден');
+    }
+
+    return resource;
+  }
+}

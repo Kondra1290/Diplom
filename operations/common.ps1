@@ -1,0 +1,178 @@
+Set-StrictMode -Version Latest
+
+$script:ProjectRoot = Split-Path -Parent $PSScriptRoot
+$script:RuntimeDirectory = Join-Path $script:ProjectRoot 'backend\.temp\stack'
+$script:LogDirectory = Join-Path $script:ProjectRoot 'backend\logs\stack'
+$script:StatePath = Join-Path $script:RuntimeDirectory 'processes.json'
+
+function Test-TcpPort {
+  param(
+    [Parameter(Mandatory)]
+    [string]$HostName,
+
+    [Parameter(Mandatory)]
+    [int]$Port,
+
+    [int]$TimeoutMilliseconds = 1500
+  )
+
+  $targets = if ($HostName -ieq 'localhost') {
+    @('::1', '127.0.0.1')
+  } else {
+    @($HostName)
+  }
+
+  foreach ($target in $targets) {
+    $address = [System.Net.IPAddress]::Parse($target)
+    $client = [System.Net.Sockets.TcpClient]::new($address.AddressFamily)
+
+    try {
+      $connection = $client.BeginConnect($target, $Port, $null, $null)
+
+      if ($connection.AsyncWaitHandle.WaitOne($TimeoutMilliseconds)) {
+        $client.EndConnect($connection)
+        return $true
+      }
+    } catch {
+      # Try the next resolved address.
+    } finally {
+      $client.Dispose()
+    }
+  }
+
+  return $false
+}
+
+function Wait-TcpPort {
+  param(
+    [Parameter(Mandatory)]
+    [string]$HostName,
+
+    [Parameter(Mandatory)]
+    [int]$Port,
+
+    [Parameter(Mandatory)]
+    [string]$ServiceName,
+
+    [int]$TimeoutSeconds = 30
+  )
+
+  $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+
+  while ([DateTime]::UtcNow -lt $deadline) {
+    if (Test-TcpPort -HostName $HostName -Port $Port) {
+      return
+    }
+
+    Start-Sleep -Milliseconds 300
+  }
+
+  throw "$ServiceName did not start listening on ${HostName}:${Port} within $TimeoutSeconds seconds."
+}
+
+function Get-StackServiceStatus {
+  $services = @(
+    [pscustomobject]@{
+      Service = 'PostgreSQL'
+      Endpoint = '127.0.0.1:5432'
+      Available = Test-TcpPort -HostName '127.0.0.1' -Port 5432
+    },
+    [pscustomobject]@{
+      Service = 'OpenLDAP'
+      Endpoint = '192.168.56.11:636'
+      Available = Test-TcpPort -HostName '192.168.56.11' -Port 636
+    },
+    [pscustomobject]@{
+      Service = 'OPA'
+      Endpoint = '127.0.0.1:8181'
+      Available = Test-TcpPort -HostName '127.0.0.1' -Port 8181
+    },
+    [pscustomobject]@{
+      Service = 'Vault'
+      Endpoint = '127.0.0.1:8300'
+      Available = Test-TcpPort -HostName '127.0.0.1' -Port 8300
+    },
+    [pscustomobject]@{
+      Service = 'Backend'
+      Endpoint = 'localhost:3000'
+      Available = Test-TcpPort -HostName 'localhost' -Port 3000
+    },
+    [pscustomobject]@{
+      Service = 'Frontend'
+      Endpoint = 'localhost:5173'
+      Available = Test-TcpPort -HostName 'localhost' -Port 5173
+    }
+  )
+
+  return $services
+}
+
+function Read-StackState {
+  if (-not (Test-Path -LiteralPath $script:StatePath)) {
+    return $null
+  }
+
+  return Get-Content -LiteralPath $script:StatePath -Raw | ConvertFrom-Json
+}
+
+function Write-StackState {
+  param(
+    [Parameter(Mandatory)]
+    [AllowEmptyCollection()]
+    [object[]]$Processes,
+
+    [Parameter(Mandatory)]
+    [bool]$PostgreSqlStartedByScript
+  )
+
+  New-Item -ItemType Directory -Path $script:RuntimeDirectory -Force | Out-Null
+  @{
+    version = 1
+    updatedAt = [DateTime]::UtcNow.ToString('o')
+    postgreSqlStartedByScript = $PostgreSqlStartedByScript
+    processes = @($Processes)
+  } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $script:StatePath -Encoding utf8
+}
+
+function Import-EnvironmentSettings {
+  param(
+    [Parameter(Mandatory)]
+    [string]$Path
+  )
+
+  $settings = @{}
+
+  Get-Content -LiteralPath $Path | ForEach-Object {
+    if ($_ -match '^\s*([^#=\s]+)\s*=\s*(.*)\s*$') {
+      $settings[$matches[1]] = $matches[2].Trim('"').Trim("'")
+    }
+  }
+
+  return $settings
+}
+
+function Repair-DuplicatePathEnvironmentVariable {
+  $pathKeys = @(
+    [Environment]::GetEnvironmentVariables().Keys |
+      Where-Object { [string]$_ -ieq 'Path' }
+  )
+
+  if ($pathKeys.Count -le 1) {
+    return
+  }
+
+  $pathValue = [Environment]::GetEnvironmentVariable(
+    [string]$pathKeys[0],
+    'Process'
+  )
+
+  foreach ($pathKey in $pathKeys) {
+    [Environment]::SetEnvironmentVariable(
+      [string]$pathKey,
+      $null,
+      'Process'
+    )
+  }
+
+  [Environment]::SetEnvironmentVariable('Path', $pathValue, 'Process')
+}

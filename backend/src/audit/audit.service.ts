@@ -1,0 +1,270 @@
+import {
+  Injectable,
+  OnModuleInit,
+  ServiceUnavailableException,
+} from '@nestjs/common';
+import {
+  DataSource,
+  EntityManager,
+  EntityTarget,
+  ObjectLiteral,
+  Repository,
+} from 'typeorm';
+
+import { AuditLog } from './audit-log.entity';
+import {
+  AuditAction,
+  AuditEventType,
+  AuditObjectType,
+  AuditResult,
+  AuditSeverityLevel,
+  AuditSource,
+} from './audit-reference.entities';
+
+export type AuditEventTypeCode =
+  | 'ACCESS_REQUEST_CREATED'
+  | 'LDAP_IDENTITY_RESOLVED'
+  | 'LDAP_IDENTITY_FAILED'
+  | 'OPA_ALLOW'
+  | 'OPA_DENY'
+  | 'OPA_ERROR'
+  | 'VAULT_READ_SUCCESS'
+  | 'VAULT_READ_FAILED'
+  | 'SECRET_ISSUED'
+  | 'CLIENT_CERTIFICATE_REVOKED'
+  | 'CLIENT_CERTIFICATE_RESTORED';
+
+export type AuditResultCode = 'SUCCESS' | 'ALLOW' | 'DENY' | 'ERROR';
+export type AuditSeverityCode = 'INFO' | 'WARN' | 'ERROR';
+export type AuditActionCode =
+  | 'request_access'
+  | 'resolve_identity'
+  | 'check_access'
+  | 'read_secret'
+  | 'issue_secret'
+  | 'revoke_certificate'
+  | 'restore_certificate';
+
+export type AuditObjectTypeCode = 'SECRET_RESOURCE' | 'CLIENT_CERTIFICATE';
+
+export interface AuditEventInput {
+  correlationId: string;
+  eventTypeCode: AuditEventTypeCode;
+  resultCode: AuditResultCode;
+  severityCode: AuditSeverityCode;
+  actionCode: AuditActionCode;
+  objectTypeCode?: AuditObjectTypeCode;
+  actorUsername: string;
+  actorRole?: string;
+  actorGroups?: string[];
+  objectName?: string;
+  ipAddress?: string;
+  message?: string;
+}
+
+interface ReferenceMaps {
+  eventTypes: Map<string, AuditEventType>;
+  sources: Map<string, AuditSource>;
+  results: Map<string, AuditResult>;
+  severities: Map<string, AuditSeverityLevel>;
+  actions: Map<string, AuditAction>;
+  objectTypes: Map<string, AuditObjectType>;
+}
+
+export interface AuditLogSummary {
+  id: string;
+  createdAt: Date;
+  correlationId: string;
+  eventType: string;
+  result: string;
+  severity: string;
+  action: string;
+  actorUsername: string;
+  actorRole: string | null;
+  actorGroups: string[];
+  objectName: string | null;
+  ipAddress: string | null;
+  message: string | null;
+}
+
+const EVENT_TYPES: Record<AuditEventTypeCode, string> = {
+  ACCESS_REQUEST_CREATED: 'Создан запрос доступа',
+  LDAP_IDENTITY_RESOLVED: 'Пользователь найден в LDAP',
+  LDAP_IDENTITY_FAILED: 'Ошибка определения пользователя в LDAP',
+  OPA_ALLOW: 'OPA разрешил доступ',
+  OPA_DENY: 'OPA запретил доступ',
+  OPA_ERROR: 'Ошибка обращения к OPA',
+  VAULT_READ_SUCCESS: 'Секрет прочитан из Vault',
+  VAULT_READ_FAILED: 'Ошибка чтения секрета из Vault',
+  SECRET_ISSUED: 'Секрет выдан пользователю',
+  CLIENT_CERTIFICATE_REVOKED: 'Клиентский сертификат отозван',
+  CLIENT_CERTIFICATE_RESTORED: 'Клиентский сертификат восстановлен',
+};
+
+const RESULTS: Record<AuditResultCode, string> = {
+  SUCCESS: 'Успешно',
+  ALLOW: 'Разрешено',
+  DENY: 'Запрещено',
+  ERROR: 'Ошибка',
+};
+
+const SEVERITIES: Record<AuditSeverityCode, string> = {
+  INFO: 'Информация',
+  WARN: 'Предупреждение',
+  ERROR: 'Ошибка',
+};
+
+const ACTIONS: Record<AuditActionCode, string> = {
+  request_access: 'Запрос доступа',
+  resolve_identity: 'Определение пользователя',
+  check_access: 'Проверка доступа',
+  read_secret: 'Чтение секрета',
+  issue_secret: 'Выдача секрета',
+  revoke_certificate: 'Отзыв клиентского сертификата',
+  restore_certificate: 'Восстановление клиентского сертификата',
+};
+
+@Injectable()
+export class AuditService implements OnModuleInit {
+  private references?: ReferenceMaps;
+
+  constructor(private readonly dataSource: DataSource) {}
+
+  async onModuleInit(): Promise<void> {
+    await this.seedReferences();
+    this.references = await this.loadReferences();
+  }
+
+  async record(
+    input: AuditEventInput,
+    entityManager?: EntityManager,
+  ): Promise<void> {
+    const references = this.references;
+
+    if (!references) {
+      throw new ServiceUnavailableException('Журнал аудита недоступен');
+    }
+
+    const eventType = references.eventTypes.get(input.eventTypeCode);
+    const source = references.sources.get('BACKEND');
+    const result = references.results.get(input.resultCode);
+    const severity = references.severities.get(input.severityCode);
+    const action = references.actions.get(input.actionCode);
+    const objectType = references.objectTypes.get(
+      input.objectTypeCode ?? 'SECRET_RESOURCE',
+    );
+
+    if (
+      !eventType ||
+      !source ||
+      !result ||
+      !severity ||
+      !action ||
+      !objectType
+    ) {
+      throw new ServiceUnavailableException('Журнал аудита недоступен');
+    }
+
+    try {
+      const repository = entityManager
+        ? entityManager.getRepository(AuditLog)
+        : this.dataSource.getRepository(AuditLog);
+
+      await repository.save({
+        correlationId: input.correlationId,
+        eventType,
+        source,
+        result,
+        severity,
+        action,
+        objectType,
+        actorUsername: input.actorUsername,
+        actorRole: input.actorRole ?? null,
+        actorGroups: input.actorGroups?.join(',') ?? null,
+        objectName: input.objectName ?? null,
+        ipAddress: input.ipAddress ?? null,
+        message: input.message ?? null,
+      });
+    } catch {
+      throw new ServiceUnavailableException('Журнал аудита недоступен');
+    }
+  }
+
+  async findRecent(limit: number): Promise<AuditLogSummary[]> {
+    const logs = await this.dataSource.getRepository(AuditLog).find({
+      order: { createdAt: 'DESC' },
+      take: limit,
+    });
+
+    return logs.map((log) => ({
+      id: log.id,
+      createdAt: log.createdAt,
+      correlationId: log.correlationId,
+      eventType: log.eventType.code,
+      result: log.result.code,
+      severity: log.severity.code,
+      action: log.action.code,
+      actorUsername: log.actorUsername,
+      actorRole: log.actorRole,
+      actorGroups: log.actorGroups
+        ? log.actorGroups.split(',').filter(Boolean)
+        : [],
+      objectName: log.objectName,
+      ipAddress: log.ipAddress,
+      message: log.message,
+    }));
+  }
+
+  private async seedReferences(): Promise<void> {
+    await this.upsertReferences(AuditEventType, EVENT_TYPES);
+    await this.upsertReferences(AuditSource, {
+      BACKEND: 'Backend API',
+    });
+    await this.upsertReferences(AuditResult, RESULTS);
+    await this.upsertReferences(AuditSeverityLevel, SEVERITIES);
+    await this.upsertReferences(AuditAction, ACTIONS);
+    await this.upsertReferences(AuditObjectType, {
+      SECRET_RESOURCE: 'Ресурс с секретом',
+      CLIENT_CERTIFICATE: 'Клиентский сертификат',
+    });
+  }
+
+  private async upsertReferences<T extends ObjectLiteral>(
+    entity: EntityTarget<T>,
+    values: Record<string, string>,
+  ): Promise<void> {
+    const repository = this.dataSource.getRepository(entity);
+
+    await repository.upsert(
+      Object.entries(values).map(
+        ([code, name]) => ({ code, name }) as unknown as T,
+      ),
+      ['code'],
+    );
+  }
+
+  private async loadReferences(): Promise<ReferenceMaps> {
+    return {
+      eventTypes: await this.toMap(
+        this.dataSource.getRepository(AuditEventType),
+      ),
+      sources: await this.toMap(this.dataSource.getRepository(AuditSource)),
+      results: await this.toMap(this.dataSource.getRepository(AuditResult)),
+      severities: await this.toMap(
+        this.dataSource.getRepository(AuditSeverityLevel),
+      ),
+      actions: await this.toMap(this.dataSource.getRepository(AuditAction)),
+      objectTypes: await this.toMap(
+        this.dataSource.getRepository(AuditObjectType),
+      ),
+    };
+  }
+
+  private async toMap<T extends { code: string }>(
+    repository: Repository<T>,
+  ): Promise<Map<string, T>> {
+    const rows = await repository.find();
+
+    return new Map(rows.map((row) => [row.code, row]));
+  }
+}

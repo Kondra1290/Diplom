@@ -1,0 +1,42 @@
+# Local environment and backups
+**/.env
+**/.env.*
+!**/.env.example
+backups/
+
+# Dependencies and generated output
+**/node_modules/
+**/dist/
+**/build/
+**/coverage/
+**/.npm-cache/
+**/.temp/
+**/logs/
+*.log
+
+# Local certificates and private key material
+backend/certs/
+**/*.pfx
+**/*.key
+**/*-key.pem
+**/*.csr
+**/*.srl
+
+# Runtime service state
+vault/data/
+vault/runtime/
+vault/tls/
+
+# Large third-party binaries downloaded locally
+opa/opa.exe
+vault/vault.exe
+
+# Database and repository backup artifacts
+*.dump
+*.bundle
+
+# IDE and operating system files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

@@ -1,0 +1,22 @@
+import { Column, CreateDateColumn, Entity, PrimaryColumn } from 'typeorm';
+
+@Entity({ name: 'revoked_client_certificates' })
+export class RevokedClientCertificate {
+  @PrimaryColumn({ name: 'serial_number', type: 'varchar', length: 128 })
+  serialNumber!: string;
+
+  @Column({ name: 'common_name', type: 'varchar', length: 128, nullable: true })
+  commonName!: string | null;
+
+  @Column({ type: 'text' })
+  reason!: string;
+
+  @Column({ type: 'boolean', default: true })
+  active!: boolean;
+
+  @CreateDateColumn({ name: 'revoked_at', type: 'timestamptz' })
+  revokedAt!: Date;
+
+  @Column({ name: 'restored_at', type: 'timestamptz', nullable: true })
+  restoredAt!: Date | null;
+}

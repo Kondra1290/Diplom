@@ -1,0 +1,102 @@
+import { readFileSync } from 'node:fs';
+import http from 'node:http';
+import https from 'node:https';
+import net from 'node:net';
+import process from 'node:process';
+
+import pg from 'pg';
+
+process.loadEnvFile('.env');
+
+function checkTcp(name, host, port) {
+  return new Promise((resolve) => {
+    const socket = net.createConnection({ host, port });
+    const finish = (available, errorCode) => {
+      socket.destroy();
+      resolve({ name, available, errorCode });
+    };
+
+    socket.setTimeout(5000);
+    socket.once('connect', () => finish(true));
+    socket.once('timeout', () => finish(false, 'ETIMEDOUT'));
+    socket.once('error', (error) => finish(false, error.code));
+  });
+}
+
+function checkHttp(name, url, options = {}) {
+  return new Promise((resolve) => {
+    const transport = url.protocol === 'https:' ? https : http;
+    const request = transport.get(
+      url,
+      {
+        ...options,
+        timeout: 5000,
+      },
+      (response) => {
+        response.resume();
+        resolve({
+          name,
+          available: response.statusCode >= 200 && response.statusCode < 300,
+          status: response.statusCode,
+        });
+      },
+    );
+
+    request.once('timeout', () => {
+      request.destroy(
+        Object.assign(new Error('Request timed out'), { code: 'ETIMEDOUT' }),
+      );
+    });
+    request.once('error', (error) => {
+      resolve({ name, available: false, errorCode: error.code });
+    });
+  });
+}
+
+const ldapUrl = new URL(process.env.LDAP_URL);
+const vaultUrl = new URL('/v1/sys/health', process.env.VAULT_ADDR);
+const backendPort = Number(process.env.PORT ?? 3000);
+const checks = await Promise.all([
+  checkTcp('OpenLDAP', ldapUrl.hostname, Number(ldapUrl.port || 636)),
+  checkTcp('Backend', 'localhost', backendPort),
+  checkHttp('OPA', new URL('/health', process.env.OPA_URL)),
+  checkHttp('Vault', vaultUrl, {
+    ca: readFileSync(process.env.VAULT_CA_PATH),
+    rejectUnauthorized: true,
+  }),
+  checkHttp('Frontend', new URL('http://localhost:5173')),
+]);
+
+const { Client } = pg;
+const database = new Client({
+  host: process.env.PGHOST,
+  port: Number(process.env.PGPORT),
+  user: process.env.PGUSER,
+  password: process.env.PGPASSWORD,
+  database: process.env.PGDATABASE,
+  connectionTimeoutMillis: 5000,
+});
+
+try {
+  await database.connect();
+  await database.query('SELECT 1');
+  checks.push({ name: 'PostgreSQL', available: true });
+} catch (error) {
+  checks.push({
+    name: 'PostgreSQL',
+    available: false,
+    errorCode: error.code,
+  });
+} finally {
+  await database.end().catch(() => undefined);
+}
+
+const unavailable = checks.filter((check) => !check.available);
+
+console.log(JSON.stringify({ checks }, null, 2));
+
+if (unavailable.length > 0) {
+  throw new Error(
+    `Required services are unavailable: ${unavailable.map((check) => check.name).join(', ')}`,
+  );
+}

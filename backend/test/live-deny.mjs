@@ -1,0 +1,214 @@
+import { existsSync, readFileSync } from 'node:fs';
+import https from 'node:https';
+import process from 'node:process';
+
+import pg from 'pg';
+
+process.loadEnvFile('.env');
+
+for (const path of ['certs/petrov-cert.pem', 'certs/petrov-key.pem']) {
+  if (!existsSync(path)) {
+    throw new Error(
+      `Required test certificate is missing: ${path}. Run ldap/create-client-certificate.ps1 first.`,
+    );
+  }
+}
+
+const port = Number(process.env.PORT ?? 3000);
+const tls = {
+  hostname: 'localhost',
+  port,
+  ca: readFileSync(process.env.HTTPS_CA_PATH),
+  cert: readFileSync('certs/petrov-cert.pem'),
+  key: readFileSync('certs/petrov-key.pem'),
+  rejectUnauthorized: true,
+};
+
+function request(path, method = 'GET', body) {
+  return new Promise((resolve, reject) => {
+    const requestBody = body ? JSON.stringify(body) : undefined;
+    const req = https.request(
+      {
+        ...tls,
+        path,
+        method,
+        headers: requestBody
+          ? {
+              'content-type': 'application/json',
+              'content-length': Buffer.byteLength(requestBody),
+            }
+          : undefined,
+      },
+      (response) => {
+        let raw = '';
+
+        response.setEncoding('utf8');
+        response.on('data', (chunk) => {
+          raw += chunk;
+        });
+        response.on('end', () => {
+          resolve({
+            status: response.statusCode,
+            data: raw ? JSON.parse(raw) : null,
+          });
+        });
+      },
+    );
+
+    req.on('error', reject);
+    req.end(requestBody);
+  });
+}
+
+function assert(condition, message) {
+  if (!condition) {
+    throw new Error(message);
+  }
+}
+
+function describeAccessResponse(response) {
+  return JSON.stringify({
+    status: response.status,
+    allowed: response.data?.allowed,
+    reason: response.data?.reason,
+    error: response.data?.error,
+    message: response.data?.message,
+  });
+}
+
+const identity = await request('/ldap/me');
+assert(identity.status === 200, `GET /ldap/me returned ${identity.status}`);
+assert(identity.data.username === 'petrov', 'Unexpected LDAP username');
+assert(identity.data.role === 'user', 'Petrov unexpectedly has admin role');
+assert(
+  identity.data.groups.includes('employees'),
+  'Petrov is not a member of employees',
+);
+assert(
+  !identity.data.groups.includes('password-manager-admins'),
+  'Petrov unexpectedly belongs to password-manager-admins',
+);
+
+const resources = await request('/resources');
+assert(resources.status === 200, `GET /resources returned ${resources.status}`);
+assert(
+  resources.data.some((resource) => resource.code === 'test-app'),
+  'Allowed resource test-app is missing from the catalog',
+);
+assert(
+  !resources.data.some((resource) => resource.code === 'admin-panel'),
+  'Denied resource admin-panel is visible in the filtered catalog',
+);
+
+const allowedAccess = await request('/access/request', 'POST', {
+  resource: 'test-app',
+  action: 'read_secret',
+});
+assert(
+  allowedAccess.status === 201 && allowedAccess.data.allowed === true,
+  `Petrov could not access test-app: ${describeAccessResponse(allowedAccess)}`,
+);
+
+const deniedAccess = await request('/access/request', 'POST', {
+  resource: 'admin-panel',
+  action: 'read_secret',
+});
+assert(
+  deniedAccess.status === 403 && deniedAccess.data.allowed === false,
+  `Petrov was not denied access to admin-panel: ${describeAccessResponse(deniedAccess)}`,
+);
+assert(
+  deniedAccess.data.reason === 'denied_by_policy',
+  'Unexpected deny reason',
+);
+assert(
+  typeof deniedAccess.data.correlationId === 'string',
+  'Denied request has no correlationId',
+);
+
+const audit = await request('/audit?limit=10');
+assert(
+  audit.status === 403,
+  `Petrov unexpectedly accessed the audit endpoint: ${audit.status}`,
+);
+
+const { Client } = pg;
+const database = new Client({
+  host: process.env.PGHOST,
+  port: Number(process.env.PGPORT),
+  user: process.env.PGUSER,
+  password: process.env.PGPASSWORD,
+  database: process.env.PGDATABASE,
+});
+
+await database.connect();
+
+try {
+  const requests = await database.query(
+    `SELECT ar.correlation_id, ar.status, r.code
+       FROM access_requests ar
+       JOIN resources r ON r.id = ar.resource_id
+      WHERE ar.correlation_id = ANY($1::uuid[])`,
+    [[allowedAccess.data.correlationId, deniedAccess.data.correlationId]],
+  );
+  const deniedEvents = await database.query(
+    `SELECT aet.code
+       FROM audit_logs al
+       JOIN audit_event_types aet ON aet.id = al.event_type_id
+      WHERE al.correlation_id = $1`,
+    [deniedAccess.data.correlationId],
+  );
+  const deniedEventCodes = deniedEvents.rows.map((row) => row.code);
+
+  assert(
+    requests.rows.some(
+      (row) => row.code === 'test-app' && row.status === 'ISSUED',
+    ),
+    'Allowed access request was not persisted as ISSUED',
+  );
+  assert(
+    requests.rows.some(
+      (row) => row.code === 'admin-panel' && row.status === 'DENIED',
+    ),
+    'Denied access request was not persisted as DENIED',
+  );
+  assert(
+    deniedEventCodes.includes('OPA_DENY'),
+    'OPA_DENY audit event is missing',
+  );
+  assert(
+    !deniedEventCodes.some((code) => code.startsWith('VAULT_')),
+    'Vault was called after the OPA deny decision',
+  );
+} finally {
+  await database.end();
+}
+
+console.log(
+  JSON.stringify(
+    {
+      identity: {
+        username: identity.data.username,
+        role: identity.data.role,
+        groups: identity.data.groups,
+      },
+      resourceCatalog: resources.data.map((resource) => resource.code),
+      allowedAccess: {
+        resource: 'test-app',
+        status: allowedAccess.status,
+        requestStatus: 'ISSUED',
+        secretFields: Object.keys(allowedAccess.data.secret ?? {}),
+      },
+      deniedAccess: {
+        resource: 'admin-panel',
+        status: deniedAccess.status,
+        reason: deniedAccess.data.reason,
+        requestStatus: 'DENIED',
+        vaultCalled: false,
+      },
+      auditEndpointStatus: audit.status,
+    },
+    null,
+    2,
+  ),
+);
