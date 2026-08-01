@@ -25,10 +25,17 @@ export class AccessRequestService implements OnApplicationBootstrap {
 
   async onApplicationBootstrap(): Promise<void> {
     const recovered = await this.recoverStaleRequests();
+    const closedSessions = await this.recoverAbandonedSessions();
 
     if (recovered > 0) {
       this.logger.warn(
         `Recovered ${recovered} stale pending access request(s).`,
+      );
+    }
+
+    if (closedSessions > 0) {
+      this.logger.warn(
+        `Closed ${closedSessions} access session(s) lost during a previous backend shutdown.`,
       );
     }
   }
@@ -138,6 +145,81 @@ export class AccessRequestService implements OnApplicationBootstrap {
     }
   }
 
+  async recoverAbandonedSessions(): Promise<number> {
+    try {
+      return await this.dataSource.transaction(async (entityManager) => {
+        const repository = entityManager.getRepository(AccessRequest);
+        const activeRequests = await repository.find({
+          where: { status: 'ACTIVE' },
+        });
+        let recovered = 0;
+
+        for (const request of activeRequests) {
+          const updateResult = await repository.update(
+            { correlationId: request.correlationId, status: 'ACTIVE' },
+            { status: 'CLOSED', decidedAt: new Date() },
+          );
+
+          if (updateResult.affected !== 1) {
+            continue;
+          }
+
+          await this.recordSessionFinalization(
+            request,
+            'SESSION_EXPIRED',
+            'Сессия закрыта после перезапуска backend; данные сессии в памяти утрачены',
+            entityManager,
+          );
+          recovered += 1;
+        }
+
+        return recovered;
+      });
+    } catch {
+      throw new ServiceUnavailableException(
+        'Не удалось восстановить состояние сессий доступа',
+      );
+    }
+  }
+
+  async finalizeActiveSession(
+    correlationId: string,
+    eventType: 'SESSION_CLOSED' | 'SESSION_EXPIRED',
+  ): Promise<void> {
+    try {
+      await this.dataSource.transaction(async (entityManager) => {
+        const repository = entityManager.getRepository(AccessRequest);
+        const request = await repository.findOne({
+          where: { correlationId, status: 'ACTIVE' },
+        });
+
+        if (!request) {
+          throw new Error('Active access request was not found');
+        }
+
+        const updateResult = await repository.update(
+          { correlationId, status: 'ACTIVE' },
+          { status: 'CLOSED', decidedAt: new Date() },
+        );
+
+        if (updateResult.affected !== 1) {
+          throw new Error('Active access request changed concurrently');
+        }
+
+        await this.recordSessionFinalization(
+          request,
+          eventType,
+          undefined,
+          entityManager,
+        );
+      });
+    } catch {
+      throw new ServiceUnavailableException(
+        'Не удалось завершить сессию доступа',
+      );
+    }
+  }
+
   private async update(
     correlationId: string,
     changes: Partial<AccessRequest>,
@@ -156,5 +238,31 @@ export class AccessRequestService implements OnApplicationBootstrap {
         'Не удалось обновить состояние заявки на доступ',
       );
     }
+  }
+
+  private async recordSessionFinalization(
+    request: AccessRequest,
+    eventType: 'SESSION_CLOSED' | 'SESSION_EXPIRED',
+    message: string | undefined,
+    entityManager: Parameters<AuditService['record']>[1],
+  ): Promise<void> {
+    await this.auditService.record(
+      {
+        correlationId: request.correlationId,
+        eventTypeCode: eventType,
+        resultCode: 'SUCCESS',
+        severityCode: 'INFO',
+        actionCode: 'close_session',
+        actorUsername: request.actorUsername,
+        actorRole: request.actorRole ?? undefined,
+        actorGroups: request.actorGroups
+          ? request.actorGroups.split(',').filter(Boolean)
+          : undefined,
+        objectName: request.resource.code,
+        ipAddress: request.ipAddress ?? undefined,
+        message,
+      },
+      entityManager,
+    );
   }
 }

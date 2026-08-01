@@ -1,5 +1,6 @@
 import { ConflictException } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
+import { ConfigService } from '@nestjs/config';
 import { DataSource } from 'typeorm';
 
 import { AuditService } from '../audit/audit.service';
@@ -41,6 +42,12 @@ describe('ResourceAdministrationService', () => {
           provide: AuditService,
           useValue: auditService,
         },
+        {
+          provide: ConfigService,
+          useValue: {
+            get: jest.fn().mockReturnValue('192.168.56.11:8080'),
+          },
+        },
       ],
     }).compile();
 
@@ -68,6 +75,7 @@ describe('ResourceAdministrationService', () => {
           name: 'Reports',
           vaultMount: 'secret',
           vaultPath: 'reports',
+          targetUrl: 'http://192.168.56.11:8080/reports/',
         },
         {
           actor: {
@@ -104,6 +112,7 @@ describe('ResourceAdministrationService', () => {
           name: 'Reports',
           vaultMount: 'secret',
           vaultPath: 'reports',
+          targetUrl: 'http://192.168.56.11:8080/reports/',
         },
         {
           actor: {

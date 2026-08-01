@@ -1,6 +1,6 @@
 package access
 
-test_admin_can_read_admin_panel if {
+test_admin_can_open_admin_panel_session if {
     allow with input as {
         "user": {
             "username": "ivanov",
@@ -8,11 +8,11 @@ test_admin_can_read_admin_panel if {
             "groups": ["employees", "password-manager-admins"],
         },
         "resource": "admin-panel",
-        "action": "read_secret",
+        "action": "open_session",
     }
 }
 
-test_admin_can_read_registered_resource if {
+test_admin_can_open_registered_resource_session if {
     allow with input as {
         "user": {
             "username": "ivanov",
@@ -20,11 +20,11 @@ test_admin_can_read_registered_resource if {
             "groups": ["employees", "password-manager-admins"],
         },
         "resource": "new-resource",
-        "action": "read_secret",
+        "action": "open_session",
     }
 }
 
-test_user_cannot_read_admin_panel if {
+test_user_cannot_open_admin_panel_session if {
     not allow with input as {
         "user": {
             "username": "petrov",
@@ -32,11 +32,11 @@ test_user_cannot_read_admin_panel if {
             "groups": ["employees"],
         },
         "resource": "admin-panel",
-        "action": "read_secret",
+        "action": "open_session",
     }
 }
 
-test_employee_can_read_test_app if {
+test_employee_can_open_test_app_session if {
     allow with input as {
         "user": {
             "username": "petrov",
@@ -44,11 +44,11 @@ test_employee_can_read_test_app if {
             "groups": ["employees"],
         },
         "resource": "test-app",
-        "action": "read_secret",
+        "action": "open_session",
     }
 }
 
-test_user_without_employee_group_cannot_read_test_app if {
+test_user_without_employee_group_cannot_open_test_app_session if {
     not allow with input as {
         "user": {
             "username": "guest",
@@ -56,6 +56,86 @@ test_user_without_employee_group_cannot_read_test_app if {
             "groups": [],
         },
         "resource": "test-app",
-        "action": "read_secret",
+        "action": "open_session",
+    }
+}
+
+test_grafana_user_allowed_from_trusted_network_during_business_hours if {
+    allow with input as {
+        "user": {
+            "username": "petrov",
+            "role": "user",
+            "groups": ["employees", "grafana-users"],
+        },
+        "resource": "grafana",
+        "action": "open_session",
+        "request": {
+            "ip_address": "192.168.56.1",
+            "requested_at": "2026-07-31T09:00:00Z",
+        },
+    }
+}
+
+test_grafana_user_denied_from_untrusted_network if {
+    not allow with input as {
+        "user": {
+            "username": "petrov",
+            "role": "user",
+            "groups": ["grafana-users"],
+        },
+        "resource": "grafana",
+        "action": "open_session",
+        "request": {
+            "ip_address": "203.0.113.10",
+            "requested_at": "2026-07-31T09:00:00Z",
+        },
+    }
+}
+
+test_grafana_user_denied_outside_business_hours if {
+    not allow with input as {
+        "user": {
+            "username": "petrov",
+            "role": "user",
+            "groups": ["grafana-users"],
+        },
+        "resource": "grafana",
+        "action": "open_session",
+        "request": {
+            "ip_address": "127.0.0.1",
+            "requested_at": "2026-07-31T18:00:00Z",
+        },
+    }
+}
+
+test_grafana_user_denied_on_weekend if {
+    not allow with input as {
+        "user": {
+            "username": "petrov",
+            "role": "user",
+            "groups": ["grafana-users"],
+        },
+        "resource": "grafana",
+        "action": "open_session",
+        "request": {
+            "ip_address": "127.0.0.1",
+            "requested_at": "2026-08-01T09:00:00Z",
+        },
+    }
+}
+
+test_admin_without_grafana_group_is_denied if {
+    not allow with input as {
+        "user": {
+            "username": "ivanov",
+            "role": "admin",
+            "groups": ["password-manager-admins"],
+        },
+        "resource": "grafana",
+        "action": "open_session",
+        "request": {
+            "ip_address": "127.0.0.1",
+            "requested_at": "2026-07-31T09:00:00Z",
+        },
     }
 }

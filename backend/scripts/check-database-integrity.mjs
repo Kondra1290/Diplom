@@ -143,7 +143,7 @@ try {
   const invalidStatusResult = await database.query(
     `SELECT count(*)::integer AS count
        FROM access_requests
-      WHERE status NOT IN ('PENDING', 'ALLOWED', 'DENIED', 'ISSUED', 'ERROR')`,
+      WHERE status NOT IN ('PENDING', 'ALLOWED', 'DENIED', 'ISSUED', 'ACTIVE', 'CLOSED', 'ERROR')`,
   );
   addCheck(
     'valid_access_request_statuses',
@@ -182,6 +182,44 @@ try {
     `${incompleteIssuedResult.rows[0].count} incomplete rows`,
   );
 
+  const incompleteActiveResult = await database.query(
+    `SELECT count(*)::integer AS count
+       FROM access_requests request
+      WHERE request.status = 'ACTIVE'
+        AND NOT EXISTS (
+          SELECT 1
+            FROM audit_logs log
+            JOIN audit_event_types event_type
+              ON event_type.id = log.event_type_id
+           WHERE log.correlation_id = request.correlation_id
+             AND event_type.code = 'SESSION_OPENED'
+        )`,
+  );
+  addCheck(
+    'active_sessions_have_audit',
+    incompleteActiveResult.rows[0].count === 0,
+    `${incompleteActiveResult.rows[0].count} incomplete rows`,
+  );
+
+  const incompleteClosedResult = await database.query(
+    `SELECT count(*)::integer AS count
+       FROM access_requests request
+      WHERE request.status = 'CLOSED'
+        AND NOT EXISTS (
+          SELECT 1
+            FROM audit_logs log
+            JOIN audit_event_types event_type
+              ON event_type.id = log.event_type_id
+           WHERE log.correlation_id = request.correlation_id
+             AND event_type.code IN ('SESSION_CLOSED', 'SESSION_EXPIRED')
+        )`,
+  );
+  addCheck(
+    'closed_sessions_have_audit',
+    incompleteClosedResult.rows[0].count === 0,
+    `${incompleteClosedResult.rows[0].count} incomplete rows`,
+  );
+
   const incompleteDeniedResult = await database.query(
     `SELECT count(*)::integer AS count
        FROM access_requests request
@@ -218,15 +256,50 @@ try {
        FROM resources
       WHERE active = true
         AND (
-          allowed_action <> 'read_secret'
+          allowed_action <> 'open_session'
           OR vault_mount = ''
           OR vault_path = ''
+          OR connector_type NOT IN ('http_basic', 'grafana_basic_proxy')
+          OR target_url IS NULL
+          OR target_url = ''
+          OR session_ttl_seconds NOT BETWEEN 60 AND 3600
         )`,
   );
   addCheck(
     'valid_active_resources',
     invalidResourceResult.rows[0].count === 0,
     `${invalidResourceResult.rows[0].count} invalid rows`,
+  );
+
+  const allowedTargets = new Set(
+    requireSetting('ACCESS_TARGET_ALLOWLIST')
+      .split(',')
+      .map((value) => value.trim().toLowerCase())
+      .filter(Boolean),
+  );
+  const targetResult = await database.query(
+    `SELECT code, target_url
+       FROM resources
+      WHERE active = true`,
+  );
+  const invalidTargets = targetResult.rows.filter((resource) => {
+    try {
+      const url = new URL(resource.target_url);
+      const authority = `${url.hostname.toLowerCase()}:${
+        url.port || (url.protocol === 'https:' ? '443' : '80')
+      }`;
+
+      return !allowedTargets.has(authority);
+    } catch {
+      return true;
+    }
+  });
+  addCheck(
+    'active_resource_targets_allowlisted',
+    invalidTargets.length === 0,
+    invalidTargets.length === 0
+      ? 'all active resource targets are allowlisted'
+      : invalidTargets.map((resource) => resource.code).join(', '),
   );
 
   console.log(JSON.stringify({ checks }, null, 2));

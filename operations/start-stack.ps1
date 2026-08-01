@@ -112,6 +112,14 @@ if (-not (Test-TcpPort -HostName '192.168.56.11' -Port 636)) {
   throw 'OpenLDAP LDAPS is unavailable. In Ubuntu run: sudo systemctl start slapd && sudo ss -lntp | grep '':636'''
 }
 
+if (-not (Test-TcpPort -HostName '192.168.56.11' -Port 8080)) {
+  throw 'Brokered demo resource is unavailable. In Ubuntu run: cd /media/sf_Diplom && python3 ./demo-resource/server.py --host 0.0.0.0 --port 8080 --test-user demo-test --admin-user demo-admin'
+}
+
+if (-not (Test-TcpPort -HostName '192.168.56.11' -Port 3000)) {
+  throw 'Grafana is unavailable. In Ubuntu run: sudo systemctl start grafana-server'
+}
+
 if (-not (Test-TcpPort -HostName '127.0.0.1' -Port 8181)) {
   Start-TrackedProcess `
     -ServiceName 'opa' `
@@ -120,7 +128,8 @@ if (-not (Test-TcpPort -HostName '127.0.0.1' -Port 8181)) {
       'run',
       '--server',
       '--watch',
-      (Join-Path $script:ProjectRoot 'opa\access.rego')
+      '.\opa\access.rego',
+      '.\opa\access-data.json'
     ) `
     -WorkingDirectory $script:ProjectRoot `
     -ExpectedProcessName 'opa'

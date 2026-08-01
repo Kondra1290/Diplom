@@ -6,18 +6,16 @@ const API_URL = (
   import.meta.env.VITE_API_URL ?? "https://localhost:3000"
 ).replace(/\/+$/, "");
 const AUDIT_PAGE_SIZE = 30;
-const SECRET_DISPLAY_SECONDS = 60;
-
-interface CredentialSecret {
-  username: string;
-  password: string;
-}
 
 interface AccessAllowedResponse {
   allowed: true;
   correlationId: string;
   resource: string;
-  secret: CredentialSecret;
+  session: {
+    sessionId: string;
+    expiresAt: string;
+    launchUrl: string;
+  };
 }
 
 interface ErrorResponse {
@@ -31,6 +29,8 @@ interface ResourceSummary {
   name: string;
   description: string | null;
   allowedAction: string;
+  connectorType: string;
+  sessionTtlSeconds: number;
 }
 
 interface CurrentIdentity {
@@ -66,6 +66,9 @@ interface ResourceAdministrationSummary {
   vaultMount: string;
   vaultPath: string;
   allowedAction: string;
+  connectorType: string;
+  targetUrl: string | null;
+  sessionTtlSeconds: number;
   active: boolean;
   createdAt: string;
   updatedAt: string;
@@ -146,10 +149,22 @@ async function patchJson<T>(path: string, body: unknown): Promise<T> {
   return payload as T;
 }
 
+async function deleteRequest(path: string): Promise<void> {
+  const response = await fetch(`${API_URL}${path}`, {
+    method: "DELETE",
+    cache: "no-store",
+  });
+
+  if (!response.ok) {
+    const payload = (await response.json()) as ErrorResponse;
+    throw new Error(readErrorMessage(response.status, payload));
+  }
+}
+
 function App() {
   const [resources, setResources] = useState<ResourceSummary[]>([]);
   const [resource, setResource] = useState("");
-  const [action, setAction] = useState("read_secret");
+  const [action, setAction] = useState("open_session");
   const [identity, setIdentity] = useState<CurrentIdentity | null>(null);
   const [auditLogs, setAuditLogs] = useState<AuditLogSummary[]>([]);
   const [revocations, setRevocations] = useState<
@@ -175,14 +190,18 @@ function App() {
   const [newResourceDescription, setNewResourceDescription] = useState("");
   const [newResourceVaultMount, setNewResourceVaultMount] = useState("secret");
   const [newResourceVaultPath, setNewResourceVaultPath] = useState("");
+  const [newResourceConnectorType, setNewResourceConnectorType] =
+    useState("http_basic");
+  const [newResourceTargetUrl, setNewResourceTargetUrl] = useState("");
+  const [newResourceSessionTtl, setNewResourceSessionTtl] = useState(300);
   const [certificatePem, setCertificatePem] = useState("");
   const [certificateFileName, setCertificateFileName] = useState("");
   const [revocationReason, setRevocationReason] = useState("");
   const [certificateInputKey, setCertificateInputKey] = useState(0);
   const [isCatalogLoading, setIsCatalogLoading] = useState(true);
   const [result, setResult] = useState<AccessAllowedResponse | null>(null);
-  const [secretSecondsRemaining, setSecretSecondsRemaining] = useState(0);
-  const [secretNotice, setSecretNotice] = useState<string>();
+  const [sessionSecondsRemaining, setSessionSecondsRemaining] = useState(0);
+  const [sessionNotice, setSessionNotice] = useState<string>();
   const [correlationId, setCorrelationId] = useState<string>();
   const [error, setError] = useState<string>();
   const [isLoading, setIsLoading] = useState(false);
@@ -250,9 +269,10 @@ function App() {
           }
 
           try {
-            const catalog = await getJson<ResourceAdministrationSummary[]>(
-              "/admin/resources",
-            );
+            const catalog =
+              await getJson<ResourceAdministrationSummary[]>(
+                "/admin/resources",
+              );
 
             if (!cancelled) {
               setAdminResources(catalog);
@@ -296,20 +316,26 @@ function App() {
       return;
     }
 
-    const intervalId = window.setInterval(() => {
-      setSecretSecondsRemaining((value) => Math.max(0, value - 1));
-    }, 1000);
-    const timeoutId = window.setTimeout(() => {
-      setResult(null);
-      setSecretSecondsRemaining(0);
-      setSecretNotice(
-        "Секрет автоматически скрыт по истечении безопасного времени отображения.",
+    const updateRemainingTime = () => {
+      const seconds = Math.max(
+        0,
+        Math.ceil(
+          (new Date(result.session.expiresAt).getTime() - Date.now()) / 1000,
+        ),
       );
-    }, SECRET_DISPLAY_SECONDS * 1000);
+      setSessionSecondsRemaining(seconds);
+
+      if (seconds === 0) {
+        setResult(null);
+        setSessionNotice("Срок действия сессии истёк.");
+      }
+    };
+
+    updateRemainingTime();
+    const intervalId = window.setInterval(updateRemainingTime, 1000);
 
     return () => {
       window.clearInterval(intervalId);
-      window.clearTimeout(timeoutId);
     };
   }, [result]);
 
@@ -442,8 +468,7 @@ function App() {
 
   async function refreshResourceCatalog(): Promise<void> {
     try {
-      const availableResources =
-        await getJson<ResourceSummary[]>("/resources");
+      const availableResources = await getJson<ResourceSummary[]>("/resources");
       setResources(availableResources);
 
       if (
@@ -477,7 +502,10 @@ function App() {
           description: newResourceDescription,
           vaultMount: newResourceVaultMount,
           vaultPath: newResourceVaultPath,
-          allowedAction: "read_secret",
+          allowedAction: "open_session",
+          connectorType: newResourceConnectorType,
+          targetUrl: newResourceTargetUrl,
+          sessionTtlSeconds: newResourceSessionTtl,
           active: true,
         },
       );
@@ -487,6 +515,9 @@ function App() {
       setNewResourceName("");
       setNewResourceDescription("");
       setNewResourceVaultPath("");
+      setNewResourceConnectorType("http_basic");
+      setNewResourceTargetUrl("");
+      setNewResourceSessionTtl(300);
       await Promise.all([
         refreshAdminResources(),
         refreshResourceCatalog(),
@@ -626,8 +657,8 @@ function App() {
     event.preventDefault();
     setIsLoading(true);
     setResult(null);
-    setSecretSecondsRemaining(0);
-    setSecretNotice(undefined);
+    setSessionSecondsRemaining(0);
+    setSessionNotice(undefined);
     setCorrelationId(undefined);
     setError(undefined);
 
@@ -650,7 +681,6 @@ function App() {
       }
 
       setResult(payload as AccessAllowedResponse);
-      setSecretSecondsRemaining(SECRET_DISPLAY_SECONDS);
       setCorrelationId((payload as AccessAllowedResponse).correlationId);
       await refreshAudit();
     } catch (requestError: unknown) {
@@ -670,16 +700,42 @@ function App() {
     const selected = resources.find((item) => item.code === code);
 
     setResource(code);
-    setAction(selected?.allowedAction ?? "read_secret");
+    setAction(selected?.allowedAction ?? "open_session");
     setResult(null);
-    setSecretSecondsRemaining(0);
-    setSecretNotice(undefined);
+    setSessionSecondsRemaining(0);
+    setSessionNotice(undefined);
   }
 
-  function hideSecret(): void {
-    setResult(null);
-    setSecretSecondsRemaining(0);
-    setSecretNotice("Секрет скрыт.");
+  function openResource(): void {
+    if (!result) {
+      return;
+    }
+
+    window.open(`${API_URL}${result.session.launchUrl}`, "_blank", "noopener");
+  }
+
+  async function closeSession(): Promise<void> {
+    if (!result) {
+      return;
+    }
+
+    try {
+      await deleteRequest(
+        `/access/sessions/${encodeURIComponent(result.session.sessionId)}`,
+      );
+      setResult(null);
+      setSessionSecondsRemaining(0);
+      setSessionNotice(
+        "Сессия доступа завершена. Учётные данные удалены из памяти backend.",
+      );
+      await refreshAudit();
+    } catch (closeError: unknown) {
+      setError(
+        closeError instanceof Error
+          ? closeError.message
+          : "Не удалось завершить сессию доступа.",
+      );
+    }
   }
 
   return (
@@ -690,7 +746,7 @@ function App() {
         </div>
         <div>
           <p className="eyebrow">Password Manager</p>
-          <h1>Запрос доступа к секрету</h1>
+          <h1>Доступ к защищённым ресурсам</h1>
         </div>
         <div className="identity-status">
           <span className="certificate-status">mTLS</span>
@@ -762,18 +818,11 @@ function App() {
               </p>
             )}
 
-            <label>
-              Действие
-              <select value={action} disabled>
-                <option value="read_secret">Получить секрет</option>
-              </select>
-            </label>
-
             <button
               type="submit"
               disabled={isLoading || isCatalogLoading || !resource}
             >
-              {isLoading ? "Проверяем доступ…" : "Запросить доступ"}
+              {isLoading ? "Открываем сессию…" : "Получить доступ"}
             </button>
           </form>
 
@@ -792,7 +841,7 @@ function App() {
             <span className="step">02</span>
           </div>
 
-          {!result && !error && !secretNotice && (
+          {!result && !error && !sessionNotice && (
             <div className="empty-state">
               <div className="empty-icon" aria-hidden="true">
                 ◇
@@ -801,10 +850,10 @@ function App() {
             </div>
           )}
 
-          {!result && !error && secretNotice && (
+          {!result && !error && sessionNotice && (
             <div className="message success-message">
-              <strong>Секрет больше не отображается</strong>
-              <p>{secretNotice}</p>
+              <strong>Сессия завершена</strong>
+              <p>{sessionNotice}</p>
             </div>
           )}
 
@@ -816,31 +865,27 @@ function App() {
           )}
 
           {result && (
-            <div className="secret-card">
+            <div className="session-card">
               <div className="message success-message">
-                <strong>Доступ разрешён</strong>
+                <strong>Сессия доступа готова</strong>
                 <p>
-                  Секрет получен из Vault и будет автоматически скрыт через{" "}
-                  {secretSecondsRemaining} сек.
+                  Backend выполнил вход в ресурс. Логин и пароль не передавались
+                  в браузер. До завершения сессии: {sessionSecondsRemaining}{" "}
+                  сек.
                 </p>
               </div>
-              <dl>
-                <div>
-                  <dt>Имя</dt>
-                  <dd>{result.secret.username}</dd>
-                </div>
-                <div>
-                  <dt>Пароль</dt>
-                  <dd className="secret-value">{result.secret.password}</dd>
-                </div>
-              </dl>
-              <button
-                className="secondary"
-                type="button"
-                onClick={hideSecret}
-              >
-                Скрыть секрет
-              </button>
+              <div className="session-actions">
+                <button type="button" onClick={openResource}>
+                  Открыть ресурс
+                </button>
+                <button
+                  className="secondary"
+                  type="button"
+                  onClick={() => void closeSession()}
+                >
+                  Завершить сессию
+                </button>
+              </div>
             </div>
           )}
 
@@ -870,10 +915,9 @@ function App() {
           </div>
 
           <p className="admin-description">
-            Здесь хранятся только название ресурса, действие и служебный путь
-            Vault. Значения секретов остаются исключительно в Vault. Перед
-            включением ресурса его секрет и разрешение AppRole необходимо
-            подготовить в Vault.
+            Здесь хранятся только метаданные ресурса, адрес целевого ПО и
+            служебный путь Vault. Значения секретов остаются исключительно в
+            Vault и используются backend только внутри короткоживущей сессии.
           </p>
 
           <form className="resource-form" onSubmit={createResource}>
@@ -928,6 +972,44 @@ function App() {
                 required
               />
             </label>
+            <label>
+              Тип коннектора
+              <select
+                value={newResourceConnectorType}
+                onChange={(event) =>
+                  setNewResourceConnectorType(event.target.value)
+                }
+              >
+                <option value="http_basic">HTTP Basic</option>
+                <option value="grafana_basic_proxy">Grafana Basic Proxy</option>
+              </select>
+            </label>
+            <label>
+              URL ресурса
+              <input
+                type="url"
+                value={newResourceTargetUrl}
+                onChange={(event) =>
+                  setNewResourceTargetUrl(event.target.value)
+                }
+                maxLength={2000}
+                placeholder="http://192.168.56.11:8080/app/"
+                required
+              />
+            </label>
+            <label>
+              TTL сессии, сек.
+              <input
+                type="number"
+                value={newResourceSessionTtl}
+                onChange={(event) =>
+                  setNewResourceSessionTtl(Number(event.target.value))
+                }
+                min={60}
+                max={3600}
+                required
+              />
+            </label>
             <label className="resource-description-field">
               Описание
               <input
@@ -947,7 +1029,8 @@ function App() {
                 !newResourceCode ||
                 !newResourceName ||
                 !newResourceVaultMount ||
-                !newResourceVaultPath
+                !newResourceVaultPath ||
+                !newResourceTargetUrl
               }
             >
               {isResourceActionLoading ? "Выполняется…" : "Добавить ресурс"}
@@ -972,6 +1055,7 @@ function App() {
                   <th>Код</th>
                   <th>Название</th>
                   <th>Путь Vault</th>
+                  <th>Целевой URL</th>
                   <th>Статус</th>
                   <th>Действие</th>
                 </tr>
@@ -986,6 +1070,11 @@ function App() {
                     <td>
                       <code className="serial-number">
                         {item.vaultMount}/{item.vaultPath}
+                      </code>
+                    </td>
+                    <td>
+                      <code className="serial-number">
+                        {item.targetUrl ?? "не настроен"}
                       </code>
                     </td>
                     <td>
@@ -1013,7 +1102,7 @@ function App() {
                 ))}
                 {adminResources.length === 0 && (
                   <tr>
-                    <td colSpan={5}>Каталог ресурсов пуст.</td>
+                    <td colSpan={6}>Каталог ресурсов пуст.</td>
                   </tr>
                 )}
               </tbody>
@@ -1205,7 +1294,9 @@ function App() {
                 <option value="">Все</option>
                 <option value="OPA_ALLOW">OPA_ALLOW</option>
                 <option value="OPA_DENY">OPA_DENY</option>
-                <option value="SECRET_ISSUED">SECRET_ISSUED</option>
+                <option value="SESSION_OPENED">SESSION_OPENED</option>
+                <option value="SESSION_CLOSED">SESSION_CLOSED</option>
+                <option value="SESSION_EXPIRED">SESSION_EXPIRED</option>
                 <option value="RESOURCE_CREATED">RESOURCE_CREATED</option>
                 <option value="RESOURCE_UPDATED">RESOURCE_UPDATED</option>
                 <option value="CLIENT_CERTIFICATE_REVOKED">
@@ -1302,9 +1393,7 @@ function App() {
               className="secondary"
               type="button"
               disabled={auditLogs.length < AUDIT_PAGE_SIZE}
-              onClick={() =>
-                void refreshAudit(auditOffset + AUDIT_PAGE_SIZE)
-              }
+              onClick={() => void refreshAudit(auditOffset + AUDIT_PAGE_SIZE)}
             >
               Далее
             </button>
@@ -1313,8 +1402,9 @@ function App() {
       )}
 
       <footer>
-        Значения секретов хранятся в Vault. PostgreSQL содержит каталог
-        ресурсов, заявки доступа, журнал событий и служебные метаданные.
+        Значения секретов хранятся в Vault и не передаются пользователю.
+        PostgreSQL содержит каталог ресурсов, заявки доступа, журнал событий и
+        служебные метаданные.
       </footer>
     </main>
   );

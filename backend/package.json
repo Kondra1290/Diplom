@@ -27,8 +27,12 @@
     "test:unknown": "node ./test/live-unknown-user.mjs",
     "test:revocation": "node ./test/live-revocation.mjs",
     "test:security": "node ./test/security-smoke.mjs",
+    "test:sessions": "node ./test/live-session-security.mjs",
+    "test:session-recovery": "node ./test/live-session-recovery.mjs",
+    "test:grafana": "node ./test/live-grafana.mjs",
     "test:catalog": "node ./scripts/check-resource-catalog.mjs",
     "test:database-integrity": "node ./scripts/check-database-integrity.mjs",
+    "resource:active": "node ./scripts/set-resource-active.mjs",
     "cert:revoke": "node ./scripts/manage-client-certificate.mjs revoke",
     "cert:restore": "node ./scripts/manage-client-certificate.mjs restore",
     "cert:status": "node ./scripts/manage-client-certificate.mjs status"

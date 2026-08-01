@@ -241,42 +241,11 @@ button:disabled {
   background: #fff1f2;
 }
 
-.secret-card dl {
+.session-actions {
   display: grid;
-  gap: 1px;
-  margin: 18px 0;
-  overflow: hidden;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--line);
-}
-
-.secret-card dl div {
-  display: grid;
-  grid-template-columns: 110px minmax(0, 1fr);
-  background: #fbfcfe;
-}
-
-.secret-card dt,
-.secret-card dd {
-  margin: 0;
-  padding: 13px 14px;
-}
-
-.secret-card dt {
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 700;
-}
-
-.secret-card dd {
-  overflow-wrap: anywhere;
-  color: var(--ink);
-  font: 600 13px/1.35 var(--mono);
-}
-
-.secret-value {
-  user-select: all;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin-top: 18px;
 }
 
 .secondary {

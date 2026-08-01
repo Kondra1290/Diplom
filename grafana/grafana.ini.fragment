@@ -1,0 +1,26 @@
+# Merge these settings into /etc/grafana/grafana.ini after creating the
+# pm-broker-viewer account. Do not duplicate existing INI sections.
+
+[server]
+protocol = http
+http_addr = 192.168.56.11
+http_port = 3000
+domain = localhost
+root_url = https://localhost:3000/grafana/
+serve_from_sub_path = true
+
+[auth.basic]
+enabled = true
+password_policy = true
+
+[auth.anonymous]
+enabled = false
+
+[users]
+allow_sign_up = false
+auto_assign_org = true
+auto_assign_org_role = Viewer
+
+[security]
+cookie_secure = true
+cookie_samesite = strict

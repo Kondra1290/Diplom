@@ -15,6 +15,10 @@ export interface OpaAccessInput {
   };
   resource: string;
   action: string;
+  request: {
+    ip_address: string;
+    requested_at: string;
+  };
 }
 
 interface OpaDecisionResponse {

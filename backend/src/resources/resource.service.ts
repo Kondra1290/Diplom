@@ -10,6 +10,8 @@ export interface ResourceSummary {
   name: string;
   description: string | null;
   allowedAction: string;
+  connectorType: string;
+  sessionTtlSeconds: number;
 }
 
 @Injectable()
@@ -31,7 +33,10 @@ export class ResourceService implements OnModuleInit {
             this.configService.get<string>('VAULT_SECRET_MOUNT') ?? 'secret',
           vaultPath:
             this.configService.get<string>('VAULT_SECRET_PATH') ?? 'test-app',
-          allowedAction: 'read_secret',
+          allowedAction: 'open_session',
+          connectorType: 'http_basic',
+          targetUrl: 'http://192.168.56.11:8080/test-app/',
+          sessionTtlSeconds: 300,
           active: true,
         },
         {
@@ -40,7 +45,10 @@ export class ResourceService implements OnModuleInit {
           description: 'Ресурс, доступный только администраторам',
           vaultMount: 'secret',
           vaultPath: 'admin-panel',
-          allowedAction: 'read_secret',
+          allowedAction: 'open_session',
+          connectorType: 'http_basic',
+          targetUrl: 'http://192.168.56.11:8080/admin-panel/',
+          sessionTtlSeconds: 300,
           active: true,
         },
       ];
@@ -67,6 +75,8 @@ export class ResourceService implements OnModuleInit {
       name: resource.name,
       description: resource.description,
       allowedAction: resource.allowedAction,
+      connectorType: resource.connectorType,
+      sessionTtlSeconds: resource.sessionTtlSeconds,
     }));
   }
 

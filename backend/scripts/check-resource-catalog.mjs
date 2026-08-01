@@ -100,7 +100,7 @@ await database.connect();
 
 try {
   const resourceResult = await database.query(
-    `SELECT code, vault_mount, vault_path
+    `SELECT code, vault_mount, vault_path, connector_type, target_url, session_ttl_seconds
        FROM resources
       WHERE active = true
       ORDER BY code`,
@@ -143,6 +143,20 @@ try {
       capabilityResponse[vaultPath] ??
       capabilityResponse.data?.[vaultPath] ??
       [];
+
+    if (
+      !['http_basic', 'grafana_basic_proxy'].includes(resource.connector_type) ||
+      !resource.target_url ||
+      resource.session_ttl_seconds < 60 ||
+      resource.session_ttl_seconds > 3600
+    ) {
+      checks.push({
+        resource: resource.code,
+        vaultPath,
+        status: 'invalid_connector_metadata',
+      });
+      continue;
+    }
 
     if (!capabilities.includes('read')) {
       checks.push({

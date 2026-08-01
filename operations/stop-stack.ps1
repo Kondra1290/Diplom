@@ -37,8 +37,27 @@ function Stop-TrackedProcessTree {
     $ErrorActionPreference = $previousErrorActionPreference
   }
 
-  if ($LASTEXITCODE -ne 0 -and (Get-Process -Id $ProcessId -ErrorAction SilentlyContinue)) {
-    throw "Failed to stop tracked process tree $ProcessId`: $taskkillOutput"
+  if ($LASTEXITCODE -ne 0) {
+    $remainingProcess = Get-Process -Id $ProcessId -ErrorAction SilentlyContinue
+
+    if ($remainingProcess) {
+      if ($remainingProcess.ProcessName -ne $ExpectedProcessName) {
+        throw "PID $ProcessId changed ownership after taskkill failure and was not stopped."
+      }
+
+      try {
+        Stop-Process -Id $ProcessId -Force -ErrorAction Stop
+        Start-Sleep -Milliseconds 200
+      } catch {
+        throw "Failed to stop tracked process tree $ProcessId with taskkill and Stop-Process: $taskkillOutput"
+      }
+
+      if (Get-Process -Id $ProcessId -ErrorAction SilentlyContinue) {
+        throw "Tracked process $ProcessId is still running after taskkill and Stop-Process."
+      }
+
+      Write-Warning "taskkill could not stop tracked PID $ProcessId; verified Stop-Process fallback succeeded."
+    }
   }
 }
 
@@ -130,8 +149,27 @@ function Stop-UntrackedProjectService {
       $ErrorActionPreference = $previousErrorActionPreference
     }
 
-    if ($LASTEXITCODE -ne 0 -and (Get-Process -Id $processId -ErrorAction SilentlyContinue)) {
-      throw "Failed to stop verified $ServiceName process $processId`: $taskkillOutput"
+    if ($LASTEXITCODE -ne 0) {
+      $remainingProcess = Get-Process -Id $processId -ErrorAction SilentlyContinue
+
+      if ($remainingProcess) {
+        if (-not (Test-ProjectProcess -ProcessId $processId -ServiceName $ServiceName)) {
+          throw "PID $processId on port $Port no longer matches verified service $ServiceName and was not stopped."
+        }
+
+        try {
+          Stop-Process -Id $processId -Force -ErrorAction Stop
+          Start-Sleep -Milliseconds 200
+        } catch {
+          throw "Failed to stop verified $ServiceName process $processId with taskkill and Stop-Process: $taskkillOutput"
+        }
+
+        if (Get-Process -Id $processId -ErrorAction SilentlyContinue) {
+          throw "Verified $ServiceName process $processId is still running after taskkill and Stop-Process."
+        }
+
+        Write-Warning "taskkill could not stop verified $ServiceName PID $processId; Stop-Process fallback succeeded."
+      }
     }
 
     Write-Output "Stopped project service on port $Port`: $ServiceName (PID $processId)"

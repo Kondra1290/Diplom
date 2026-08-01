@@ -1,8 +1,9 @@
-import { Controller, Get, UseGuards } from '@nestjs/common';
+import { Controller, Get, Ip, UseGuards } from '@nestjs/common';
 
 import { ClientCertificateGuard } from '../auth/client-certificate.guard';
 import { ClientIdentity } from '../auth/client-identity.decorator';
 import { OpaService } from '../integrations/opa.service';
+import { createPolicyRequestContext } from '../integrations/policy-request-context';
 import { LdapService } from '../ldap/ldap.service';
 import { ResourceService, ResourceSummary } from './resource.service';
 
@@ -18,9 +19,11 @@ export class ResourceController {
   @Get()
   async list(
     @ClientIdentity() clientIdentity: string,
+    @Ip() ipAddress: string,
   ): Promise<ResourceSummary[]> {
     const identity = await this.ldapService.findIdentity(clientIdentity);
     const resources = await this.resourceService.listActive();
+    const policyRequest = createPolicyRequestContext(ipAddress);
     const decisions = await Promise.all(
       resources.map((resource) =>
         this.opaService.isAllowed({
@@ -31,6 +34,7 @@ export class ResourceController {
           },
           resource: resource.code,
           action: resource.allowedAction,
+          request: policyRequest,
         }),
       ),
     );

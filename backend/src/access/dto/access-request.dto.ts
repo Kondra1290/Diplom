@@ -5,6 +5,6 @@ export class AccessRequestDto {
   @IsNotEmpty()
   resource!: string;
 
-  @IsIn(['read_secret'])
-  action!: 'read_secret';
+  @IsIn(['open_session'])
+  action!: 'open_session';
 }

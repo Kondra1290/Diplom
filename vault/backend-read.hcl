@@ -5,3 +5,7 @@ path "secret/data/test-app" {
 path "secret/data/admin-panel" {
   capabilities = ["read"]
 }
+
+path "secret/data/grafana" {
+  capabilities = ["read"]
+}

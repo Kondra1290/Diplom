@@ -4,11 +4,25 @@ import { ForbiddenException, Injectable } from '@nestjs/common';
 
 import { AuditEventInput, AuditService } from '../audit/audit.service';
 import { OpaAccessInput, OpaService } from '../integrations/opa.service';
+import { createPolicyRequestContext } from '../integrations/policy-request-context';
 import { CredentialSecret, VaultService } from '../integrations/vault.service';
 import { LdapService, LdapUserIdentity } from '../ldap/ldap.service';
 import { ResourceService } from '../resources/resource.service';
 import { AccessRequestService } from './access-request.service';
+import {
+  AccessSessionService,
+  AccessSessionSummary,
+} from './access-session.service';
 import { AccessRequestDto } from './dto/access-request.dto';
+import {
+  ProxiedResourceResponse,
+  WebResourceConnectorService,
+} from './web-resource-connector.service';
+import {
+  GrafanaConnectorService,
+  GrafanaProxyRequest,
+  GrafanaProxyResponse,
+} from './grafana-connector.service';
 
 export interface AccessDeniedResponse {
   allowed: false;
@@ -20,7 +34,7 @@ export interface AccessAllowedResponse {
   allowed: true;
   correlationId: string;
   resource: string;
-  secret: CredentialSecret;
+  session: AccessSessionSummary;
 }
 
 export type AccessResponse = AccessDeniedResponse | AccessAllowedResponse;
@@ -34,6 +48,9 @@ export class AccessService {
     private readonly auditService: AuditService,
     private readonly resourceService: ResourceService,
     private readonly accessRequestService: AccessRequestService,
+    private readonly accessSessionService: AccessSessionService,
+    private readonly webResourceConnectorService: WebResourceConnectorService,
+    private readonly grafanaConnectorService: GrafanaConnectorService,
   ) {}
 
   async requestAccess(
@@ -42,6 +59,7 @@ export class AccessService {
     ipAddress?: string,
   ): Promise<AccessResponse> {
     const correlationId = randomUUID();
+    const policyRequest = createPolicyRequestContext(ipAddress);
     const resource = await this.resourceService.findActiveByCode(dto.resource);
 
     if (resource.allowedAction !== dto.action) {
@@ -118,6 +136,7 @@ export class AccessService {
       },
       resource: dto.resource,
       action: dto.action,
+      request: policyRequest,
     };
 
     let allowed: boolean;
@@ -190,20 +209,102 @@ export class AccessService {
       severityCode: 'INFO',
       actionCode: 'read_secret',
     });
+
     await this.auditService.record({
       ...identityAudit,
-      eventTypeCode: 'SECRET_ISSUED',
+      eventTypeCode: 'TARGET_AUTH_STARTED',
       resultCode: 'SUCCESS',
       severityCode: 'INFO',
-      actionCode: 'issue_secret',
+      actionCode: 'authenticate_target',
     });
-    await this.accessRequestService.setStatus(correlationId, 'ISSUED');
+
+    try {
+      if (resource.connectorType === 'grafana_basic_proxy') {
+        await this.grafanaConnectorService.verifyAccess(resource, secret);
+      } else {
+        await this.webResourceConnectorService.verifyAccess(resource, secret);
+      }
+    } catch (error: unknown) {
+      await this.accessRequestService.setStatus(correlationId, 'ERROR');
+      await this.auditService.record({
+        ...identityAudit,
+        eventTypeCode: 'TARGET_AUTH_FAILED',
+        resultCode: 'ERROR',
+        severityCode: 'ERROR',
+        actionCode: 'authenticate_target',
+        message: 'Target resource authentication failed',
+      });
+      throw error;
+    }
+
+    await this.auditService.record({
+      ...identityAudit,
+      eventTypeCode: 'TARGET_AUTH_SUCCESS',
+      resultCode: 'SUCCESS',
+      severityCode: 'INFO',
+      actionCode: 'authenticate_target',
+    });
+
+    await this.accessSessionService.closeOwnedResourceSessions(
+      clientIdentity,
+      resource.code,
+    );
+    await this.accessRequestService.setStatus(correlationId, 'ACTIVE');
+    await this.auditService.record({
+      ...identityAudit,
+      eventTypeCode: 'SESSION_OPENED',
+      resultCode: 'SUCCESS',
+      severityCode: 'INFO',
+      actionCode: 'open_session',
+    });
+
+    const session = this.accessSessionService.create(
+      clientIdentity,
+      correlationId,
+      resource,
+      secret,
+    );
 
     return {
       allowed: true,
       correlationId,
       resource: dto.resource,
-      secret,
+      session,
     };
+  }
+
+  async getSessionContent(
+    clientIdentity: string,
+    sessionId: string,
+  ): Promise<ProxiedResourceResponse> {
+    const session = await this.accessSessionService.getOwned(
+      sessionId,
+      clientIdentity,
+    );
+
+    return this.webResourceConnectorService.fetchResource(
+      session.resource,
+      session.credentials,
+    );
+  }
+
+  async closeSession(clientIdentity: string, sessionId: string): Promise<void> {
+    await this.accessSessionService.closeOwned(sessionId, clientIdentity);
+  }
+
+  async proxyGrafana(
+    clientIdentity: string,
+    request: GrafanaProxyRequest,
+  ): Promise<GrafanaProxyResponse> {
+    const session = await this.accessSessionService.getOwnedForResource(
+      clientIdentity,
+      'grafana',
+    );
+
+    return this.grafanaConnectorService.proxy(
+      session.resource,
+      session.credentials,
+      request,
+    );
   }
 }

@@ -47,7 +47,8 @@ foreach ($name in @(
   'PGUSER',
   'PGPASSWORD',
   'PGDATABASE',
-  'DB_SYNCHRONIZE'
+  'DB_SYNCHRONIZE',
+  'ACCESS_TARGET_ALLOWLIST'
 )) {
   Require-ProductionSetting -Name $name
 }
@@ -66,6 +67,16 @@ if ($settings.LDAP_URL -notmatch '^ldaps://') {
 
 if ($settings.VAULT_ADDR -notmatch '^https://') {
   Add-ReadinessIssue 'VAULT_ADDR must use https:// in production.'
+}
+
+foreach ($target in @(
+  $settings.ACCESS_TARGET_ALLOWLIST.Split(',') |
+    ForEach-Object { $_.Trim() } |
+    Where-Object { $_ }
+)) {
+  if ($target -notmatch '^[A-Za-z0-9.-]+:\d{1,5}$') {
+    Add-ReadinessIssue "ACCESS_TARGET_ALLOWLIST contains an invalid host:port: $target"
+  }
 }
 
 if ($settings.FRONTEND_ORIGINS -match '(^|,)\s*\*\s*(,|$)') {

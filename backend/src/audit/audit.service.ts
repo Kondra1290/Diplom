@@ -35,7 +35,12 @@ export type AuditEventTypeCode =
   | 'OPA_ERROR'
   | 'VAULT_READ_SUCCESS'
   | 'VAULT_READ_FAILED'
-  | 'SECRET_ISSUED'
+  | 'TARGET_AUTH_STARTED'
+  | 'TARGET_AUTH_SUCCESS'
+  | 'TARGET_AUTH_FAILED'
+  | 'SESSION_OPENED'
+  | 'SESSION_CLOSED'
+  | 'SESSION_EXPIRED'
   | 'CLIENT_CERTIFICATE_REVOKED'
   | 'CLIENT_CERTIFICATE_RESTORED'
   | 'RESOURCE_CREATED'
@@ -49,7 +54,9 @@ export type AuditActionCode =
   | 'resolve_identity'
   | 'check_access'
   | 'read_secret'
-  | 'issue_secret'
+  | 'authenticate_target'
+  | 'open_session'
+  | 'close_session'
   | 'revoke_certificate'
   | 'restore_certificate'
   | 'create_resource'
@@ -107,7 +114,12 @@ const EVENT_TYPES: Record<AuditEventTypeCode, string> = {
   OPA_ERROR: 'Ошибка обращения к OPA',
   VAULT_READ_SUCCESS: 'Секрет прочитан из Vault',
   VAULT_READ_FAILED: 'Ошибка чтения секрета из Vault',
-  SECRET_ISSUED: 'Секрет выдан пользователю',
+  TARGET_AUTH_STARTED: 'Начата аутентификация в целевом ресурсе',
+  TARGET_AUTH_SUCCESS: 'Аутентификация в целевом ресурсе выполнена',
+  TARGET_AUTH_FAILED: 'Ошибка аутентификации в целевом ресурсе',
+  SESSION_OPENED: 'Сессия доступа открыта',
+  SESSION_CLOSED: 'Сессия доступа закрыта',
+  SESSION_EXPIRED: 'Истёк срок сессии доступа',
   CLIENT_CERTIFICATE_REVOKED: 'Клиентский сертификат отозван',
   CLIENT_CERTIFICATE_RESTORED: 'Клиентский сертификат восстановлен',
   RESOURCE_CREATED: 'Ресурс добавлен в каталог',
@@ -133,7 +145,9 @@ const ACTIONS: Record<AuditActionCode, string> = {
   resolve_identity: 'Определение пользователя',
   check_access: 'Проверка доступа',
   read_secret: 'Чтение секрета',
-  issue_secret: 'Выдача секрета',
+  authenticate_target: 'Аутентификация в целевом ресурсе',
+  open_session: 'Открытие сессии',
+  close_session: 'Закрытие сессии',
   revoke_certificate: 'Отзыв клиентского сертификата',
   restore_certificate: 'Восстановление клиентского сертификата',
   create_resource: 'Создание ресурса',

@@ -1,0 +1,21 @@
+{
+  "policy_config": {
+    "grafana": {
+      "allowed_cidrs": [
+        "127.0.0.0/8",
+        "::1/128",
+        "192.168.56.0/24"
+      ],
+      "timezone": "Europe/Moscow",
+      "start_hour": 8,
+      "end_hour": 20,
+      "allowed_weekdays": [
+        "Monday",
+        "Tuesday",
+        "Wednesday",
+        "Thursday",
+        "Friday"
+      ]
+    }
+  }
+}

@@ -102,7 +102,7 @@ assert(
 
 const allowedAccess = await request('/access/request', 'POST', {
   resource: 'test-app',
-  action: 'read_secret',
+  action: 'open_session',
 });
 assert(
   allowedAccess.status === 201 && allowedAccess.data.allowed === true,
@@ -111,7 +111,7 @@ assert(
 
 const deniedAccess = await request('/access/request', 'POST', {
   resource: 'admin-panel',
-  action: 'read_secret',
+  action: 'open_session',
 });
 assert(
   deniedAccess.status === 403 && deniedAccess.data.allowed === false,
@@ -124,6 +124,23 @@ assert(
 assert(
   typeof deniedAccess.data.correlationId === 'string',
   'Denied request has no correlationId',
+);
+assert(
+  typeof allowedAccess.data.session?.sessionId === 'string',
+  'Allowed response has no brokered session',
+);
+assert(
+  !Object.hasOwn(allowedAccess.data, 'secret'),
+  'Allowed response exposed a secret',
+);
+
+const closeAllowedSession = await request(
+  `/access/sessions/${encodeURIComponent(allowedAccess.data.session.sessionId)}`,
+  'DELETE',
+);
+assert(
+  closeAllowedSession.status === 204,
+  `Could not close Petrov session: ${closeAllowedSession.status}`,
 );
 
 const audit = await request('/audit?limit=10');
@@ -162,9 +179,9 @@ try {
 
   assert(
     requests.rows.some(
-      (row) => row.code === 'test-app' && row.status === 'ISSUED',
+      (row) => row.code === 'test-app' && row.status === 'CLOSED',
     ),
-    'Allowed access request was not persisted as ISSUED',
+    'Allowed access request was not persisted as CLOSED',
   );
   assert(
     requests.rows.some(
@@ -196,8 +213,9 @@ console.log(
       allowedAccess: {
         resource: 'test-app',
         status: allowedAccess.status,
-        requestStatus: 'ISSUED',
-        secretFields: Object.keys(allowedAccess.data.secret ?? {}),
+        requestStatus: 'CLOSED',
+        sessionCreated: true,
+        secretExposed: Object.hasOwn(allowedAccess.data, 'secret'),
       },
       deniedAccess: {
         resource: 'admin-panel',

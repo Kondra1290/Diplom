@@ -11,7 +11,7 @@ import {
 import { Resource } from '../resources/resource.entity';
 
 export type AccessRequestStatus =
-  'PENDING' | 'ALLOWED' | 'DENIED' | 'ISSUED' | 'ERROR';
+  'PENDING' | 'ALLOWED' | 'DENIED' | 'ACTIVE' | 'CLOSED' | 'ERROR';
 
 @Entity({ name: 'access_requests' })
 @Index('idx_access_requests_requested_at', ['requestedAt'])

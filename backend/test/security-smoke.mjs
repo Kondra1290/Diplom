@@ -7,6 +7,7 @@ const scenarios = [
   ['unknown LDAP identity is rejected', './test/live-unknown-user.mjs'],
   ['administrator allow flow', './test/live-smoke.mjs'],
   ['ordinary user allow and deny flow', './test/live-deny.mjs'],
+  ['brokered session isolation', './test/live-session-security.mjs'],
   [
     'administrative client certificate lifecycle',
     './test/live-admin-certificates.mjs',

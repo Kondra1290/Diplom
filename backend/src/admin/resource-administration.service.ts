@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto';
 
 import {
+  BadRequestException,
   ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { DataSource } from 'typeorm';
 
 import { AuditService } from '../audit/audit.service';
@@ -25,6 +27,9 @@ export interface ResourceAdministrationSummary {
   vaultMount: string;
   vaultPath: string;
   allowedAction: string;
+  connectorType: string;
+  targetUrl: string | null;
+  sessionTtlSeconds: number;
   active: boolean;
   createdAt: Date;
   updatedAt: Date;
@@ -35,6 +40,7 @@ export class ResourceAdministrationService {
   constructor(
     private readonly dataSource: DataSource,
     private readonly auditService: AuditService,
+    private readonly configService: ConfigService,
   ) {}
 
   async list(): Promise<ResourceAdministrationSummary[]> {
@@ -49,6 +55,8 @@ export class ResourceAdministrationService {
     input: CreateResourceDto,
     context: AdministrationContext,
   ): Promise<ResourceAdministrationSummary> {
+    this.requireAllowedTarget(input.targetUrl);
+
     return this.dataSource.transaction(async (entityManager) => {
       const repository = entityManager.getRepository(Resource);
       const existing = await repository.findOneBy({ code: input.code });
@@ -63,7 +71,10 @@ export class ResourceAdministrationService {
         description: input.description?.trim() || null,
         vaultMount: input.vaultMount,
         vaultPath: input.vaultPath,
-        allowedAction: input.allowedAction ?? 'read_secret',
+        allowedAction: input.allowedAction ?? 'open_session',
+        connectorType: input.connectorType ?? 'http_basic',
+        targetUrl: input.targetUrl,
+        sessionTtlSeconds: input.sessionTtlSeconds ?? 300,
         active: input.active ?? true,
       });
       const saved = await repository.save(resource);
@@ -123,8 +134,24 @@ export class ResourceAdministrationService {
         resource.allowedAction = input.allowedAction;
       }
 
+      if (input.connectorType !== undefined) {
+        resource.connectorType = input.connectorType;
+      }
+
+      if (input.targetUrl !== undefined) {
+        resource.targetUrl = input.targetUrl;
+      }
+
+      if (input.sessionTtlSeconds !== undefined) {
+        resource.sessionTtlSeconds = input.sessionTtlSeconds;
+      }
+
       if (input.active !== undefined) {
         resource.active = input.active;
+      }
+
+      if (resource.active) {
+        this.requireAllowedTarget(resource.targetUrl);
       }
 
       const saved = await repository.save(resource);
@@ -161,9 +188,54 @@ export class ResourceAdministrationService {
       vaultMount: resource.vaultMount,
       vaultPath: resource.vaultPath,
       allowedAction: resource.allowedAction,
+      connectorType: resource.connectorType,
+      targetUrl: resource.targetUrl,
+      sessionTtlSeconds: resource.sessionTtlSeconds,
       active: resource.active,
       createdAt: resource.createdAt,
       updatedAt: resource.updatedAt,
     };
+  }
+
+  private requireAllowedTarget(target: string | null): void {
+    if (!target) {
+      throw new BadRequestException(
+        'Для активного ресурса требуется целевой URL',
+      );
+    }
+
+    let url: URL;
+
+    try {
+      url = new URL(target);
+    } catch {
+      throw new BadRequestException('Указан некорректный целевой URL');
+    }
+
+    if (
+      !['http:', 'https:'].includes(url.protocol) ||
+      url.username ||
+      url.password
+    ) {
+      throw new BadRequestException(
+        'Целевой URL не соответствует требованиям безопасности',
+      );
+    }
+
+    const authority = `${url.hostname.toLowerCase()}:${
+      url.port || (url.protocol === 'https:' ? '443' : '80')
+    }`;
+    const allowedTargets = new Set(
+      (this.configService.get<string>('ACCESS_TARGET_ALLOWLIST') ?? '')
+        .split(',')
+        .map((value) => value.trim().toLowerCase())
+        .filter(Boolean),
+    );
+
+    if (!allowedTargets.has(authority)) {
+      throw new BadRequestException(
+        'Целевой URL отсутствует в ACCESS_TARGET_ALLOWLIST',
+      );
+    }
   }
 }

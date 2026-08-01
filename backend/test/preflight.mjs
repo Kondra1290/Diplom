@@ -80,6 +80,14 @@ const checks = await Promise.all([
     rejectUnauthorized: true,
   }),
   checkHttp(
+    'Brokered demo resource',
+    new URL('http://192.168.56.11:8080/health'),
+  ),
+  checkHttp(
+    'Grafana',
+    new URL('http://192.168.56.11:3000/api/health'),
+  ),
+  checkHttp(
     'Frontend',
     frontendUrl,
     frontendUrl.protocol === 'https:'

@@ -116,7 +116,8 @@ if (Test-Path -LiteralPath $environmentPath -PathType Leaf) {
     'PGUSER',
     'PGPASSWORD',
     'PGDATABASE',
-    'DB_SYNCHRONIZE'
+    'DB_SYNCHRONIZE',
+    'ACCESS_TARGET_ALLOWLIST'
   )
 
   foreach ($settingName in $requiredSettings) {

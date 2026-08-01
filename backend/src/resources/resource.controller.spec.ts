@@ -60,22 +60,30 @@ describe('ResourceController', () => {
         code: 'admin-panel',
         name: 'Панель администратора',
         description: null,
-        allowedAction: 'read_secret',
+        allowedAction: 'open_session',
       },
       {
         code: 'test-app',
         name: 'Тестовое приложение',
         description: null,
-        allowedAction: 'read_secret',
+        allowedAction: 'open_session',
       },
     ]);
     opaService.isAllowed.mockImplementation(({ resource }) =>
       Promise.resolve(resource === 'test-app'),
     );
 
-    await expect(controller.list('petrov')).resolves.toEqual([
-      expect.objectContaining({ code: 'test-app' }),
-    ]);
+    await expect(
+      controller.list('petrov', '::ffff:127.0.0.1'),
+    ).resolves.toEqual([expect.objectContaining({ code: 'test-app' })]);
     expect(opaService.isAllowed).toHaveBeenCalledTimes(2);
+    expect(opaService.isAllowed).toHaveBeenCalledWith(
+      expect.objectContaining({
+        request: {
+          ip_address: '127.0.0.1',
+          requested_at: expect.any(String) as string,
+        },
+      }),
+    );
   });
 });

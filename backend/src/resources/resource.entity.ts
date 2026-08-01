@@ -30,9 +30,27 @@ export class Resource {
     name: 'allowed_action',
     type: 'varchar',
     length: 64,
-    default: 'read_secret',
+    default: 'open_session',
   })
   allowedAction!: string;
+
+  @Column({
+    name: 'connector_type',
+    type: 'varchar',
+    length: 64,
+    default: 'http_basic',
+  })
+  connectorType!: string;
+
+  @Column({ name: 'target_url', type: 'text', nullable: true })
+  targetUrl!: string | null;
+
+  @Column({
+    name: 'session_ttl_seconds',
+    type: 'integer',
+    default: 300,
+  })
+  sessionTtlSeconds!: number;
 
   @Column({ type: 'boolean', default: true })
   active!: boolean;

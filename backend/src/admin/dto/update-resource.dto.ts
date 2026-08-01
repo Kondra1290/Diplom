@@ -1,10 +1,13 @@
 import {
   IsBoolean,
   IsIn,
+  IsInt,
   IsOptional,
   IsString,
   Matches,
   MaxLength,
+  Max,
+  Min,
   MinLength,
 } from 'class-validator';
 
@@ -35,8 +38,24 @@ export class UpdateResourceDto {
   vaultPath?: string;
 
   @IsOptional()
-  @IsIn(['read_secret'])
-  allowedAction?: 'read_secret';
+  @IsIn(['open_session'])
+  allowedAction?: 'open_session';
+
+  @IsOptional()
+  @IsIn(['http_basic', 'grafana_basic_proxy'])
+  connectorType?: 'http_basic' | 'grafana_basic_proxy';
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  @Matches(/^https?:\/\/[^\s]+$/)
+  targetUrl?: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(60)
+  @Max(3600)
+  sessionTtlSeconds?: number;
 
   @IsOptional()
   @IsBoolean()

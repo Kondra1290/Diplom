@@ -84,7 +84,7 @@ const accessResults = [];
 for (const resource of targetResources) {
   const access = await request('/access/request', 'POST', {
     resource,
-    action: 'read_secret',
+    action: 'open_session',
   });
   assert(
     access.status === 201,
@@ -98,7 +98,25 @@ for (const resource of targetResources) {
     typeof access.data.correlationId === 'string',
     `Access response for ${resource} has no correlationId`,
   );
+  assert(
+    typeof access.data.session?.sessionId === 'string' &&
+      typeof access.data.session?.launchUrl === 'string',
+    `Access response for ${resource} has no brokered session`,
+  );
+  assert(
+    !Object.hasOwn(access.data, 'secret'),
+    `Access response for ${resource} exposed a secret`,
+  );
   accessResults.push(access.data);
+
+  const close = await request(
+    `/access/sessions/${encodeURIComponent(access.data.session.sessionId)}`,
+    'DELETE',
+  );
+  assert(
+    close.status === 204,
+    `DELETE access session for ${resource} returned ${close.status}`,
+  );
 }
 
 const audit = await request('/audit?limit=10');
@@ -147,8 +165,8 @@ try {
     'One or more access requests were not persisted',
   );
   assert(
-    requestRow.rows.every((row) => row.status === 'ISSUED'),
-    'One or more access requests are not ISSUED',
+    requestRow.rows.every((row) => row.status === 'CLOSED'),
+    'One or more access requests are not CLOSED',
   );
   assert(
     auditCount.rows.length === accessResults.length &&
@@ -175,12 +193,13 @@ console.log(
         resource: access.resource,
         allowed: access.allowed,
         correlationId: access.correlationId,
-        secretFields: Object.keys(access.secret ?? {}),
+        sessionCreated: typeof access.session?.sessionId === 'string',
+        secretExposed: Object.hasOwn(access, 'secret'),
       })),
       auditEndpointStatus: audit.status,
       protectedResponseCaching: 'disabled',
       database: {
-        accessRequestStatus: 'ISSUED',
+        accessRequestStatus: 'CLOSED',
         auditChain: 'complete',
         sensitiveValueColumns: 'none',
       },

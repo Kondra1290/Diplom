@@ -81,7 +81,7 @@ Invoke-CheckedCommand `
 Invoke-CheckedCommand `
   -WorkingDirectory $opaRoot `
   -Executable (Join-Path $opaRoot 'opa.exe') `
-  -Arguments @('test', '.\access.rego', '.\access_test.rego') `
+  -Arguments @('test', '.') `
   -Description 'OPA policy tests'
 
 $powerShellFiles = @(
@@ -89,6 +89,7 @@ $powerShellFiles = @(
   Get-ChildItem -LiteralPath (Join-Path $script:ProjectRoot 'operations') -Filter '*.ps1' -File
   Get-ChildItem -LiteralPath (Join-Path $script:ProjectRoot 'database') -Filter '*.ps1' -File
   Get-ChildItem -LiteralPath (Join-Path $script:ProjectRoot 'ldap') -Filter '*.ps1' -File
+  Get-ChildItem -LiteralPath (Join-Path $script:ProjectRoot 'vault') -Filter '*.ps1' -File
 )
 
 foreach ($powerShellFile in $powerShellFiles) {

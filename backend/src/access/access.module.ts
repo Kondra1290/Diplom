@@ -8,8 +8,12 @@ import { LdapModule } from '../ldap/ldap.module';
 import { ResourceModule } from '../resources/resource.module';
 import { AccessRequest } from './access-request.entity';
 import { AccessRequestService } from './access-request.service';
+import { AccessSessionService } from './access-session.service';
 import { AccessController } from './access.controller';
 import { AccessService } from './access.service';
+import { GrafanaConnectorService } from './grafana-connector.service';
+import { GrafanaProxyController } from './grafana-proxy.controller';
+import { WebResourceConnectorService } from './web-resource-connector.service';
 
 @Module({
   imports: [
@@ -20,7 +24,13 @@ import { AccessService } from './access.service';
     LdapModule,
     ResourceModule,
   ],
-  controllers: [AccessController],
-  providers: [AccessService, AccessRequestService],
+  controllers: [AccessController, GrafanaProxyController],
+  providers: [
+    AccessService,
+    AccessRequestService,
+    AccessSessionService,
+    GrafanaConnectorService,
+    WebResourceConnectorService,
+  ],
 })
 export class AccessModule {}

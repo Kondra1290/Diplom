@@ -83,6 +83,16 @@ function Get-StackServiceStatus {
       Available = Test-TcpPort -HostName '192.168.56.11' -Port 636
     },
     [pscustomobject]@{
+      Service = 'Demo resource'
+      Endpoint = '192.168.56.11:8080'
+      Available = Test-TcpPort -HostName '192.168.56.11' -Port 8080
+    },
+    [pscustomobject]@{
+      Service = 'Grafana'
+      Endpoint = '192.168.56.11:3000'
+      Available = Test-TcpPort -HostName '192.168.56.11' -Port 3000
+    },
+    [pscustomobject]@{
       Service = 'OPA'
       Endpoint = '127.0.0.1:8181'
       Available = Test-TcpPort -HostName '127.0.0.1' -Port 8181

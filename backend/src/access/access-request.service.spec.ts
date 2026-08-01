@@ -10,6 +10,7 @@ describe('AccessRequestService', () => {
   const injectedRepository = {} as Repository<AccessRequest>;
   let repository: {
     find: jest.Mock;
+    findOne: jest.Mock;
     update: jest.Mock;
   };
   let entityManager: {
@@ -26,6 +27,7 @@ describe('AccessRequestService', () => {
   beforeEach(() => {
     repository = {
       find: jest.fn(),
+      findOne: jest.fn(),
       update: jest.fn().mockResolvedValue({ affected: 1 }),
     };
     entityManager = {
@@ -82,6 +84,69 @@ describe('AccessRequestService', () => {
 
     await expect(service.recoverStaleRequests()).rejects.toBeInstanceOf(
       ServiceUnavailableException,
+    );
+  });
+
+  it('closes abandoned ACTIVE sessions after a backend restart', async () => {
+    repository.find.mockResolvedValue([
+      {
+        correlationId: '568c9d2f-e296-49cc-bc85-032f70293f3e',
+        actorUsername: 'petrov',
+        actorRole: 'user',
+        actorGroups: 'employees',
+        ipAddress: '127.0.0.1',
+        resource: { code: 'test-app' } as Resource,
+      },
+    ]);
+
+    await expect(service.recoverAbandonedSessions()).resolves.toBe(1);
+    expect(repository.update).toHaveBeenCalledWith(
+      {
+        correlationId: '568c9d2f-e296-49cc-bc85-032f70293f3e',
+        status: 'ACTIVE',
+      },
+      expect.objectContaining({ status: 'CLOSED' }),
+    );
+    expect(auditService.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventTypeCode: 'SESSION_EXPIRED',
+        actorUsername: 'petrov',
+        actorGroups: ['employees'],
+      }),
+      entityManager,
+    );
+  });
+
+  it('closes an ACTIVE session and writes audit atomically', async () => {
+    repository.findOne.mockResolvedValue({
+      correlationId: '0e842eb2-1f6b-4c12-9a22-956071263b04',
+      actorUsername: 'ivanov',
+      actorRole: 'admin',
+      actorGroups: 'employees,password-manager-admins',
+      ipAddress: '127.0.0.1',
+      resource: { code: 'admin-panel' } as Resource,
+    });
+
+    await expect(
+      service.finalizeActiveSession(
+        '0e842eb2-1f6b-4c12-9a22-956071263b04',
+        'SESSION_CLOSED',
+      ),
+    ).resolves.toBeUndefined();
+    expect(repository.update).toHaveBeenCalledWith(
+      {
+        correlationId: '0e842eb2-1f6b-4c12-9a22-956071263b04',
+        status: 'ACTIVE',
+      },
+      expect.objectContaining({ status: 'CLOSED' }),
+    );
+    expect(auditService.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventTypeCode: 'SESSION_CLOSED',
+        actionCode: 'close_session',
+        objectName: 'admin-panel',
+      }),
+      entityManager,
     );
   });
 });
