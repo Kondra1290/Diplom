@@ -2,7 +2,10 @@ import { All, Controller, Req, Res, UseGuards } from '@nestjs/common';
 import type { Request, Response } from 'express';
 
 import { ClientCertificateGuard } from '../auth/client-certificate.guard';
-import { ClientIdentity } from '../auth/client-identity.decorator';
+import {
+  ClientCertificateSerialNumber,
+  ClientIdentity,
+} from '../auth/client-identity.decorator';
 import { AccessService } from './access.service';
 
 @Controller('grafana')
@@ -13,15 +16,23 @@ export class GrafanaProxyController {
   @All()
   async root(
     @ClientIdentity() clientIdentity: string,
+    @ClientCertificateSerialNumber() certificateSerialNumber: string,
     @Req() request: Request,
     @Res() response: Response,
   ): Promise<void> {
-    await this.handle(clientIdentity, '', request, response);
+    await this.handle(
+      clientIdentity,
+      certificateSerialNumber,
+      '',
+      request,
+      response,
+    );
   }
 
   @All('*path')
   async nested(
     @ClientIdentity() clientIdentity: string,
+    @ClientCertificateSerialNumber() certificateSerialNumber: string,
     @Req() request: Request,
     @Res() response: Response,
   ): Promise<void> {
@@ -30,23 +41,34 @@ export class GrafanaProxyController {
       ? pathParameter.join('/')
       : String(pathParameter ?? '');
 
-    await this.handle(clientIdentity, path, request, response);
+    await this.handle(
+      clientIdentity,
+      certificateSerialNumber,
+      path,
+      request,
+      response,
+    );
   }
 
   private async handle(
     clientIdentity: string,
+    certificateSerialNumber: string,
     path: string,
     request: Request,
     response: Response,
   ): Promise<void> {
     const queryIndex = request.originalUrl.indexOf('?');
-    const upstream = await this.accessService.proxyGrafana(clientIdentity, {
-      method: request.method,
-      path,
-      query: queryIndex >= 0 ? request.originalUrl.slice(queryIndex + 1) : '',
-      headers: request.headers,
-      body: request.body,
-    });
+    const upstream = await this.accessService.proxyGrafana(
+      clientIdentity,
+      certificateSerialNumber,
+      {
+        method: request.method,
+        path,
+        query: queryIndex >= 0 ? request.originalUrl.slice(queryIndex + 1) : '',
+        headers: request.headers,
+        body: request.body,
+      },
+    );
 
     response.status(upstream.status);
 

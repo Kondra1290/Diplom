@@ -70,6 +70,27 @@ function Wait-TcpPort {
   throw "$ServiceName did not start listening on ${HostName}:${Port} within $TimeoutSeconds seconds."
 }
 
+function Test-HttpEndpoint {
+  param(
+    [Parameter(Mandatory)]
+    [string]$Uri,
+
+    [int]$TimeoutSeconds = 5
+  )
+
+  try {
+    $response = Invoke-WebRequest `
+      -Uri $Uri `
+      -Method Get `
+      -TimeoutSec $TimeoutSeconds `
+      -UseBasicParsing
+
+    return $response.StatusCode -ge 200 -and $response.StatusCode -lt 300
+  } catch {
+    return $false
+  }
+}
+
 function Get-StackServiceStatus {
   $services = @(
     [pscustomobject]@{
@@ -85,12 +106,12 @@ function Get-StackServiceStatus {
     [pscustomobject]@{
       Service = 'Demo resource'
       Endpoint = '192.168.56.11:8080'
-      Available = Test-TcpPort -HostName '192.168.56.11' -Port 8080
+      Available = Test-HttpEndpoint -Uri 'http://192.168.56.11:8080/health'
     },
     [pscustomobject]@{
       Service = 'Grafana'
       Endpoint = '192.168.56.11:3000'
-      Available = Test-TcpPort -HostName '192.168.56.11' -Port 3000
+      Available = Test-HttpEndpoint -Uri 'http://192.168.56.11:3000/api/health'
     },
     [pscustomobject]@{
       Service = 'OPA'

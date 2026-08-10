@@ -71,6 +71,10 @@ assert(
   response.headers['strict-transport-security'] === 'max-age=31536000',
   'Strict-Transport-Security is missing or invalid',
 );
+assert(
+  response.headers['x-powered-by'] === undefined,
+  'X-Powered-By exposes the backend framework',
+);
 
 console.log(
   JSON.stringify(

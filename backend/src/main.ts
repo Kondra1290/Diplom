@@ -2,9 +2,13 @@ import { existsSync, readFileSync } from 'node:fs';
 
 import { Logger, ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
+import { NestExpressApplication } from '@nestjs/platform-express';
 
 import { AppModule } from './app.module';
-import { securityHeadersMiddleware } from './security/security-headers.middleware';
+import {
+  browserOriginProtectionMiddleware,
+  securityHeadersMiddleware,
+} from './security/security-headers.middleware';
 
 function loadLocalEnvironment(): void {
   if (existsSync('.env')) {
@@ -19,6 +23,7 @@ function createHttpsOptions():
       ca: Buffer;
       requestCert: true;
       rejectUnauthorized: true;
+      minVersion: 'TLSv1.2';
     }
   | undefined {
   const keyPath = process.env.HTTPS_KEY_PATH;
@@ -42,6 +47,7 @@ function createHttpsOptions():
     ca: readFileSync(caPath),
     requestCert: true,
     rejectUnauthorized: true,
+    minVersion: 'TLSv1.2',
   };
 }
 
@@ -49,9 +55,17 @@ async function bootstrap(): Promise<void> {
   loadLocalEnvironment();
 
   const httpsOptions = createHttpsOptions();
+  const port = Number(process.env.PORT ?? 3000);
   const frontendOrigins = (
     process.env.FRONTEND_ORIGINS ??
     'https://localhost:5173,https://127.0.0.1:5173'
+  )
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean);
+  const backendOrigins = (
+    process.env.BACKEND_ORIGINS ??
+    `https://localhost:${port},https://127.0.0.1:${port}`
   )
     .split(',')
     .map((origin) => origin.trim())
@@ -68,10 +82,16 @@ async function bootstrap(): Promise<void> {
     );
   }
 
-  const app = await NestFactory.create(AppModule, {
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, {
     httpsOptions,
   });
 
+  app.disable('x-powered-by');
+  app.use(
+    browserOriginProtectionMiddleware(
+      new Set([...frontendOrigins, ...backendOrigins]),
+    ),
+  );
   app.use(securityHeadersMiddleware);
 
   app.enableCors({
@@ -86,7 +106,7 @@ async function bootstrap(): Promise<void> {
     }),
   );
 
-  await app.listen(process.env.PORT ?? 3000);
+  await app.listen(port);
 }
 
 void bootstrap();

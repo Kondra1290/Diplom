@@ -22,6 +22,7 @@
     "test:deny": "node ./test/live-deny.mjs",
     "test:mtls": "node ./test/live-mtls.mjs",
     "test:headers": "node ./test/response-headers.mjs",
+    "test:origin": "node ./test/live-browser-origin.mjs",
     "test:admin-certificates": "node ./test/live-admin-certificates.mjs",
     "test:preflight": "node ./test/preflight.mjs",
     "test:unknown": "node ./test/live-unknown-user.mjs",

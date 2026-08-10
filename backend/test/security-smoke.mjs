@@ -4,6 +4,8 @@ import process from 'node:process';
 const scenarios = [
   ['required services preflight', './test/preflight.mjs'],
   ['mTLS requires a client certificate', './test/live-mtls.mjs'],
+  ['untrusted browser origin is rejected', './test/live-browser-origin.mjs'],
+  ['defensive response headers are present', './test/response-headers.mjs'],
   ['unknown LDAP identity is rejected', './test/live-unknown-user.mjs'],
   ['administrator allow flow', './test/live-smoke.mjs'],
   ['ordinary user allow and deny flow', './test/live-deny.mjs'],

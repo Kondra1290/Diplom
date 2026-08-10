@@ -116,7 +116,7 @@ describe('AccessService', () => {
     });
     opaService.isAllowed.mockResolvedValue(false);
 
-    const response = await service.requestAccess('certificate-cn', {
+    const response = await service.requestAccess('certificate-cn', 'A100', {
       resource: 'test-app',
       action: 'open_session',
     });
@@ -200,7 +200,7 @@ describe('AccessService', () => {
         '/access/sessions/59e66f5d-e101-4d35-b80f-3a5357f9bed3/content',
     });
 
-    const response = await service.requestAccess('admin', {
+    const response = await service.requestAccess('admin', 'A200', {
       resource: 'test-app',
       action: 'open_session',
     });
@@ -260,6 +260,7 @@ describe('AccessService', () => {
     await expect(
       service.requestAccess(
         'petrov',
+        'A300',
         { resource: 'grafana', action: 'open_session' },
         '::ffff:192.168.56.1',
       ),
@@ -315,7 +316,7 @@ describe('AccessService', () => {
     );
 
     await expect(
-      service.requestAccess('petrov', {
+      service.requestAccess('petrov', 'A400', {
         resource: 'test-app',
         action: 'open_session',
       }),

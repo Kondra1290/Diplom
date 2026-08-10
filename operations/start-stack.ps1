@@ -112,11 +112,11 @@ if (-not (Test-TcpPort -HostName '192.168.56.11' -Port 636)) {
   throw 'OpenLDAP LDAPS is unavailable. In Ubuntu run: sudo systemctl start slapd && sudo ss -lntp | grep '':636'''
 }
 
-if (-not (Test-TcpPort -HostName '192.168.56.11' -Port 8080)) {
-  throw 'Brokered demo resource is unavailable. In Ubuntu run: cd /media/sf_Diplom && python3 ./demo-resource/server.py --host 0.0.0.0 --port 8080 --test-user demo-test --admin-user demo-admin'
+if (-not (Test-HttpEndpoint -Uri 'http://192.168.56.11:8080/health')) {
+  throw 'Brokered demo resource health check failed. In Ubuntu stop the process on port 8080 and run: cd /media/sf_Diplom && python3 ./demo-resource/server.py --host 0.0.0.0 --port 8080 --test-user demo-test --admin-user demo-admin'
 }
 
-if (-not (Test-TcpPort -HostName '192.168.56.11' -Port 3000)) {
+if (-not (Test-HttpEndpoint -Uri 'http://192.168.56.11:3000/api/health')) {
   throw 'Grafana is unavailable. In Ubuntu run: sudo systemctl start grafana-server'
 }
 
@@ -134,6 +134,19 @@ if (-not (Test-TcpPort -HostName '127.0.0.1' -Port 8181)) {
     -WorkingDirectory $script:ProjectRoot `
     -ExpectedProcessName 'opa'
   Wait-TcpPort -HostName '127.0.0.1' -Port 8181 -ServiceName 'OPA'
+}
+
+try {
+  $grafanaPolicy = Invoke-RestMethod `
+    -Uri 'http://127.0.0.1:8181/v1/data/policy_config/grafana' `
+    -Method Get `
+    -TimeoutSec 5
+} catch {
+  throw 'OPA is listening on port 8181 but its Grafana policy configuration cannot be read. Stop the manually started OPA process and run project.ps1 Start again.'
+}
+
+if (-not $grafanaPolicy.result) {
+  throw 'OPA is listening on port 8181 without opa/access-data.json. Stop the manually started OPA process and run project.ps1 Start again.'
 }
 
 if (-not (Test-TcpPort -HostName '127.0.0.1' -Port 8300)) {

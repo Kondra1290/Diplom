@@ -124,8 +124,10 @@ function configureAppRole(rootToken) {
       "token_type=batch",
       "token_ttl=15m",
       "token_max_ttl=15m",
-      "secret_id_ttl=0",
+      "secret_id_ttl=720h",
       "secret_id_num_uses=0",
+      "secret_id_bound_cidrs=127.0.0.1/32",
+      "token_bound_cidrs=127.0.0.1/32",
     ],
     rootToken,
   );
@@ -217,6 +219,7 @@ process.stdout.write(
   [
     "Vault AppRole password-manager-backend configured.",
     "Short-lived batch token TTL: 15 minutes.",
+    "SecretID TTL: 30 days; login and issued tokens are bound to 127.0.0.1.",
     "Previous AppRole SecretIDs revoked.",
     `Environment backup created: ${backupPath}`,
     "",

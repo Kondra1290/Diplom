@@ -1,4 +1,5 @@
 import { Test, TestingModule } from '@nestjs/testing';
+import { ConfigService } from '@nestjs/config';
 
 import { CertificateRevocationService } from '../auth/certificate-revocation.service';
 import { AccessController } from './access.controller';
@@ -11,6 +12,10 @@ describe('AccessController', () => {
     const module: TestingModule = await Test.createTestingModule({
       controllers: [AccessController],
       providers: [
+        {
+          provide: ConfigService,
+          useValue: { get: jest.fn() },
+        },
         {
           provide: CertificateRevocationService,
           useValue: {

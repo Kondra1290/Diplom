@@ -107,6 +107,48 @@ assert(
   'Grafana response unexpectedly contains a password field',
 );
 
+const grafanaPage = await request('/grafana/');
+assert(
+  grafanaPage.status === 200,
+  `Proxied Grafana page returned ${grafanaPage.status}`,
+);
+
+const grafanaHtml = String(grafanaPage.data);
+const assetPaths = [...grafanaHtml.matchAll(/(?:src|href)="([^"]+)"/g)]
+  .map((match) => new URL(match[1], 'https://localhost:3000/grafana/'))
+  .filter(
+    (assetUrl) =>
+      assetUrl.origin === 'https://localhost:3000' &&
+      assetUrl.pathname.includes('/public/'),
+  )
+  .map((assetUrl) => `${assetUrl.pathname}${assetUrl.search}`)
+  .slice(0, 64);
+
+assert(
+  assetPaths.length > 0,
+  'Grafana page did not reference application assets',
+);
+
+for (const assetPath of assetPaths) {
+  assert(
+    assetPath.startsWith('/grafana/'),
+    `Grafana generated an asset URL outside the proxy subpath: ${assetPath}`,
+  );
+
+  const asset = await request(assetPath);
+  assert(
+    asset.status === 200,
+    `Proxied Grafana asset ${assetPath} returned ${asset.status}`,
+  );
+}
+
+const appSubUrl = grafanaHtml.match(/"appSubUrl"\s*:\s*"([^"]*)"/)?.[1] ?? null;
+
+assert(
+  appSubUrl === '/grafana',
+  `Grafana appSubUrl must be /grafana, received ${JSON.stringify(appSubUrl)}`,
+);
+
 const close = await request(
   `/access/sessions/${encodeURIComponent(access.data.session.sessionId)}`,
   'DELETE',
@@ -127,6 +169,8 @@ console.log(
       brokerAccount: grafanaUser.data.login,
       sessionCreated: true,
       credentialsExposed: false,
+      appSubUrl,
+      checkedAssetCount: assetPaths.length,
       closedSessionStatus: closed.status,
     },
     null,

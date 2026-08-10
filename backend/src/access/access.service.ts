@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { ForbiddenException, Injectable } from '@nestjs/common';
 
 import { AuditEventInput, AuditService } from '../audit/audit.service';
+import { createCertificateBoundSessionOwner } from '../auth/certificate-bound-session-owner';
 import { OpaAccessInput, OpaService } from '../integrations/opa.service';
 import { createPolicyRequestContext } from '../integrations/policy-request-context';
 import { CredentialSecret, VaultService } from '../integrations/vault.service';
@@ -55,10 +56,15 @@ export class AccessService {
 
   async requestAccess(
     clientIdentity: string,
+    certificateSerialNumber: string,
     dto: AccessRequestDto,
     ipAddress?: string,
   ): Promise<AccessResponse> {
     const correlationId = randomUUID();
+    const sessionOwner = createCertificateBoundSessionOwner(
+      clientIdentity,
+      certificateSerialNumber,
+    );
     const policyRequest = createPolicyRequestContext(ipAddress);
     const resource = await this.resourceService.findActiveByCode(dto.resource);
 
@@ -246,7 +252,7 @@ export class AccessService {
     });
 
     await this.accessSessionService.closeOwnedResourceSessions(
-      clientIdentity,
+      sessionOwner,
       resource.code,
     );
     await this.accessRequestService.setStatus(correlationId, 'ACTIVE');
@@ -259,7 +265,7 @@ export class AccessService {
     });
 
     const session = this.accessSessionService.create(
-      clientIdentity,
+      sessionOwner,
       correlationId,
       resource,
       secret,
@@ -275,11 +281,16 @@ export class AccessService {
 
   async getSessionContent(
     clientIdentity: string,
+    certificateSerialNumber: string,
     sessionId: string,
   ): Promise<ProxiedResourceResponse> {
+    const sessionOwner = createCertificateBoundSessionOwner(
+      clientIdentity,
+      certificateSerialNumber,
+    );
     const session = await this.accessSessionService.getOwned(
       sessionId,
-      clientIdentity,
+      sessionOwner,
     );
 
     return this.webResourceConnectorService.fetchResource(
@@ -288,16 +299,29 @@ export class AccessService {
     );
   }
 
-  async closeSession(clientIdentity: string, sessionId: string): Promise<void> {
-    await this.accessSessionService.closeOwned(sessionId, clientIdentity);
+  async closeSession(
+    clientIdentity: string,
+    certificateSerialNumber: string,
+    sessionId: string,
+  ): Promise<void> {
+    const sessionOwner = createCertificateBoundSessionOwner(
+      clientIdentity,
+      certificateSerialNumber,
+    );
+    await this.accessSessionService.closeOwned(sessionId, sessionOwner);
   }
 
   async proxyGrafana(
     clientIdentity: string,
+    certificateSerialNumber: string,
     request: GrafanaProxyRequest,
   ): Promise<GrafanaProxyResponse> {
-    const session = await this.accessSessionService.getOwnedForResource(
+    const sessionOwner = createCertificateBoundSessionOwner(
       clientIdentity,
+      certificateSerialNumber,
+    );
+    const session = await this.accessSessionService.getOwnedForResource(
+      sessionOwner,
       'grafana',
     );
 

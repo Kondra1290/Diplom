@@ -1,5 +1,24 @@
 import { NextFunction, Request, Response } from 'express';
 
+export function browserOriginProtectionMiddleware(
+  allowedOrigins: ReadonlySet<string>,
+) {
+  return (request: Request, response: Response, next: NextFunction): void => {
+    const origin = request.get('origin');
+
+    if (origin && !allowedOrigins.has(origin)) {
+      response.status(403).json({
+        statusCode: 403,
+        message: 'Browser origin is not allowed',
+        error: 'Forbidden',
+      });
+      return;
+    }
+
+    next();
+  };
+}
+
 export function securityHeadersMiddleware(
   _request: Request,
   response: Response,

@@ -15,7 +15,11 @@ import {
 import type { Response } from 'express';
 
 import { ClientCertificateGuard } from '../auth/client-certificate.guard';
-import { ClientIdentity } from '../auth/client-identity.decorator';
+import { AccessRequestRateLimitGuard } from '../auth/access-request-rate-limit.guard';
+import {
+  ClientCertificateSerialNumber,
+  ClientIdentity,
+} from '../auth/client-identity.decorator';
 import { AccessService } from './access.service';
 import { AccessRequestDto } from './dto/access-request.dto';
 
@@ -25,13 +29,16 @@ export class AccessController {
   constructor(private readonly accessService: AccessService) {}
 
   @Post('request')
+  @UseGuards(AccessRequestRateLimitGuard)
   async requestAccess(
     @ClientIdentity() clientIdentity: string,
+    @ClientCertificateSerialNumber() certificateSerialNumber: string,
     @Ip() ipAddress: string,
     @Body() dto: AccessRequestDto,
   ) {
     const response = await this.accessService.requestAccess(
       clientIdentity,
+      certificateSerialNumber,
       dto,
       ipAddress,
     );
@@ -50,11 +57,13 @@ export class AccessController {
   @Get('sessions/:sessionId/content')
   async getSessionContent(
     @ClientIdentity() clientIdentity: string,
+    @ClientCertificateSerialNumber() certificateSerialNumber: string,
     @Param('sessionId', new ParseUUIDPipe()) sessionId: string,
     @Res() response: Response,
   ): Promise<void> {
     const upstream = await this.accessService.getSessionContent(
       clientIdentity,
+      certificateSerialNumber,
       sessionId,
     );
 
@@ -70,8 +79,13 @@ export class AccessController {
   @HttpCode(204)
   async closeSession(
     @ClientIdentity() clientIdentity: string,
+    @ClientCertificateSerialNumber() certificateSerialNumber: string,
     @Param('sessionId', new ParseUUIDPipe()) sessionId: string,
   ): Promise<void> {
-    await this.accessService.closeSession(clientIdentity, sessionId);
+    await this.accessService.closeSession(
+      clientIdentity,
+      certificateSerialNumber,
+      sessionId,
+    );
   }
 }
