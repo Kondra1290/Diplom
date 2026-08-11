@@ -1,3 +1,4 @@
+import { X509Certificate } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import https from 'node:https';
 import process from 'node:process';
@@ -7,9 +8,9 @@ process.loadEnvFile('.env');
 const port = Number(process.env.PORT ?? 3000);
 const ca = readFileSync(process.env.HTTPS_CA_PATH);
 const certificates = {
-  ivanov: {
-    cert: readFileSync('certs/ivanov-cert.pem'),
-    key: readFileSync('certs/ivanov-key.pem'),
+  admin1: {
+    cert: readFileSync('certs/admin1-cert.pem'),
+    key: readFileSync('certs/admin1-key.pem'),
   },
   petrov: {
     cert: readFileSync('certs/petrov-cert.pem'),
@@ -63,14 +64,18 @@ function assert(condition, message) {
   }
 }
 
-const petrovCertificatePem = certificates.petrov.cert.toString('utf8');
-const ivanovCertificatePem = certificates.ivanov.cert.toString('utf8');
+const petrovSerialNumber = new X509Certificate(
+  certificates.petrov.cert,
+).serialNumber;
+const administratorSerialNumber = new X509Certificate(
+  certificates.admin1.cert,
+).serialNumber;
 let petrovWasRevoked = false;
 
 try {
   const userList = await request(
     'petrov',
-    '/admin/client-certificates/revocations',
+    '/admin/client-certificates',
   );
   assert(
     userList.status === 403,
@@ -78,12 +83,11 @@ try {
   );
 
   const selfRevoke = await request(
-    'ivanov',
+    'admin1',
     '/admin/client-certificates/revoke',
     'POST',
     {
-      certificatePem: ivanovCertificatePem,
-      reason: 'Automated self-revocation safety test',
+      serialNumber: administratorSerialNumber,
     },
   );
   assert(
@@ -92,16 +96,15 @@ try {
   );
 
   const revoke = await request(
-    'ivanov',
+    'admin1',
     '/admin/client-certificates/revoke',
     'POST',
     {
-      certificatePem: petrovCertificatePem,
-      reason: 'Automated admin API smoke test',
+      serialNumber: petrovSerialNumber,
     },
   );
   assert(revoke.status === 201, `Revoke returned HTTP ${revoke.status}`);
-  assert(revoke.data.active === true, 'Revocation record is not active');
+  assert(revoke.data.status === 'REVOKED', 'Certificate is not revoked');
   petrovWasRevoked = true;
 
   const rejectedIdentity = await request('petrov', '/ldap/me');
@@ -111,7 +114,7 @@ try {
   );
 
   const restore = await request(
-    'ivanov',
+    'admin1',
     '/admin/client-certificates/restore',
     'POST',
     {
@@ -119,7 +122,7 @@ try {
     },
   );
   assert(restore.status === 201, `Restore returned HTTP ${restore.status}`);
-  assert(restore.data.active === false, 'Restored record is still active');
+  assert(restore.data.status === 'ACTIVE', 'Certificate is still revoked');
   petrovWasRevoked = false;
 
   const restoredIdentity = await request('petrov', '/ldap/me');
@@ -129,7 +132,7 @@ try {
     `Restored Petrov certificate returned HTTP ${restoredIdentity.status}`,
   );
 
-  const audit = await request('ivanov', '/audit?limit=100');
+  const audit = await request('admin1', '/audit?limit=100');
   assert(audit.status === 200, `Audit returned HTTP ${audit.status}`);
   assert(
     audit.data.some(
@@ -164,16 +167,17 @@ try {
 } finally {
   if (petrovWasRevoked) {
     const revocations = await request(
-      'ivanov',
-      '/admin/client-certificates/revocations',
+      'admin1',
+      '/admin/client-certificates',
     ).catch(() => null);
     const petrov = revocations?.data?.find(
-      (record) => record.commonName === 'petrov' && record.active,
+      (record) =>
+        record.commonName === 'petrov' && record.status === 'REVOKED',
     );
 
     if (petrov) {
       await request(
-        'ivanov',
+        'admin1',
         '/admin/client-certificates/restore',
         'POST',
         {

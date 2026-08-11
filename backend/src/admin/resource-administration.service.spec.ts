@@ -4,6 +4,7 @@ import { ConfigService } from '@nestjs/config';
 import { DataSource } from 'typeorm';
 
 import { AuditService } from '../audit/audit.service';
+import { AccessSessionService } from '../access/access-session.service';
 import { ResourceAdministrationService } from './resource-administration.service';
 
 describe('ResourceAdministrationService', () => {
@@ -26,10 +27,14 @@ describe('ResourceAdministrationService', () => {
   const auditService = {
     record: jest.fn(),
   };
+  const accessSessionService = {
+    closeResourceSessions: jest.fn(),
+  };
   let service: ResourceAdministrationService;
 
   beforeEach(async () => {
     jest.clearAllMocks();
+    accessSessionService.closeResourceSessions.mockResolvedValue(0);
 
     const module = await Test.createTestingModule({
       providers: [
@@ -41,6 +46,10 @@ describe('ResourceAdministrationService', () => {
         {
           provide: AuditService,
           useValue: auditService,
+        },
+        {
+          provide: AccessSessionService,
+          useValue: accessSessionService,
         },
         {
           provide: ConfigService,
@@ -82,7 +91,7 @@ describe('ResourceAdministrationService', () => {
             username: 'ivanov',
             displayName: 'Ivan Ivanov',
             role: 'admin',
-            groups: ['password-manager-admins'],
+            groups: ['privileged-resource-users'],
           },
           ipAddress: '127.0.0.1',
         },
@@ -119,12 +128,53 @@ describe('ResourceAdministrationService', () => {
             username: 'ivanov',
             displayName: 'Ivan Ivanov',
             role: 'admin',
-            groups: ['password-manager-admins'],
+            groups: ['privileged-resource-users'],
           },
         },
       ),
     ).rejects.toBeInstanceOf(ConflictException);
     expect(repository.save).not.toHaveBeenCalled();
     expect(auditService.record).not.toHaveBeenCalled();
+  });
+
+  it('closes every active session when a resource is disabled', async () => {
+    repository.findOneBy.mockResolvedValue({
+      code: 'grafana',
+      name: 'Grafana',
+      description: null,
+      vaultMount: 'secret',
+      vaultPath: 'grafana',
+      allowedAction: 'open_session',
+      connectorType: 'grafana_basic_proxy',
+      targetUrl: 'https://192.168.56.11:8443/grafana/',
+      sessionTtlSeconds: 300,
+      active: true,
+      createdAt: new Date('2026-08-01T12:00:00Z'),
+      updatedAt: new Date('2026-08-01T12:00:00Z'),
+    });
+    repository.save.mockImplementation((value: Record<string, unknown>) =>
+      Promise.resolve(value),
+    );
+    accessSessionService.closeResourceSessions.mockResolvedValue(2);
+
+    await expect(
+      service.update(
+        'grafana',
+        { active: false },
+        {
+          actor: {
+            username: 'admin1',
+            displayName: 'Admin User',
+            role: 'user',
+            groups: ['admins'],
+            canManageSystem: true,
+          },
+        },
+      ),
+    ).resolves.toMatchObject({ code: 'grafana', active: false });
+
+    expect(accessSessionService.closeResourceSessions).toHaveBeenCalledWith(
+      'grafana',
+    );
   });
 });

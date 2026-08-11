@@ -8,8 +8,8 @@ export class RevokedClientCertificate {
   @Column({ name: 'common_name', type: 'varchar', length: 128, nullable: true })
   commonName!: string | null;
 
-  @Column({ type: 'text' })
-  reason!: string;
+  @Column({ type: 'text', nullable: true })
+  reason!: string | null;
 
   @Column({ type: 'boolean', default: true })
   active!: boolean;

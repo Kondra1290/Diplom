@@ -46,9 +46,9 @@ export class AuditController {
   private async requireAdministrator(clientIdentity: string): Promise<void> {
     const identity = await this.ldapService.findIdentity(clientIdentity);
 
-    if (identity.role !== 'admin') {
+    if (!identity.canManageSystem) {
       throw new ForbiddenException(
-        'Журнал аудита доступен только администраторам',
+        'Журнал аудита доступен только администраторам системы',
       );
     }
   }

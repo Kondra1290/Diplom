@@ -38,7 +38,7 @@ describe('AuditService', () => {
         action: 'update_resource',
         actorUsername: 'ivanov',
         actorRole: 'admin',
-        actorGroups: ['password-manager-admins'],
+        actorGroups: ['privileged-resource-users'],
         objectName: 'reports',
         ipAddress: '127.0.0.1',
         message: '=HYPERLINK("https://example.invalid")',

@@ -8,8 +8,7 @@ import { CertificateAdministrationService } from './certificate-administration.s
 
 describe('CertificateAdministrationController', () => {
   const administrationService = {
-    findRecent: jest.fn(),
-    parseCertificate: jest.fn(),
+    findKnownCertificates: jest.fn(),
     revoke: jest.fn(),
     restore: jest.fn(),
   };
@@ -44,16 +43,19 @@ describe('CertificateAdministrationController', () => {
     controller = module.get(CertificateAdministrationController);
   });
 
-  it('returns revocations to an LDAP administrator', async () => {
+  it('returns revocations to a system administrator', async () => {
     ldapService.findIdentity.mockResolvedValue({
-      username: 'ivanov',
-      role: 'admin',
-      groups: ['password-manager-admins'],
+      username: 'admin1',
+      role: 'user',
+      groups: ['admins'],
+      canManageSystem: true,
     });
-    administrationService.findRecent.mockResolvedValue([{ active: true }]);
+    administrationService.findKnownCertificates.mockResolvedValue([
+      { status: 'ACTIVE' },
+    ]);
 
-    await expect(controller.list('ivanov')).resolves.toEqual([
-      { active: true },
+    await expect(controller.list('admin1')).resolves.toEqual([
+      { status: 'ACTIVE' },
     ]);
   });
 
@@ -62,6 +64,7 @@ describe('CertificateAdministrationController', () => {
       username: 'petrov',
       role: 'user',
       groups: ['employees'],
+      canManageSystem: false,
     });
 
     await expect(controller.list('petrov')).rejects.toBeInstanceOf(
@@ -71,19 +74,14 @@ describe('CertificateAdministrationController', () => {
 
   it('prevents revocation of the current session certificate', async () => {
     ldapService.findIdentity.mockResolvedValue({
-      username: 'ivanov',
-      role: 'admin',
-      groups: ['password-manager-admins'],
+      username: 'admin1',
+      role: 'user',
+      groups: ['admins'],
+      canManageSystem: true,
     });
-    administrationService.parseCertificate.mockReturnValue({
-      serialNumber: '01ABCD',
-      commonName: 'ivanov',
-    });
-
     await expect(
-      controller.revoke('ivanov', '01:AB:CD', '127.0.0.1', {
-        certificatePem: 'certificate',
-        reason: 'Compromised',
+      controller.revoke('admin1', '01:AB:CD', '127.0.0.1', {
+        serialNumber: '01ABCD',
       }),
     ).rejects.toBeInstanceOf(BadRequestException);
     expect(administrationService.revoke).not.toHaveBeenCalled();

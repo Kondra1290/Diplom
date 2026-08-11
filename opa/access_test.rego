@@ -5,7 +5,7 @@ test_admin_can_open_admin_panel_session if {
         "user": {
             "username": "ivanov",
             "role": "admin",
-            "groups": ["employees", "password-manager-admins"],
+            "groups": ["employees", "privileged-resource-users"],
         },
         "resource": "admin-panel",
         "action": "open_session",
@@ -17,7 +17,7 @@ test_admin_can_open_registered_resource_session if {
         "user": {
             "username": "ivanov",
             "role": "admin",
-            "groups": ["employees", "password-manager-admins"],
+            "groups": ["employees", "privileged-resource-users"],
         },
         "resource": "new-resource",
         "action": "open_session",
@@ -103,7 +103,7 @@ test_grafana_user_denied_outside_business_hours if {
         "action": "open_session",
         "request": {
             "ip_address": "127.0.0.1",
-            "requested_at": "2026-07-31T18:00:00Z",
+            "requested_at": "2026-07-31T20:30:00Z",
         },
     }
 }
@@ -129,7 +129,7 @@ test_admin_without_grafana_group_is_denied if {
         "user": {
             "username": "ivanov",
             "role": "admin",
-            "groups": ["password-manager-admins"],
+            "groups": ["privileged-resource-users"],
         },
         "resource": "grafana",
         "action": "open_session",
@@ -137,5 +137,41 @@ test_admin_without_grafana_group_is_denied if {
             "ip_address": "127.0.0.1",
             "requested_at": "2026-07-31T09:00:00Z",
         },
+    }
+}
+
+test_petrov_can_open_postgres_demo_during_allowed_time if {
+    allow with input as {
+        "user": {"username": "petrov", "role": "user", "groups": ["employees"]},
+        "resource": "postgres-demo",
+        "action": "open_session",
+        "request": {"ip_address": "127.0.0.1", "requested_at": "2026-08-11T10:00:00Z"},
+    }
+}
+
+test_ivanov_can_open_postgres_demo_during_allowed_time if {
+    allow with input as {
+        "user": {"username": "ivanov", "role": "admin", "groups": ["privileged-resource-users"]},
+        "resource": "postgres-demo",
+        "action": "open_session",
+        "request": {"ip_address": "192.168.56.1", "requested_at": "2026-08-11T10:00:00Z"},
+    }
+}
+
+test_other_user_cannot_open_postgres_demo if {
+    not allow with input as {
+        "user": {"username": "guest", "role": "user", "groups": ["employees"]},
+        "resource": "postgres-demo",
+        "action": "open_session",
+        "request": {"ip_address": "127.0.0.1", "requested_at": "2026-08-11T10:00:00Z"},
+    }
+}
+
+test_postgres_demo_is_denied_outside_allowed_time if {
+    not allow with input as {
+        "user": {"username": "petrov", "role": "user", "groups": ["employees"]},
+        "resource": "postgres-demo",
+        "action": "open_session",
+        "request": {"ip_address": "127.0.0.1", "requested_at": "2026-08-11T21:30:00Z"},
     }
 }

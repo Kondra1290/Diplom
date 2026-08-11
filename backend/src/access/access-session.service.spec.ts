@@ -80,4 +80,139 @@ describe('AccessSessionService', () => {
     expect(cookie.every((value) => value === 0)).toBe(true);
     service.onModuleDestroy();
   });
+
+  it('creates a certificate-bound launch URL for a PostgreSQL session', async () => {
+    const service = new AccessSessionService(
+      accessRequestService as unknown as AccessRequestService,
+      demoResourceConnectorService as unknown as DemoResourceConnectorService,
+    );
+    const end = jest.fn().mockResolvedValue(undefined);
+    const summary = service.create(
+      '6:petrov:AA11',
+      'postgres-correlation',
+      {
+        code: 'postgres-demo',
+        connectorType: 'postgres_broker',
+        sessionTtlSeconds: 300,
+      } as Resource,
+      {
+        kind: 'postgres-client',
+        client: {
+          connectionParameters: { password: null },
+          end,
+        } as never,
+        databaseRole: 'pm_demo_editor',
+        accessMode: 'read_write',
+      },
+    );
+
+    expect(summary.launchUrl).toBe(`/postgres/${summary.sessionId}/`);
+    await service.closeOwned(summary.sessionId, '6:petrov:AA11');
+    expect(end).toHaveBeenCalledTimes(1);
+    await service.onModuleDestroy();
+  });
+
+  it('lists only sessions owned by the requesting certificate', async () => {
+    const service = new AccessSessionService(
+      accessRequestService as unknown as AccessRequestService,
+      demoResourceConnectorService as unknown as DemoResourceConnectorService,
+    );
+    const resource = {
+      code: 'test-app',
+      connectorType: 'static-content',
+      sessionTtlSeconds: 300,
+    } as Resource;
+    service.create('6:petrov:AA11', 'petrov-correlation', resource, {
+      kind: 'static-content',
+      response: { body: Buffer.from('petrov'), contentType: 'text/plain' },
+    });
+    service.create('6:ivanov:BB22', 'ivanov-correlation', resource, {
+      kind: 'static-content',
+      response: { body: Buffer.from('ivanov'), contentType: 'text/plain' },
+    });
+
+    const sessions = await service.listOwned('6:petrov:AA11');
+    expect(sessions).toHaveLength(1);
+    expect(sessions[0].correlationId).toBe('petrov-correlation');
+    await service.onModuleDestroy();
+  });
+
+  it('closes every active session owned by a deleted LDAP user', async () => {
+    const service = new AccessSessionService(
+      accessRequestService as unknown as AccessRequestService,
+      demoResourceConnectorService as unknown as DemoResourceConnectorService,
+    );
+    const petrovCookie = Buffer.from('demo_session=petrov');
+    const ivanovCookie = Buffer.from('demo_session=ivanov');
+    const resource = {
+      code: 'test-app',
+      connectorType: 'demo_cookie_proxy',
+      sessionTtlSeconds: 300,
+    } as Resource;
+
+    service.create('6:Petrov:AA11', 'petrov-correlation', resource, {
+      kind: 'demo-cookie',
+      cookie: petrovCookie,
+    });
+    service.create('6:ivanov:BB22', 'ivanov-correlation', resource, {
+      kind: 'demo-cookie',
+      cookie: ivanovCookie,
+    });
+
+    await expect(service.closeUserSessions('petrov')).resolves.toBe(1);
+    expect(petrovCookie.every((value) => value === 0)).toBe(true);
+    expect(ivanovCookie.every((value) => value === 0)).toBe(false);
+    expect(accessRequestService.finalizeActiveSession).toHaveBeenCalledWith(
+      'petrov-correlation',
+      'SESSION_CLOSED',
+    );
+    expect(accessRequestService.finalizeActiveSession).not.toHaveBeenCalledWith(
+      'ivanov-correlation',
+      expect.anything(),
+    );
+    service.onModuleDestroy();
+  });
+
+  it('closes every active session for a disabled resource', async () => {
+    const service = new AccessSessionService(
+      accessRequestService as unknown as AccessRequestService,
+      demoResourceConnectorService as unknown as DemoResourceConnectorService,
+    );
+    const grafanaCookie = Buffer.from('grafana_session=petrov');
+    const demoCookie = Buffer.from('demo_session=ivanov');
+
+    service.create(
+      '6:petrov:AA11',
+      'grafana-correlation',
+      {
+        code: 'grafana',
+        connectorType: 'grafana_basic_proxy',
+        sessionTtlSeconds: 300,
+      } as Resource,
+      { kind: 'grafana-cookie', cookie: grafanaCookie },
+    );
+    service.create(
+      '6:ivanov:BB22',
+      'demo-correlation',
+      {
+        code: 'test-app',
+        connectorType: 'demo_cookie_proxy',
+        sessionTtlSeconds: 300,
+      } as Resource,
+      { kind: 'demo-cookie', cookie: demoCookie },
+    );
+
+    await expect(service.closeResourceSessions('grafana')).resolves.toBe(1);
+    expect(grafanaCookie.every((value) => value === 0)).toBe(true);
+    expect(demoCookie.every((value) => value === 0)).toBe(false);
+    expect(accessRequestService.finalizeActiveSession).toHaveBeenCalledWith(
+      'grafana-correlation',
+      'SESSION_CLOSED',
+    );
+    expect(accessRequestService.finalizeActiveSession).not.toHaveBeenCalledWith(
+      'demo-correlation',
+      expect.anything(),
+    );
+    service.onModuleDestroy();
+  });
 });

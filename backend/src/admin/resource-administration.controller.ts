@@ -68,9 +68,9 @@ export class ResourceAdministrationController {
   ): Promise<LdapUserIdentity> {
     const identity = await this.ldapService.findIdentity(clientIdentity);
 
-    if (identity.role !== 'admin') {
+    if (!identity.canManageSystem) {
       throw new ForbiddenException(
-        'Управление ресурсами доступно только администраторам',
+        'Управление ресурсами доступно только администраторам системы',
       );
     }
 

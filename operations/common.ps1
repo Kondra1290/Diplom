@@ -98,9 +98,17 @@ function Test-TargetMtlsEndpoint {
   )
 
   $checker = Join-Path $script:ProjectRoot 'operations\check-target-mtls.mjs'
-  & (Get-Command node.exe).Source $checker $Uri 2>$null | Out-Null
+  $previousErrorActionPreference = $ErrorActionPreference
 
-  return $LASTEXITCODE -eq 0
+  try {
+    $ErrorActionPreference = 'Continue'
+    & (Get-Command node.exe).Source $checker $Uri 1>$null 2>$null
+    $exitCode = $LASTEXITCODE
+  } finally {
+    $ErrorActionPreference = $previousErrorActionPreference
+  }
+
+  return $exitCode -eq 0
 }
 
 function Get-StackServiceStatus {

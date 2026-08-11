@@ -9,6 +9,7 @@ import { AccessSessionService } from './access-session.service';
 import { AccessService } from './access.service';
 import { DemoResourceConnectorService } from './demo-resource-connector.service';
 import { GrafanaConnectorService } from './grafana-connector.service';
+import { PostgresResourceConnectorService } from './postgres-resource-connector.service';
 import { WebResourceConnectorService } from './web-resource-connector.service';
 
 describe('AccessService', () => {
@@ -37,6 +38,8 @@ describe('AccessService', () => {
     create: jest.fn(),
     getOwned: jest.fn(),
     getOwnedForResource: jest.fn(),
+    listOwned: jest.fn(),
+    summarize: jest.fn(),
     closeOwnedResourceSessions: jest.fn(),
     closeOwned: jest.fn(),
   };
@@ -50,6 +53,14 @@ describe('AccessService', () => {
   const demoResourceConnectorService = {
     createSession: jest.fn(),
     proxy: jest.fn(),
+  };
+  const postgresResourceConnectorService = {
+    createSession: jest.fn(),
+    listTables: jest.fn(),
+    readTable: jest.fn(),
+    insertRow: jest.fn(),
+    updateRow: jest.fn(),
+    deleteRow: jest.fn(),
   };
 
   beforeEach(async () => {
@@ -97,6 +108,10 @@ describe('AccessService', () => {
         {
           provide: DemoResourceConnectorService,
           useValue: demoResourceConnectorService,
+        },
+        {
+          provide: PostgresResourceConnectorService,
+          useValue: postgresResourceConnectorService,
         },
       ],
     }).compile();
@@ -192,7 +207,7 @@ describe('AccessService', () => {
     ldapService.findIdentity.mockResolvedValue({
       username: 'admin',
       displayName: 'Administrator',
-      groups: ['password-manager-admins'],
+      groups: ['privileged-resource-users'],
       role: 'admin',
     });
     opaService.isAllowed.mockResolvedValue(true);
@@ -313,6 +328,143 @@ describe('AccessService', () => {
         requested_at: expect.any(String) as string,
       },
     });
+  });
+
+  it('selects a certificate identity-specific PostgreSQL role secret', async () => {
+    resourceService.findActiveByCode.mockResolvedValue({
+      id: 4,
+      code: 'postgres-demo',
+      allowedAction: 'open_session',
+      vaultMount: 'secret',
+      vaultPath: 'postgres-demo',
+      connectorType: 'postgres_broker',
+      targetUrl: 'postgresql://127.0.0.1:5432/protected_resource_demo',
+      sessionTtlSeconds: 300,
+    });
+    ldapService.findIdentity.mockResolvedValue({
+      username: 'petrov',
+      displayName: 'Petr Petrov',
+      groups: ['employees'],
+      role: 'user',
+    });
+    opaService.isAllowed.mockResolvedValue(true);
+    vaultService.readSecret.mockResolvedValue({
+      username: 'pm_demo_editor',
+      password: 'secret-value',
+    });
+    postgresResourceConnectorService.createSession.mockResolvedValue({
+      kind: 'postgres-client',
+      client: {},
+      databaseRole: 'pm_demo_editor',
+      accessMode: 'read_write',
+    });
+    accessSessionService.create.mockReturnValue({
+      sessionId: '59e66f5d-e101-4d35-b80f-3a5357f9bed3',
+      expiresAt: '2026-08-11T12:05:00.000Z',
+      launchUrl: '/postgres/59e66f5d-e101-4d35-b80f-3a5357f9bed3/',
+    });
+
+    await expect(
+      service.requestAccess('petrov', 'A325', {
+        resource: 'postgres-demo',
+        action: 'open_session',
+      }),
+    ).resolves.toMatchObject({
+      allowed: true,
+      resource: 'postgres-demo',
+      session: {
+        launchUrl: '/postgres/59e66f5d-e101-4d35-b80f-3a5357f9bed3/',
+      },
+    });
+    expect(vaultService.readSecret).toHaveBeenCalledWith(
+      'postgres-demo/petrov',
+      'secret',
+    );
+    expect(postgresResourceConnectorService.createSession).toHaveBeenCalledWith(
+      expect.objectContaining({ code: 'postgres-demo' }),
+      'petrov',
+      expect.any(Object),
+    );
+    expect(webResourceConnectorService.createSession).not.toHaveBeenCalled();
+    expect(grafanaConnectorService.createSession).not.toHaveBeenCalled();
+    expect(demoResourceConnectorService.createSession).not.toHaveBeenCalled();
+  });
+
+  it('closes and rejects an existing session after the resource is disabled', async () => {
+    const session = {
+      id: '59e66f5d-e101-4d35-b80f-3a5357f9bed3',
+      owner: 'petrov-owner',
+      correlationId: 'grafana-correlation',
+      resource: { code: 'grafana' },
+      targetSession: {
+        kind: 'grafana-cookie',
+        cookie: Buffer.from('grafana_session=opaque'),
+      },
+      expiresAt: new Date('2026-08-11T20:00:00Z'),
+    };
+    accessSessionService.getOwnedForResource.mockResolvedValue(session);
+    resourceService.findActiveByCode.mockRejectedValue(
+      new Error('resource disabled'),
+    );
+    accessSessionService.closeOwned.mockResolvedValue(undefined);
+
+    await expect(
+      service.proxyGrafana('petrov', 'A300', {
+        method: 'GET',
+        path: '/',
+        query: '',
+        headers: {},
+        body: undefined,
+      }),
+    ).rejects.toThrow('Ресурс отключён администратором системы');
+
+    expect(accessSessionService.closeOwned).toHaveBeenCalledWith(
+      session.id,
+      '6:petrov:A300',
+    );
+    expect(grafanaConnectorService.proxy).not.toHaveBeenCalled();
+  });
+
+  it('restores only active sessions bound to the same certificate owner', async () => {
+    const activeSession = {
+      id: '59e66f5d-e101-4d35-b80f-3a5357f9bed3',
+      owner: '6:petrov:A300',
+      correlationId: 'postgres-correlation',
+      resource: { code: 'postgres-demo' },
+      targetSession: {
+        kind: 'postgres-client',
+        client: {},
+        databaseRole: 'pm_demo_editor',
+        accessMode: 'read_write',
+      },
+      expiresAt: new Date('2026-08-11T21:00:00Z'),
+    };
+    accessSessionService.listOwned.mockResolvedValue([activeSession]);
+    accessSessionService.summarize.mockReturnValue({
+      sessionId: activeSession.id,
+      expiresAt: activeSession.expiresAt.toISOString(),
+      launchUrl: `/postgres/${activeSession.id}/`,
+    });
+    resourceService.findActiveByCode.mockResolvedValue({
+      code: 'postgres-demo',
+    });
+
+    await expect(service.listActiveSessions('petrov', 'A300')).resolves.toEqual(
+      [
+        {
+          correlationId: 'postgres-correlation',
+          resource: 'postgres-demo',
+          session: {
+            sessionId: activeSession.id,
+            expiresAt: activeSession.expiresAt.toISOString(),
+            launchUrl: `/postgres/${activeSession.id}/`,
+          },
+        },
+      ],
+    );
+    expect(accessSessionService.listOwned).toHaveBeenCalledWith(
+      '6:petrov:A300',
+    );
   });
 
   it('exchanges demo credentials for an upstream cookie session', async () => {

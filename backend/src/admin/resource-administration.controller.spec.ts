@@ -43,15 +43,16 @@ describe('ResourceAdministrationController', () => {
     controller = module.get(ResourceAdministrationController);
   });
 
-  it('returns the full catalog to an LDAP administrator', async () => {
+  it('returns the full catalog to a system administrator', async () => {
     ldapService.findIdentity.mockResolvedValue({
-      username: 'ivanov',
-      role: 'admin',
-      groups: ['password-manager-admins'],
+      username: 'admin1',
+      role: 'user',
+      groups: ['admins'],
+      canManageSystem: true,
     });
     administrationService.list.mockResolvedValue([{ code: 'test-app' }]);
 
-    await expect(controller.list('ivanov')).resolves.toEqual([
+    await expect(controller.list('admin1')).resolves.toEqual([
       { code: 'test-app' },
     ]);
   });
@@ -61,11 +62,25 @@ describe('ResourceAdministrationController', () => {
       username: 'petrov',
       role: 'user',
       groups: ['employees'],
+      canManageSystem: false,
     });
 
     await expect(controller.list('petrov')).rejects.toBeInstanceOf(
       ForbiddenException,
     );
     expect(administrationService.list).not.toHaveBeenCalled();
+  });
+
+  it('rejects a privileged resource user without system-management rights', async () => {
+    ldapService.findIdentity.mockResolvedValue({
+      username: 'ivanov',
+      role: 'admin',
+      groups: ['privileged-resource-users'],
+      canManageSystem: false,
+    });
+
+    await expect(controller.list('ivanov')).rejects.toBeInstanceOf(
+      ForbiddenException,
+    );
   });
 });

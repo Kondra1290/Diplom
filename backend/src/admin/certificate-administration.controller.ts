@@ -32,7 +32,14 @@ export class CertificateAdministrationController {
   async list(@ClientIdentity() clientIdentity: string) {
     await this.requireAdministrator(clientIdentity);
 
-    return this.administrationService.findRecent();
+    return this.administrationService.findKnownCertificates();
+  }
+
+  @Get()
+  async listKnown(@ClientIdentity() clientIdentity: string) {
+    await this.requireAdministrator(clientIdentity);
+
+    return this.administrationService.findKnownCertificates();
   }
 
   @Post('revoke')
@@ -43,20 +50,17 @@ export class CertificateAdministrationController {
     @Body() body: RevokeClientCertificateDto,
   ) {
     const actor = await this.requireAdministrator(clientIdentity);
-    const certificate = this.administrationService.parseCertificate(
-      body.certificatePem,
-    );
+    const serialNumber = normalizeCertificateSerialNumber(body.serialNumber);
 
     if (
-      certificate.serialNumber ===
-      normalizeCertificateSerialNumber(currentSerialNumber)
+      serialNumber === normalizeCertificateSerialNumber(currentSerialNumber)
     ) {
       throw new BadRequestException(
         'Нельзя отозвать сертификат текущей административной сессии',
       );
     }
 
-    return this.administrationService.revoke(certificate, body.reason, {
+    return this.administrationService.revoke(serialNumber, {
       actor,
       ipAddress,
     });
@@ -81,9 +85,9 @@ export class CertificateAdministrationController {
   ): Promise<LdapUserIdentity> {
     const identity = await this.ldapService.findIdentity(clientIdentity);
 
-    if (identity.role !== 'admin') {
+    if (!identity.canManageSystem) {
       throw new ForbiddenException(
-        'Управление сертификатами доступно только администраторам',
+        'Управление сертификатами доступно только администраторам системы',
       );
     }
 

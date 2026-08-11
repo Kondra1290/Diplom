@@ -75,6 +75,17 @@ export class AccessController {
     response.send(upstream.body);
   }
 
+  @Get('sessions')
+  listActiveSessions(
+    @ClientIdentity() clientIdentity: string,
+    @ClientCertificateSerialNumber() certificateSerialNumber: string,
+  ) {
+    return this.accessService.listActiveSessions(
+      clientIdentity,
+      certificateSerialNumber,
+    );
+  }
+
   @Delete('sessions/:sessionId')
   @HttpCode(204)
   async closeSession(

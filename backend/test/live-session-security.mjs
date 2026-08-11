@@ -88,6 +88,26 @@ assert(typeof sessionId === 'string', 'API response has no sessionId');
 assert(typeof launchUrl === 'string', 'API response has no launchUrl');
 
 try {
+  const restorableSessions = await request('petrov', '/access/sessions');
+  assert(
+    restorableSessions.status === 200,
+    `Active session list returned ${restorableSessions.status}`,
+  );
+  assert(
+    restorableSessions.data.some(
+      (session) => session.session?.sessionId === sessionId,
+    ),
+    'The active session cannot be restored after a page reload',
+  );
+  const foreignSessions = await request('ivanov', '/access/sessions');
+  assert(
+    foreignSessions.status === 200 &&
+      !foreignSessions.data.some(
+        (session) => session.session?.sessionId === sessionId,
+      ),
+    'Another certificate discovered Petrov active session',
+  );
+
   const content = await request('petrov', launchUrl);
   assert(content.status === 200, `Session content returned ${content.status}`);
   assert(
@@ -128,6 +148,8 @@ try {
     JSON.stringify(
       {
         sessionCreated: true,
+        restorableAfterReload: true,
+        hiddenFromForeignCertificate: true,
         protectedContentStatus: content.status,
         restrictiveCsp: true,
         secretExposed: false,

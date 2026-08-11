@@ -15,6 +15,8 @@ import { DemoResourceConnectorService } from './demo-resource-connector.service'
 import { DemoResourceProxyController } from './demo-resource-proxy.controller';
 import { GrafanaConnectorService } from './grafana-connector.service';
 import { GrafanaProxyController } from './grafana-proxy.controller';
+import { PostgresResourceConnectorService } from './postgres-resource-connector.service';
+import { PostgresResourceController } from './postgres-resource.controller';
 import { TargetMtlsHttpService } from './target-mtls-http.service';
 import { WebResourceConnectorService } from './web-resource-connector.service';
 
@@ -31,6 +33,7 @@ import { WebResourceConnectorService } from './web-resource-connector.service';
     AccessController,
     DemoResourceProxyController,
     GrafanaProxyController,
+    PostgresResourceController,
   ],
   providers: [
     AccessService,
@@ -39,7 +42,9 @@ import { WebResourceConnectorService } from './web-resource-connector.service';
     TargetMtlsHttpService,
     DemoResourceConnectorService,
     GrafanaConnectorService,
+    PostgresResourceConnectorService,
     WebResourceConnectorService,
   ],
+  exports: [AccessSessionService],
 })
 export class AccessModule {}

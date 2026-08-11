@@ -1,0 +1,363 @@
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+  ServiceUnavailableException,
+} from '@nestjs/common';
+import { Client } from 'pg';
+
+import { Resource } from '../resources/resource.entity';
+import { SensitiveCredential } from './sensitive-credential';
+import { PostgresSessionState } from './target-session-state';
+
+interface ColumnSummary {
+  name: string;
+  dataType: string;
+  writable: boolean;
+}
+
+export interface PostgresTableSummary {
+  name: string;
+}
+
+export interface PostgresTableContent {
+  table: string;
+  accessMode: 'read_only' | 'read_write';
+  databaseRole: string;
+  columns: ColumnSummary[];
+  rows: Record<string, unknown>[];
+}
+
+@Injectable()
+export class PostgresResourceConnectorService {
+  async createSession(
+    resource: Resource,
+    identityUsername: string,
+    credentials: SensitiveCredential,
+  ): Promise<PostgresSessionState> {
+    if (resource.connectorType !== 'postgres_broker' || !resource.targetUrl) {
+      throw new ServiceUnavailableException(
+        'PostgreSQL resource connector is not configured',
+      );
+    }
+
+    const target = this.parseTarget(resource.targetUrl);
+    const expected = this.expectedAccess(identityUsername);
+
+    return credentials.withPlaintext(async (username, password) => {
+      const client = new Client({
+        host: target.hostname,
+        port: target.port,
+        database: target.database,
+        user: username,
+        password,
+        application_name: `password-manager-${identityUsername}`,
+        connectionTimeoutMillis: 5_000,
+        statement_timeout: 5_000,
+        query_timeout: 7_000,
+        ssl: false,
+      });
+
+      try {
+        await client.connect();
+        this.clearClientPassword(client);
+
+        const identity = await client.query<{
+          current_user: string;
+          current_database: string;
+        }>('SELECT current_user, current_database() AS current_database');
+        const connectedRole = identity.rows[0]?.current_user;
+        const connectedDatabase = identity.rows[0]?.current_database;
+
+        if (
+          connectedRole !== expected.databaseRole ||
+          connectedDatabase !== target.database
+        ) {
+          throw new Error(
+            'PostgreSQL broker connected with an unexpected role',
+          );
+        }
+
+        return {
+          kind: 'postgres-client',
+          client,
+          databaseRole: connectedRole,
+          accessMode: expected.accessMode,
+        };
+      } catch (error: unknown) {
+        this.clearClientPassword(client);
+        await client.end().catch(() => undefined);
+        throw new ServiceUnavailableException(
+          error instanceof Error
+            ? `PostgreSQL resource authentication failed: ${error.message}`
+            : 'PostgreSQL resource authentication failed',
+        );
+      }
+    });
+  }
+
+  async listTables(
+    session: PostgresSessionState,
+  ): Promise<PostgresTableSummary[]> {
+    const result = await session.client.query<{ table_name: string }>(
+      `SELECT table_name
+         FROM information_schema.tables
+        WHERE table_schema = 'demo' AND table_type = 'BASE TABLE'
+        ORDER BY table_name`,
+    );
+
+    return result.rows.map((row) => ({ name: row.table_name }));
+  }
+
+  async readTable(
+    session: PostgresSessionState,
+    table: string,
+  ): Promise<PostgresTableContent> {
+    const columns = await this.readColumns(session, table);
+    const quotedTable = this.quoteIdentifier(table);
+    const result = await session.client.query<Record<string, unknown>>(
+      `SELECT * FROM "demo".${quotedTable} ORDER BY 1 LIMIT 100`,
+    );
+
+    return {
+      table,
+      accessMode: session.accessMode,
+      databaseRole: session.databaseRole,
+      columns,
+      rows: result.rows,
+    };
+  }
+
+  async insertRow(
+    session: PostgresSessionState,
+    table: string,
+    values: unknown,
+  ): Promise<Record<string, unknown>> {
+    this.requireWriteAccess(session);
+    const normalized = await this.normalizeWriteValues(session, table, values);
+    const names = Object.keys(normalized);
+
+    if (names.length === 0) {
+      throw new BadRequestException('No writable column values were supplied');
+    }
+
+    const placeholders = names.map((_name, index) => `$${index + 1}`);
+    const result = await session.client.query<Record<string, unknown>>(
+      `INSERT INTO "demo".${this.quoteIdentifier(table)} (${names
+        .map((name) => this.quoteIdentifier(name))
+        .join(', ')}) VALUES (${placeholders.join(', ')}) RETURNING *`,
+      names.map((name) => normalized[name]),
+    );
+
+    return result.rows[0];
+  }
+
+  async updateRow(
+    session: PostgresSessionState,
+    table: string,
+    rowId: number,
+    values: unknown,
+  ): Promise<Record<string, unknown>> {
+    this.requireWriteAccess(session);
+    this.requireRowId(rowId);
+    const normalized = await this.normalizeWriteValues(session, table, values);
+    const names = Object.keys(normalized);
+
+    if (names.length === 0) {
+      throw new BadRequestException('No writable column values were supplied');
+    }
+
+    const assignments = names.map(
+      (name, index) => `${this.quoteIdentifier(name)} = $${index + 1}`,
+    );
+    const result = await session.client.query<Record<string, unknown>>(
+      `UPDATE "demo".${this.quoteIdentifier(table)} SET ${assignments.join(
+        ', ',
+      )} WHERE id = $${names.length + 1} RETURNING *`,
+      [...names.map((name) => normalized[name]), rowId],
+    );
+
+    if (!result.rows[0]) {
+      throw new BadRequestException('The requested row was not found');
+    }
+
+    return result.rows[0];
+  }
+
+  async deleteRow(
+    session: PostgresSessionState,
+    table: string,
+    rowId: number,
+  ): Promise<void> {
+    this.requireWriteAccess(session);
+    this.requireRowId(rowId);
+    await this.readColumns(session, table);
+    const result = await session.client.query(
+      `DELETE FROM "demo".${this.quoteIdentifier(table)} WHERE id = $1`,
+      [rowId],
+    );
+
+    if (result.rowCount !== 1) {
+      throw new BadRequestException('The requested row was not found');
+    }
+  }
+
+  private expectedAccess(identityUsername: string): {
+    databaseRole: string;
+    accessMode: 'read_only' | 'read_write';
+  } {
+    if (identityUsername === 'petrov') {
+      return { databaseRole: 'pm_demo_editor', accessMode: 'read_write' };
+    }
+
+    if (identityUsername === 'ivanov') {
+      return { databaseRole: 'pm_demo_reader', accessMode: 'read_only' };
+    }
+
+    throw new ForbiddenException(
+      'This identity has no PostgreSQL demonstration role',
+    );
+  }
+
+  private parseTarget(targetUrl: string): {
+    hostname: string;
+    port: number;
+    database: string;
+  } {
+    let target: URL;
+
+    try {
+      target = new URL(targetUrl);
+    } catch {
+      throw new ServiceUnavailableException('PostgreSQL target URL is invalid');
+    }
+
+    if (
+      target.protocol !== 'postgresql:' ||
+      !['127.0.0.1', 'localhost', '::1'].includes(target.hostname) ||
+      target.username ||
+      target.password
+    ) {
+      throw new ServiceUnavailableException(
+        'The demonstration PostgreSQL resource must use a credential-free loopback URL',
+      );
+    }
+
+    const database = decodeURIComponent(target.pathname.replace(/^\/+/, ''));
+
+    if (database !== 'protected_resource_demo') {
+      throw new ServiceUnavailableException(
+        'Unexpected PostgreSQL demonstration database',
+      );
+    }
+
+    return {
+      hostname: target.hostname,
+      port: Number(target.port || 5432),
+      database,
+    };
+  }
+
+  private async readColumns(
+    session: PostgresSessionState,
+    table: string,
+  ): Promise<ColumnSummary[]> {
+    this.requireTableName(table);
+    const result = await session.client.query<{
+      column_name: string;
+      data_type: string;
+      is_identity: 'YES' | 'NO';
+      is_generated: 'ALWAYS' | 'NEVER';
+      column_default: string | null;
+    }>(
+      `SELECT column_name, data_type, is_identity, is_generated, column_default
+         FROM information_schema.columns
+        WHERE table_schema = 'demo' AND table_name = $1
+        ORDER BY ordinal_position`,
+      [table],
+    );
+
+    if (result.rows.length === 0) {
+      throw new BadRequestException('The requested table is not available');
+    }
+
+    return result.rows.map((column) => ({
+      name: column.column_name,
+      dataType: column.data_type,
+      writable:
+        column.column_name !== 'id' &&
+        column.is_identity === 'NO' &&
+        column.is_generated === 'NEVER' &&
+        column.column_default === null,
+    }));
+  }
+
+  private async normalizeWriteValues(
+    session: PostgresSessionState,
+    table: string,
+    values: unknown,
+  ): Promise<Record<string, string | number | boolean | null>> {
+    if (!values || Array.isArray(values) || typeof values !== 'object') {
+      throw new BadRequestException('Row values must be a JSON object');
+    }
+
+    const columns = await this.readColumns(session, table);
+    const allowedColumns = new Set(
+      columns.filter((column) => column.writable).map((column) => column.name),
+    );
+    const normalized: Record<string, string | number | boolean | null> = {};
+
+    for (const [name, value] of Object.entries(values)) {
+      if (!allowedColumns.has(name)) {
+        throw new BadRequestException(`Column is not writable: ${name}`);
+      }
+
+      if (
+        value !== null &&
+        typeof value !== 'string' &&
+        typeof value !== 'number' &&
+        typeof value !== 'boolean'
+      ) {
+        throw new BadRequestException(`Unsupported value for column: ${name}`);
+      }
+
+      if (typeof value === 'string' && value.length > 2_000) {
+        throw new BadRequestException(`Value is too long for column: ${name}`);
+      }
+
+      normalized[name] = value;
+    }
+
+    return normalized;
+  }
+
+  private requireWriteAccess(session: PostgresSessionState): void {
+    if (session.accessMode !== 'read_write') {
+      throw new ForbiddenException('The PostgreSQL session is read-only');
+    }
+  }
+
+  private requireTableName(table: string): void {
+    if (!/^[a-z][a-z0-9_]{0,62}$/.test(table)) {
+      throw new BadRequestException('Invalid table name');
+    }
+  }
+
+  private requireRowId(rowId: number): void {
+    if (!Number.isSafeInteger(rowId) || rowId <= 0) {
+      throw new BadRequestException('Invalid row identifier');
+    }
+  }
+
+  private quoteIdentifier(identifier: string): string {
+    this.requireTableName(identifier);
+    return `"${identifier}"`;
+  }
+
+  private clearClientPassword(client: Client): void {
+    const parameters = client.connectionParameters as {
+      password?: string | null;
+    };
+    parameters.password = null;
+  }
+}

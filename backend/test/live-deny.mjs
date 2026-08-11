@@ -85,8 +85,8 @@ assert(
   'Petrov is not a member of employees',
 );
 assert(
-  !identity.data.groups.includes('password-manager-admins'),
-  'Petrov unexpectedly belongs to password-manager-admins',
+  !identity.data.groups.includes('privileged-resource-users'),
+  'Petrov unexpectedly belongs to privileged-resource-users',
 );
 
 const resources = await request('/resources');

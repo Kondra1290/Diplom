@@ -14,6 +14,7 @@ const scenarios = [
     'administrative client certificate lifecycle',
     './test/live-admin-certificates.mjs',
   ],
+  ['administrative LDAP user lifecycle', './test/live-admin-users.mjs'],
 ];
 const results = [];
 

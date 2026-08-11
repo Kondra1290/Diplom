@@ -10,6 +10,7 @@ import { ConfigService } from '@nestjs/config';
 import { DataSource } from 'typeorm';
 
 import { AuditService } from '../audit/audit.service';
+import { AccessSessionService } from '../access/access-session.service';
 import { LdapUserIdentity } from '../ldap/ldap.service';
 import { Resource } from '../resources/resource.entity';
 import { CreateResourceDto } from './dto/create-resource.dto';
@@ -41,6 +42,7 @@ export class ResourceAdministrationService {
     private readonly dataSource: DataSource,
     private readonly auditService: AuditService,
     private readonly configService: ConfigService,
+    private readonly accessSessionService: AccessSessionService,
   ) {}
 
   async list(): Promise<ResourceAdministrationSummary[]> {
@@ -55,7 +57,10 @@ export class ResourceAdministrationService {
     input: CreateResourceDto,
     context: AdministrationContext,
   ): Promise<ResourceAdministrationSummary> {
-    this.requireAllowedTarget(input.targetUrl);
+    this.requireAllowedTarget(
+      input.targetUrl,
+      input.connectorType ?? 'http_basic',
+    );
 
     return this.dataSource.transaction(async (entityManager) => {
       const repository = entityManager.getRepository(Resource);
@@ -106,7 +111,7 @@ export class ResourceAdministrationService {
     input: UpdateResourceDto,
     context: AdministrationContext,
   ): Promise<ResourceAdministrationSummary> {
-    return this.dataSource.transaction(async (entityManager) => {
+    const updated = await this.dataSource.transaction(async (entityManager) => {
       const repository = entityManager.getRepository(Resource);
       const resource = await repository.findOneBy({ code });
 
@@ -151,7 +156,7 @@ export class ResourceAdministrationService {
       }
 
       if (resource.active) {
-        this.requireAllowedTarget(resource.targetUrl);
+        this.requireAllowedTarget(resource.targetUrl, resource.connectorType);
       }
 
       const saved = await repository.save(resource);
@@ -178,6 +183,12 @@ export class ResourceAdministrationService {
 
       return this.toSummary(saved);
     });
+
+    if (!updated.active) {
+      await this.accessSessionService.closeResourceSessions(updated.code);
+    }
+
+    return updated;
   }
 
   private toSummary(resource: Resource): ResourceAdministrationSummary {
@@ -197,7 +208,10 @@ export class ResourceAdministrationService {
     };
   }
 
-  private requireAllowedTarget(target: string | null): void {
+  private requireAllowedTarget(
+    target: string | null,
+    connectorType: string,
+  ): void {
     if (!target) {
       throw new BadRequestException(
         'Для активного ресурса требуется целевой URL',
@@ -210,6 +224,24 @@ export class ResourceAdministrationService {
       url = new URL(target);
     } catch {
       throw new BadRequestException('Указан некорректный целевой URL');
+    }
+
+    if (connectorType === 'postgres_broker') {
+      const database = decodeURIComponent(url.pathname.replace(/^\/+/, ''));
+
+      if (
+        url.protocol !== 'postgresql:' ||
+        !['127.0.0.1', 'localhost', '::1'].includes(url.hostname) ||
+        url.username ||
+        url.password ||
+        database !== 'protected_resource_demo'
+      ) {
+        throw new BadRequestException(
+          'PostgreSQL broker target must be the credential-free local demonstration database',
+        );
+      }
+
+      return;
     }
 
     if (url.protocol !== 'https:' || url.username || url.password) {

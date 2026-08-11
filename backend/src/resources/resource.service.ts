@@ -42,9 +42,9 @@ export class ResourceService implements OnModuleInit {
         },
         {
           code: 'admin-panel',
-          name: 'Панель администратора',
+          name: 'Административное демо-приложение',
           description:
-            'Интерактивная административная панель с серверной cookie-сессией',
+            'Целевой демонстрационный ресурс для проверки доступа администратора; не является консолью управления Password Manager',
           vaultMount: 'secret',
           vaultPath: 'admin-panel',
           allowedAction: 'open_session',

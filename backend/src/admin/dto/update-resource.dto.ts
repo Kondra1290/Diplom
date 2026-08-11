@@ -42,13 +42,22 @@ export class UpdateResourceDto {
   allowedAction?: 'open_session';
 
   @IsOptional()
-  @IsIn(['http_basic', 'demo_cookie_proxy', 'grafana_basic_proxy'])
-  connectorType?: 'http_basic' | 'demo_cookie_proxy' | 'grafana_basic_proxy';
+  @IsIn([
+    'http_basic',
+    'demo_cookie_proxy',
+    'grafana_basic_proxy',
+    'postgres_broker',
+  ])
+  connectorType?:
+    | 'http_basic'
+    | 'demo_cookie_proxy'
+    | 'grafana_basic_proxy'
+    | 'postgres_broker';
 
   @IsOptional()
   @IsString()
   @MaxLength(2000)
-  @Matches(/^https:\/\/[^\s]+$/)
+  @Matches(/^(https|postgresql):\/\/[^\s]+$/)
   targetUrl?: string;
 
   @IsOptional()

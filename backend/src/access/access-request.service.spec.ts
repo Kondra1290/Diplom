@@ -122,7 +122,7 @@ describe('AccessRequestService', () => {
       correlationId: '0e842eb2-1f6b-4c12-9a22-956071263b04',
       actorUsername: 'ivanov',
       actorRole: 'admin',
-      actorGroups: 'employees,password-manager-admins',
+      actorGroups: 'employees,privileged-resource-users',
       ipAddress: '127.0.0.1',
       resource: { code: 'admin-panel' } as Resource,
     });

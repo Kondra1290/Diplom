@@ -1,4 +1,5 @@
 import { Buffer } from 'node:buffer';
+import type { Client } from 'pg';
 
 export interface ProxiedResourceResponse {
   body: Buffer;
@@ -20,20 +21,37 @@ export interface DemoCookieSessionState {
   cookie: Buffer;
 }
 
+export interface PostgresSessionState {
+  kind: 'postgres-client';
+  client: Client;
+  databaseRole: string;
+  accessMode: 'read_only' | 'read_write';
+}
+
 export type TargetSessionState =
   | StaticContentSessionState
   | GrafanaCookieSessionState
-  | DemoCookieSessionState;
+  | DemoCookieSessionState
+  | PostgresSessionState;
 
-export function disposeTargetSessionState(
+export async function disposeTargetSessionState(
   state: TargetSessionState | undefined,
-): void {
+): Promise<void> {
   if (!state) {
     return;
   }
 
   if (state.kind === 'grafana-cookie' || state.kind === 'demo-cookie') {
     state.cookie.fill(0);
+    return;
+  }
+
+  if (state.kind === 'postgres-client') {
+    const parameters = state.client.connectionParameters as {
+      password?: string | null;
+    };
+    parameters.password = null;
+    await state.client.end().catch(() => undefined);
     return;
   }
 

@@ -47,17 +47,18 @@ describe('AuditController', () => {
     expect(controller).toBeDefined();
   });
 
-  it('returns recent audit events to an LDAP administrator', async () => {
+  it('returns recent audit events to a system administrator', async () => {
     ldapService.findIdentity.mockResolvedValue({
-      username: 'admin',
-      role: 'admin',
-      groups: ['password-manager-admins'],
+      username: 'admin1',
+      role: 'user',
+      groups: ['admins'],
+      canManageSystem: true,
     });
     auditService.findRecent.mockResolvedValue([{ id: '1' }]);
 
     const query = Object.assign(new AuditQueryDto(), { limit: 25 });
 
-    await expect(controller.list('admin', query)).resolves.toEqual([
+    await expect(controller.list('admin1', query)).resolves.toEqual([
       { id: '1' },
     ]);
     expect(auditService.findRecent).toHaveBeenCalledWith(query);
@@ -68,11 +69,25 @@ describe('AuditController', () => {
       username: 'ivanov',
       role: 'user',
       groups: ['employees'],
+      canManageSystem: false,
     });
 
     await expect(
       controller.list('ivanov', new AuditQueryDto()),
     ).rejects.toBeInstanceOf(ForbiddenException);
     expect(auditService.findRecent).not.toHaveBeenCalled();
+  });
+
+  it('rejects a privileged resource user without system-management rights', async () => {
+    ldapService.findIdentity.mockResolvedValue({
+      username: 'ivanov',
+      role: 'admin',
+      groups: ['privileged-resource-users'],
+      canManageSystem: false,
+    });
+
+    await expect(
+      controller.list('ivanov', new AuditQueryDto()),
+    ).rejects.toBeInstanceOf(ForbiddenException);
   });
 });

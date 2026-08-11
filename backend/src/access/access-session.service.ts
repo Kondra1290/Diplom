@@ -68,16 +68,30 @@ export class AccessSessionService implements OnModuleDestroy {
       expiresAt,
     });
 
-    return {
-      sessionId,
-      expiresAt: expiresAt.toISOString(),
-      launchUrl:
-        resource.connectorType === 'grafana_basic_proxy'
-          ? '/grafana/'
-          : resource.connectorType === 'demo_cookie_proxy'
-            ? `/demo/${sessionId}/`
-            : `/access/sessions/${sessionId}/content`,
-    };
+    return this.toSummary(this.sessions.get(sessionId)!);
+  }
+
+  async listOwned(owner: string): Promise<ActiveAccessSession[]> {
+    const candidates = [...this.sessions.values()].filter(
+      (session) => session.owner === owner,
+    );
+    const active: ActiveAccessSession[] = [];
+
+    for (const candidate of candidates) {
+      try {
+        active.push(await this.getOwned(candidate.id, owner));
+      } catch (error: unknown) {
+        if (!(error instanceof NotFoundException)) {
+          throw error;
+        }
+      }
+    }
+
+    return active;
+  }
+
+  summarize(session: ActiveAccessSession): AccessSessionSummary {
+    return this.toSummary(session);
   }
 
   async getOwnedForResource(
@@ -110,6 +124,62 @@ export class AccessSessionService implements OnModuleDestroy {
     }
   }
 
+  async closeUserSessions(username: string): Promise<number> {
+    const normalizedUsername = username.trim().toLowerCase();
+    const sessions = [...this.sessions.values()].filter(
+      (candidate) =>
+        this.readOwnerIdentity(candidate.owner)?.toLowerCase() ===
+        normalizedUsername,
+    );
+
+    for (const session of sessions) {
+      await this.finalize(session, 'SESSION_CLOSED');
+    }
+
+    return sessions.length;
+  }
+
+  async closeResourceSessions(resourceCode: string): Promise<number> {
+    const sessions = [...this.sessions.values()].filter(
+      (candidate) => candidate.resource.code === resourceCode,
+    );
+
+    for (const session of sessions) {
+      try {
+        await this.finalize(session, 'SESSION_CLOSED');
+      } catch (error: unknown) {
+        this.logger.error(
+          `Could not finalize disabled resource session: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+      }
+    }
+
+    return sessions.length;
+  }
+
+  private readOwnerIdentity(owner: string): string | undefined {
+    const separatorIndex = owner.indexOf(':');
+    const identityLength = Number(owner.slice(0, separatorIndex));
+
+    if (
+      separatorIndex <= 0 ||
+      !Number.isSafeInteger(identityLength) ||
+      identityLength <= 0
+    ) {
+      return undefined;
+    }
+
+    const identityStart = separatorIndex + 1;
+    const identity = owner.slice(identityStart, identityStart + identityLength);
+    const expectedSeparator = owner[identityStart + identityLength];
+
+    return identity.length === identityLength && expectedSeparator === ':'
+      ? identity
+      : undefined;
+  }
+
   async getOwned(
     sessionId: string,
     owner: string,
@@ -133,12 +203,14 @@ export class AccessSessionService implements OnModuleDestroy {
     await this.finalize(session, 'SESSION_CLOSED');
   }
 
-  onModuleDestroy(): void {
+  async onModuleDestroy(): Promise<void> {
     clearInterval(this.cleanupTimer);
 
-    for (const session of this.sessions.values()) {
-      disposeTargetSessionState(session.targetSession);
-    }
+    await Promise.all(
+      [...this.sessions.values()].map((session) =>
+        disposeTargetSessionState(session.targetSession),
+      ),
+    );
 
     this.sessions.clear();
   }
@@ -182,11 +254,26 @@ export class AccessSessionService implements OnModuleDestroy {
         }`,
       );
     } finally {
-      disposeTargetSessionState(session.targetSession);
+      await disposeTargetSessionState(session.targetSession);
       await this.accessRequestService.finalizeActiveSession(
         session.correlationId,
         eventType,
       );
     }
+  }
+
+  private toSummary(session: ActiveAccessSession): AccessSessionSummary {
+    return {
+      sessionId: session.id,
+      expiresAt: session.expiresAt.toISOString(),
+      launchUrl:
+        session.resource.connectorType === 'grafana_basic_proxy'
+          ? '/grafana/'
+          : session.resource.connectorType === 'postgres_broker'
+            ? `/postgres/${session.id}/`
+            : session.resource.connectorType === 'demo_cookie_proxy'
+              ? `/demo/${session.id}/`
+              : `/access/sessions/${session.id}/content`,
+    };
   }
 }

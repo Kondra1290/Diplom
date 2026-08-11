@@ -127,12 +127,12 @@ admin_membership=$(
     "${ldap_arguments[@]}" \
     -LLL \
     -b "${LDAP_GROUPS_DN}" \
-    "(&(cn=password-manager-admins)(|(member=${TEST_USER_DN})(uniqueMember=${TEST_USER_DN})(memberUid=${TEST_USERNAME})))" \
+    "(&(cn=privileged-resource-users)(|(member=${TEST_USER_DN})(uniqueMember=${TEST_USER_DN})(memberUid=${TEST_USERNAME})))" \
     dn
 )
 
 if [[ -n "${admin_membership}" ]]; then
-  echo "Test user unexpectedly belongs to password-manager-admins." >&2
+  echo "Test user unexpectedly belongs to privileged-resource-users." >&2
   exit 1
 fi
 

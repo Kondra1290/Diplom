@@ -1,4 +1,4 @@
-import { BadRequestException } from '@nestjs/common';
+import { NotFoundException } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { DataSource } from 'typeorm';
 
@@ -35,13 +35,7 @@ describe('CertificateAdministrationService', () => {
     service = module.get(CertificateAdministrationService);
   });
 
-  it('rejects malformed certificate data', () => {
-    expect(() => service.parseCertificate('not-a-certificate')).toThrow(
-      BadRequestException,
-    );
-  });
-
-  it('limits and maps recent revocation history', async () => {
+  it('lists issued client certificates without requiring uploaded files', async () => {
     const find = jest.fn().mockResolvedValue([
       {
         serialNumber: '01AB',
@@ -54,16 +48,39 @@ describe('CertificateAdministrationService', () => {
     ]);
     dataSource.getRepository.mockReturnValue({ find });
 
-    await expect(service.findRecent(500)).resolves.toEqual([
-      expect.objectContaining({
-        serialNumber: '01AB',
-        commonName: 'petrov',
-        active: false,
+    const certificates = await service.findKnownCertificates();
+
+    expect(certificates).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          commonName: 'admin1',
+          status: 'ACTIVE',
+        }),
+        expect.objectContaining({
+          commonName: 'ivanov',
+          status: 'ACTIVE',
+        }),
+        expect.objectContaining({
+          commonName: 'petrov',
+          status: 'ACTIVE',
+        }),
+      ]),
+    );
+    expect(find).toHaveBeenCalledWith();
+  });
+
+  it('rejects revocation of an unknown serial number', async () => {
+    await expect(
+      service.revoke('DEADBEEF', {
+        actor: {
+          username: 'admin1',
+          displayName: 'Admin User',
+          groups: ['admins'],
+          role: 'user',
+          canManageSystem: true,
+        },
       }),
-    ]);
-    expect(find).toHaveBeenCalledWith({
-      order: { revokedAt: 'DESC' },
-      take: 200,
-    });
+    ).rejects.toBeInstanceOf(NotFoundException);
+    expect(dataSource.transaction).not.toHaveBeenCalled();
   });
 });

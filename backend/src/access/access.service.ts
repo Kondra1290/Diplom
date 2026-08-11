@@ -27,6 +27,11 @@ import {
   GrafanaProxyResponse,
 } from './grafana-connector.service';
 import {
+  PostgresResourceConnectorService,
+  PostgresTableContent,
+  PostgresTableSummary,
+} from './postgres-resource-connector.service';
+import {
   SensitiveCredential,
   scrubCredentialSecret,
 } from './sensitive-credential';
@@ -51,6 +56,12 @@ export interface AccessAllowedResponse {
 
 export type AccessResponse = AccessDeniedResponse | AccessAllowedResponse;
 
+export interface RestorableAccessSession {
+  correlationId: string;
+  resource: string;
+  session: AccessSessionSummary;
+}
+
 @Injectable()
 export class AccessService {
   constructor(
@@ -64,6 +75,7 @@ export class AccessService {
     private readonly webResourceConnectorService: WebResourceConnectorService,
     private readonly grafanaConnectorService: GrafanaConnectorService,
     private readonly demoResourceConnectorService: DemoResourceConnectorService,
+    private readonly postgresResourceConnectorService: PostgresResourceConnectorService,
   ) {}
 
   async requestAccess(
@@ -191,6 +203,12 @@ export class AccessService {
       };
     }
 
+    await this.requireResourceActiveForRequest(
+      resource.code,
+      correlationId,
+      identityAudit,
+    );
+
     await this.auditService.record({
       ...identityAudit,
       eventTypeCode: 'OPA_ALLOW',
@@ -205,8 +223,12 @@ export class AccessService {
     let targetSession: TargetSessionState | undefined;
 
     try {
+      const vaultPath =
+        resource.connectorType === 'postgres_broker'
+          ? `${resource.vaultPath}/${identity.username}`
+          : resource.vaultPath;
       rawSecret = await this.vaultService.readSecret<CredentialSecret>(
-        resource.vaultPath,
+        vaultPath,
         resource.vaultMount,
       );
       credentials = SensitiveCredential.consume(rawSecret);
@@ -242,7 +264,14 @@ export class AccessService {
 
     try {
       try {
-        if (resource.connectorType === 'grafana_basic_proxy') {
+        if (resource.connectorType === 'postgres_broker') {
+          targetSession =
+            await this.postgresResourceConnectorService.createSession(
+              resource,
+              identity.username,
+              credentials,
+            );
+        } else if (resource.connectorType === 'grafana_basic_proxy') {
           targetSession = await this.grafanaConnectorService.createSession(
             resource,
             credentials,
@@ -273,6 +302,12 @@ export class AccessService {
         credentials.dispose();
         credentials = undefined;
       }
+
+      await this.requireResourceActiveForRequest(
+        resource.code,
+        correlationId,
+        identityAudit,
+      );
 
       await this.auditService.record({
         ...identityAudit,
@@ -312,7 +347,7 @@ export class AccessService {
     } finally {
       scrubCredentialSecret(rawSecret);
       credentials?.dispose();
-      disposeTargetSessionState(targetSession);
+      await disposeTargetSessionState(targetSession);
     }
   }
 
@@ -329,6 +364,7 @@ export class AccessService {
       sessionId,
       sessionOwner,
     );
+    await this.requireActiveSessionResource(session, sessionOwner);
 
     if (session.targetSession.kind !== 'static-content') {
       throw new ForbiddenException(
@@ -351,6 +387,42 @@ export class AccessService {
     await this.accessSessionService.closeOwned(sessionId, sessionOwner);
   }
 
+  async listActiveSessions(
+    clientIdentity: string,
+    certificateSerialNumber: string,
+  ): Promise<RestorableAccessSession[]> {
+    const sessionOwner = createCertificateBoundSessionOwner(
+      clientIdentity,
+      certificateSerialNumber,
+    );
+    const sessions = await this.accessSessionService.listOwned(sessionOwner);
+    const active: RestorableAccessSession[] = [];
+
+    for (const session of sessions) {
+      try {
+        await this.requireActiveSessionResource(session, sessionOwner);
+      } catch (error: unknown) {
+        if (error instanceof ForbiddenException) {
+          continue;
+        }
+
+        throw error;
+      }
+
+      active.push({
+        correlationId: session.correlationId,
+        resource: session.resource.code,
+        session: this.accessSessionService.summarize(session),
+      });
+    }
+
+    return active.sort(
+      (left, right) =>
+        new Date(right.session.expiresAt).getTime() -
+        new Date(left.session.expiresAt).getTime(),
+    );
+  }
+
   async proxyGrafana(
     clientIdentity: string,
     certificateSerialNumber: string,
@@ -364,6 +436,7 @@ export class AccessService {
       sessionOwner,
       'grafana',
     );
+    await this.requireActiveSessionResource(session, sessionOwner);
 
     if (session.targetSession.kind !== 'grafana-cookie') {
       throw new ForbiddenException(
@@ -392,6 +465,7 @@ export class AccessService {
       sessionId,
       sessionOwner,
     );
+    await this.requireActiveSessionResource(session, sessionOwner);
 
     if (session.targetSession.kind !== 'demo-cookie') {
       throw new ForbiddenException(
@@ -404,5 +478,173 @@ export class AccessService {
       session.targetSession,
       request,
     );
+  }
+
+  async requirePostgresSession(
+    clientIdentity: string,
+    certificateSerialNumber: string,
+    sessionId: string,
+  ): Promise<void> {
+    await this.getPostgresSession(
+      clientIdentity,
+      certificateSerialNumber,
+      sessionId,
+    );
+  }
+
+  async listPostgresTables(
+    clientIdentity: string,
+    certificateSerialNumber: string,
+    sessionId: string,
+  ): Promise<PostgresTableSummary[]> {
+    const session = await this.getPostgresSession(
+      clientIdentity,
+      certificateSerialNumber,
+      sessionId,
+    );
+    return this.postgresResourceConnectorService.listTables(
+      session.targetSession,
+    );
+  }
+
+  async readPostgresTable(
+    clientIdentity: string,
+    certificateSerialNumber: string,
+    sessionId: string,
+    table: string,
+  ): Promise<PostgresTableContent> {
+    const session = await this.getPostgresSession(
+      clientIdentity,
+      certificateSerialNumber,
+      sessionId,
+    );
+    return this.postgresResourceConnectorService.readTable(
+      session.targetSession,
+      table,
+    );
+  }
+
+  async insertPostgresRow(
+    clientIdentity: string,
+    certificateSerialNumber: string,
+    sessionId: string,
+    table: string,
+    values: unknown,
+  ): Promise<Record<string, unknown>> {
+    const session = await this.getPostgresSession(
+      clientIdentity,
+      certificateSerialNumber,
+      sessionId,
+    );
+    return this.postgresResourceConnectorService.insertRow(
+      session.targetSession,
+      table,
+      values,
+    );
+  }
+
+  async updatePostgresRow(
+    clientIdentity: string,
+    certificateSerialNumber: string,
+    sessionId: string,
+    table: string,
+    rowId: number,
+    values: unknown,
+  ): Promise<Record<string, unknown>> {
+    const session = await this.getPostgresSession(
+      clientIdentity,
+      certificateSerialNumber,
+      sessionId,
+    );
+    return this.postgresResourceConnectorService.updateRow(
+      session.targetSession,
+      table,
+      rowId,
+      values,
+    );
+  }
+
+  async deletePostgresRow(
+    clientIdentity: string,
+    certificateSerialNumber: string,
+    sessionId: string,
+    table: string,
+    rowId: number,
+  ): Promise<void> {
+    const session = await this.getPostgresSession(
+      clientIdentity,
+      certificateSerialNumber,
+      sessionId,
+    );
+    await this.postgresResourceConnectorService.deleteRow(
+      session.targetSession,
+      table,
+      rowId,
+    );
+  }
+
+  private async getPostgresSession(
+    clientIdentity: string,
+    certificateSerialNumber: string,
+    sessionId: string,
+  ) {
+    const sessionOwner = createCertificateBoundSessionOwner(
+      clientIdentity,
+      certificateSerialNumber,
+    );
+    const session = await this.accessSessionService.getOwned(
+      sessionId,
+      sessionOwner,
+    );
+    await this.requireActiveSessionResource(session, sessionOwner);
+
+    if (session.targetSession.kind !== 'postgres-client') {
+      throw new ForbiddenException(
+        'The active session is not a PostgreSQL session',
+      );
+    }
+
+    return session as typeof session & {
+      targetSession: Extract<TargetSessionState, { kind: 'postgres-client' }>;
+    };
+  }
+
+  private async requireResourceActiveForRequest(
+    resourceCode: string,
+    correlationId: string,
+    identityAudit: Pick<
+      AuditEventInput,
+      'actorUsername' | 'actorRole' | 'actorGroups' | 'objectName' | 'ipAddress'
+    >,
+  ): Promise<void> {
+    try {
+      await this.resourceService.findActiveByCode(resourceCode);
+    } catch {
+      await this.accessRequestService.setStatus(correlationId, 'DENIED');
+      await this.auditService.record({
+        ...identityAudit,
+        correlationId,
+        eventTypeCode: 'RESOURCE_DISABLED_ACCESS_DENIED',
+        resultCode: 'DENY',
+        severityCode: 'WARN',
+        actionCode: 'check_access',
+        message: 'Resource was disabled while access was being created',
+      });
+      throw new ForbiddenException('Ресурс отключён администратором системы');
+    }
+  }
+
+  private async requireActiveSessionResource(
+    session: Awaited<ReturnType<AccessSessionService['getOwned']>>,
+    sessionOwner: string,
+  ): Promise<void> {
+    try {
+      await this.resourceService.findActiveByCode(session.resource.code);
+    } catch {
+      await this.accessSessionService
+        .closeOwned(session.id, sessionOwner)
+        .catch(() => undefined);
+      throw new ForbiddenException('Ресурс отключён администратором системы');
+    }
   }
 }

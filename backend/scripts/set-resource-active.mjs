@@ -1,10 +1,13 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import https from 'node:https';
 import process from 'node:process';
 
 process.loadEnvFile('.env');
 
 const [resourceCode, requestedState] = process.argv.slice(2);
+const administrator = process.env.SYSTEM_ADMIN_TEST_USERNAME ?? 'admin1';
+const administratorCertificate = `certs/${administrator}-cert.pem`;
+const administratorKey = `certs/${administrator}-key.pem`;
 
 if (!resourceCode || !/^[a-z0-9][a-z0-9._-]{1,127}$/.test(resourceCode)) {
   throw new Error(
@@ -16,6 +19,12 @@ if (!['true', 'false'].includes(requestedState)) {
   throw new Error('Resource state must be true or false');
 }
 
+if (!existsSync(administratorCertificate) || !existsSync(administratorKey)) {
+  throw new Error(
+    `System administrator certificate is missing for ${administrator}`,
+  );
+}
+
 const requestBody = JSON.stringify({ active: requestedState === 'true' });
 const response = await new Promise((resolve, reject) => {
   const request = https.request(
@@ -25,8 +34,8 @@ const response = await new Promise((resolve, reject) => {
       path: `/admin/resources/${encodeURIComponent(resourceCode)}`,
       method: 'PATCH',
       ca: readFileSync(process.env.HTTPS_CA_PATH),
-      cert: readFileSync('certs/ivanov-cert.pem'),
-      key: readFileSync('certs/ivanov-key.pem'),
+      cert: readFileSync(administratorCertificate),
+      key: readFileSync(administratorKey),
       rejectUnauthorized: true,
       headers: {
         'content-type': 'application/json',

@@ -62,6 +62,14 @@ function assert(condition, message) {
 const identity = await request('/ldap/me');
 assert(identity.status === 200, `GET /ldap/me returned ${identity.status}`);
 assert(
+  identity.data.groups.includes('privileged-resource-users'),
+  'Ivanov is missing the privileged-resource-users LDAP group',
+);
+assert(
+  !identity.data.groups.includes('password-manager-admins'),
+  'The obsolete password-manager-admins LDAP group is still present',
+);
+assert(
   identity.headers['cache-control']?.includes('no-store'),
   'Protected responses are missing Cache-Control: no-store',
 );
@@ -120,7 +128,7 @@ for (const resource of targetResources) {
 }
 
 const audit = await request('/audit?limit=10');
-const expectedAuditStatus = identity.data.role === 'admin' ? 200 : 403;
+const expectedAuditStatus = identity.data.canManageSystem ? 200 : 403;
 assert(
   audit.status === expectedAuditStatus,
   `GET /audit returned ${audit.status}, expected ${expectedAuditStatus}`,

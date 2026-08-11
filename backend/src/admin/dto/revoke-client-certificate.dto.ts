@@ -1,13 +1,9 @@
-import { IsString, MaxLength, MinLength } from 'class-validator';
+import { IsString, Matches, MaxLength, MinLength } from 'class-validator';
 
 export class RevokeClientCertificateDto {
   @IsString()
-  @MinLength(64)
-  @MaxLength(32_768)
-  certificatePem!: string;
-
-  @IsString()
-  @MinLength(3)
-  @MaxLength(500)
-  reason!: string;
+  @MinLength(1)
+  @MaxLength(128)
+  @Matches(/^[A-Fa-f0-9:]+$/)
+  serialNumber!: string;
 }

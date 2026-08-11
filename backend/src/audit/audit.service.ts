@@ -45,6 +45,13 @@ export type AuditEventTypeCode =
   | 'CLIENT_CERTIFICATE_RESTORED'
   | 'RESOURCE_CREATED'
   | 'RESOURCE_UPDATED'
+  | 'RESOURCE_DISABLED_ACCESS_DENIED'
+  | 'LDAP_USER_CREATE_REQUESTED'
+  | 'LDAP_USER_CREATED'
+  | 'LDAP_USER_CREATE_FAILED'
+  | 'LDAP_USER_DELETE_REQUESTED'
+  | 'LDAP_USER_DELETED'
+  | 'LDAP_USER_DELETE_FAILED'
   | 'ACCESS_REQUEST_RECOVERED';
 
 export type AuditResultCode = 'SUCCESS' | 'ALLOW' | 'DENY' | 'ERROR';
@@ -61,9 +68,12 @@ export type AuditActionCode =
   | 'restore_certificate'
   | 'create_resource'
   | 'update_resource'
+  | 'create_ldap_user'
+  | 'delete_ldap_user'
   | 'recover_request';
 
-export type AuditObjectTypeCode = 'SECRET_RESOURCE' | 'CLIENT_CERTIFICATE';
+export type AuditObjectTypeCode =
+  'SECRET_RESOURCE' | 'CLIENT_CERTIFICATE' | 'LDAP_USER';
 
 export interface AuditEventInput {
   correlationId: string;
@@ -124,6 +134,13 @@ const EVENT_TYPES: Record<AuditEventTypeCode, string> = {
   CLIENT_CERTIFICATE_RESTORED: 'Клиентский сертификат восстановлен',
   RESOURCE_CREATED: 'Ресурс добавлен в каталог',
   RESOURCE_UPDATED: 'Ресурс изменён',
+  RESOURCE_DISABLED_ACCESS_DENIED: 'Доступ к отключённому ресурсу заблокирован',
+  LDAP_USER_CREATE_REQUESTED: 'Запрошено создание пользователя LDAP',
+  LDAP_USER_CREATED: 'Пользователь LDAP создан',
+  LDAP_USER_CREATE_FAILED: 'Ошибка создания пользователя LDAP',
+  LDAP_USER_DELETE_REQUESTED: 'Запрошено удаление пользователя LDAP',
+  LDAP_USER_DELETED: 'Пользователь LDAP удалён',
+  LDAP_USER_DELETE_FAILED: 'Ошибка удаления пользователя LDAP',
   ACCESS_REQUEST_RECOVERED: 'Зависший запрос доступа завершён',
 };
 
@@ -152,6 +169,8 @@ const ACTIONS: Record<AuditActionCode, string> = {
   restore_certificate: 'Восстановление клиентского сертификата',
   create_resource: 'Создание ресурса',
   update_resource: 'Изменение ресурса',
+  create_ldap_user: 'Создание пользователя LDAP',
+  delete_ldap_user: 'Удаление пользователя LDAP',
   recover_request: 'Восстановление состояния запроса',
 };
 
@@ -347,6 +366,7 @@ export class AuditService implements OnModuleInit {
     await this.upsertReferences(AuditObjectType, {
       SECRET_RESOURCE: 'Ресурс с секретом',
       CLIENT_CERTIFICATE: 'Клиентский сертификат',
+      LDAP_USER: 'Пользователь LDAP',
     });
   }
 

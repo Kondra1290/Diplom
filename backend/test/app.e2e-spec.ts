@@ -166,7 +166,7 @@ describe('Password Manager mTLS API (e2e)', () => {
       username: 'ivanov',
       role: 'admin',
     });
-    expect(response.body.groups).toContain('password-manager-admins');
+    expect(response.body.groups).toContain('privileged-resource-users');
   });
 
   it('returns only OPA-authorized resources to an ordinary user', async () => {

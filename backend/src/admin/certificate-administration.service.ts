@@ -1,9 +1,11 @@
 import { X509Certificate, randomUUID } from 'node:crypto';
+import { readdirSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 
 import {
-  BadRequestException,
   Injectable,
   NotFoundException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 
@@ -15,10 +17,18 @@ import { LdapUserIdentity } from '../ldap/ldap.service';
 export interface CertificateRevocationSummary {
   serialNumber: string;
   commonName: string | null;
-  reason: string;
-  active: boolean;
-  revokedAt: Date;
+  status: 'ACTIVE' | 'REVOKED' | 'EXPIRED' | 'NOT_YET_VALID';
+  validFrom: Date;
+  validTo: Date;
+  revokedAt: Date | null;
   restoredAt: Date | null;
+}
+
+interface KnownCertificate {
+  serialNumber: string;
+  commonName: string | null;
+  validFrom: Date;
+  validTo: Date;
 }
 
 interface AdministrationContext {
@@ -33,50 +43,43 @@ export class CertificateAdministrationService {
     private readonly auditService: AuditService,
   ) {}
 
-  parseCertificate(certificatePem: string): {
-    serialNumber: string;
-    commonName: string | null;
-  } {
-    try {
-      const certificate = new X509Certificate(certificatePem);
-      const serialNumber = normalizeCertificateSerialNumber(
-        certificate.serialNumber,
-      );
-      const commonName =
-        certificate.subject
-          .split(/\r?\n/)
-          .find((part) => part.startsWith('CN='))
-          ?.slice(3)
-          .trim() ?? null;
-
-      if (!serialNumber) {
-        throw new Error('Certificate serial number is empty');
-      }
-
-      return { serialNumber, commonName };
-    } catch {
-      throw new BadRequestException(
-        'Не удалось прочитать публичный PEM-сертификат',
-      );
-    }
-  }
-
-  async findRecent(limit = 100): Promise<CertificateRevocationSummary[]> {
+  async findKnownCertificates(): Promise<CertificateRevocationSummary[]> {
+    const certificates = this.readKnownCertificates();
     const records = await this.dataSource
       .getRepository(RevokedClientCertificate)
-      .find({
-        order: { revokedAt: 'DESC' },
-        take: Math.min(Math.max(limit, 1), 200),
-      });
+      .find();
+    const recordsBySerialNumber = new Map(
+      records.map((record) => [record.serialNumber, record]),
+    );
 
-    return records.map((record) => this.toSummary(record));
+    return certificates
+      .map((certificate) =>
+        this.toSummary(
+          certificate,
+          recordsBySerialNumber.get(certificate.serialNumber),
+        ),
+      )
+      .sort((left, right) =>
+        (left.commonName ?? left.serialNumber).localeCompare(
+          right.commonName ?? right.serialNumber,
+        ),
+      );
   }
 
   async revoke(
-    certificate: { serialNumber: string; commonName: string | null },
-    reason: string,
+    serialNumber: string,
     context: AdministrationContext,
   ): Promise<CertificateRevocationSummary> {
+    const normalizedSerialNumber =
+      normalizeCertificateSerialNumber(serialNumber);
+    const certificate = this.readKnownCertificates().find(
+      (candidate) => candidate.serialNumber === normalizedSerialNumber,
+    );
+
+    if (!certificate) {
+      throw new NotFoundException('Клиентский сертификат не найден');
+    }
+
     return this.dataSource.transaction(async (entityManager) => {
       const repository = entityManager.getRepository(RevokedClientCertificate);
       const existing = await repository.findOneBy({
@@ -86,7 +89,7 @@ export class CertificateAdministrationService {
         ...(existing ?? {}),
         serialNumber: certificate.serialNumber,
         commonName: certificate.commonName,
-        reason: reason.trim(),
+        reason: null,
         active: true,
         revokedAt: new Date(),
         restoredAt: null,
@@ -106,12 +109,12 @@ export class CertificateAdministrationService {
           actorGroups: context.actor.groups,
           objectName: certificate.commonName ?? certificate.serialNumber,
           ipAddress: context.ipAddress,
-          message: reason.trim(),
+          message: 'Сертификат отозван администратором системы',
         },
         entityManager,
       );
 
-      return this.toSummary(saved);
+      return this.toSummary(certificate, saved);
     });
   }
 
@@ -132,6 +135,14 @@ export class CertificateAdministrationService {
         throw new NotFoundException(
           'Для сертификата отсутствует история отзыва',
         );
+      }
+
+      const certificate = this.readKnownCertificates().find(
+        (candidate) => candidate.serialNumber === normalizedSerialNumber,
+      );
+
+      if (!certificate) {
+        throw new NotFoundException('Клиентский сертификат не найден');
       }
 
       record.active = false;
@@ -156,20 +167,79 @@ export class CertificateAdministrationService {
         entityManager,
       );
 
-      return this.toSummary(saved);
+      return this.toSummary(certificate, saved);
     });
   }
 
+  private readKnownCertificates(): KnownCertificate[] {
+    const certificateDirectory = resolve(process.cwd(), 'certs');
+
+    try {
+      return readdirSync(certificateDirectory, { withFileTypes: true })
+        .filter(
+          (entry) =>
+            entry.isFile() &&
+            entry.name.endsWith('-cert.pem') &&
+            entry.name !== 'resource-gateway-client-cert.pem',
+        )
+        .map((entry) => {
+          const certificate = new X509Certificate(
+            readFileSync(resolve(certificateDirectory, entry.name)),
+          );
+
+          if (!certificate.keyUsage?.includes('1.3.6.1.5.5.7.3.2')) {
+            return undefined;
+          }
+
+          const serialNumber = normalizeCertificateSerialNumber(
+            certificate.serialNumber,
+          );
+          const commonName =
+            certificate.subject
+              .split(/\r?\n/)
+              .find((part) => part.startsWith('CN='))
+              ?.slice(3)
+              .trim() ?? null;
+
+          return {
+            serialNumber,
+            commonName,
+            validFrom: new Date(certificate.validFrom),
+            validTo: new Date(certificate.validTo),
+          } satisfies KnownCertificate;
+        })
+        .filter(
+          (certificate): certificate is KnownCertificate =>
+            certificate !== undefined,
+        );
+    } catch {
+      throw new ServiceUnavailableException(
+        'Не удалось получить реестр клиентских сертификатов',
+      );
+    }
+  }
+
   private toSummary(
-    record: RevokedClientCertificate,
+    certificate: KnownCertificate,
+    record?: RevokedClientCertificate,
   ): CertificateRevocationSummary {
+    const now = new Date();
+    const status = record?.active
+      ? 'REVOKED'
+      : certificate.validFrom > now
+        ? 'NOT_YET_VALID'
+        : certificate.validTo <= now
+          ? 'EXPIRED'
+          : 'ACTIVE';
+
     return {
-      serialNumber: record.serialNumber,
-      commonName: record.commonName,
-      reason: record.reason,
-      active: record.active,
-      revokedAt: record.revokedAt,
-      restoredAt: record.restoredAt,
+      serialNumber: certificate.serialNumber,
+      commonName: certificate.commonName,
+      status,
+      validFrom: certificate.validFrom,
+      validTo: certificate.validTo,
+      revokedAt: record?.revokedAt ?? null,
+      restoredAt: record?.restoredAt ?? null,
     };
   }
 }

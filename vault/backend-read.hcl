@@ -9,3 +9,15 @@ path "secret/data/admin-panel" {
 path "secret/data/grafana" {
   capabilities = ["read"]
 }
+
+path "secret/data/ldap-management" {
+  capabilities = ["read"]
+}
+
+path "secret/data/postgres-demo/petrov" {
+  capabilities = ["read"]
+}
+
+path "secret/data/postgres-demo/ivanov" {
+  capabilities = ["read"]
+}

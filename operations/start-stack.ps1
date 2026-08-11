@@ -113,7 +113,7 @@ if (-not (Test-TcpPort -HostName '192.168.56.11' -Port 636)) {
 }
 
 if (-not (Test-TargetMtlsEndpoint -Uri 'https://192.168.56.11:8443/health/demo')) {
-  throw 'Brokered demo resource mTLS health check failed. Verify the demo process on 127.0.0.1:8080 and the resource gateway on 8443.'
+  throw 'Brokered demo resource mTLS health check failed. The gateway is reachable, but the Ubuntu demo process may be stopped. In Ubuntu run: cd /media/sf_Diplom && python3 ./demo-resource/server.py --host 127.0.0.1 --port 8080 --test-user demo-test --admin-user demo-admin'
 }
 
 if (-not (Test-TargetMtlsEndpoint -Uri 'https://192.168.56.11:8443/health/grafana')) {
