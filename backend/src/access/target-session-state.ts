@@ -15,8 +15,15 @@ export interface GrafanaCookieSessionState {
   cookie: Buffer;
 }
 
+export interface DemoCookieSessionState {
+  kind: 'demo-cookie';
+  cookie: Buffer;
+}
+
 export type TargetSessionState =
-  StaticContentSessionState | GrafanaCookieSessionState;
+  | StaticContentSessionState
+  | GrafanaCookieSessionState
+  | DemoCookieSessionState;
 
 export function disposeTargetSessionState(
   state: TargetSessionState | undefined,
@@ -25,7 +32,7 @@ export function disposeTargetSessionState(
     return;
   }
 
-  if (state.kind === 'grafana-cookie') {
+  if (state.kind === 'grafana-cookie' || state.kind === 'demo-cookie') {
     state.cookie.fill(0);
     return;
   }

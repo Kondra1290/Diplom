@@ -1,0 +1,329 @@
+import { Buffer } from 'node:buffer';
+
+import {
+  BadGatewayException,
+  Injectable,
+  ServiceUnavailableException,
+} from '@nestjs/common';
+import { AxiosResponse } from 'axios';
+
+import { Resource } from '../resources/resource.entity';
+import { SensitiveCredential } from './sensitive-credential';
+import { DemoCookieSessionState } from './target-session-state';
+import { TargetMtlsHttpService } from './target-mtls-http.service';
+
+export interface DemoProxyRequest {
+  method: string;
+  path: string;
+  query: string;
+  headers: Record<string, string | string[] | undefined>;
+  body: unknown;
+}
+
+export interface DemoProxyResponse {
+  status: number;
+  headers: Record<string, string>;
+  body: Buffer;
+}
+
+@Injectable()
+export class DemoResourceConnectorService {
+  constructor(private readonly targetHttpService: TargetMtlsHttpService) {}
+
+  async createSession(
+    resource: Resource,
+    credentials: SensitiveCredential,
+  ): Promise<DemoCookieSessionState> {
+    const loginUrl = this.createTargetUrl(resource, 'api/login', '');
+    let response: AxiosResponse<ArrayBuffer>;
+
+    try {
+      response = await credentials.withPlaintext(async (username, password) => {
+        let serialized = JSON.stringify({ username, password });
+        const requestBody = Buffer.from(serialized, 'utf8');
+        serialized = '';
+
+        try {
+          return await this.targetHttpService.request<ArrayBuffer>(loginUrl, {
+            method: 'POST',
+            headers: {
+              Accept: 'application/json',
+              'Content-Type': 'application/json',
+              'Content-Length': String(requestBody.length),
+            },
+            data: requestBody,
+            responseType: 'arraybuffer',
+            timeout: 5000,
+            maxContentLength: 64 * 1024,
+            maxBodyLength: 64 * 1024,
+            validateStatus: () => true,
+          });
+        } finally {
+          requestBody.fill(0);
+        }
+      });
+    } catch {
+      throw new ServiceUnavailableException(
+        'Could not establish an mTLS connection to the demo resource',
+      );
+    }
+
+    if (response.status < 200 || response.status >= 300) {
+      throw new BadGatewayException(
+        `Demo resource rejected target authentication (HTTP ${response.status})`,
+      );
+    }
+
+    let cookie = this.extractSessionCookie(response);
+
+    try {
+      const verification = await this.requestWithCookie(resource, cookie, {
+        method: 'GET',
+        path: 'api/me',
+        query: '',
+        headers: { accept: 'application/json' },
+        body: undefined,
+      });
+
+      if (verification.status < 200 || verification.status >= 300) {
+        throw new BadGatewayException(
+          `Demo resource rejected the created session (HTTP ${verification.status})`,
+        );
+      }
+
+      return {
+        kind: 'demo-cookie',
+        cookie: Buffer.from(cookie, 'utf8'),
+      };
+    } finally {
+      cookie = '';
+    }
+  }
+
+  async proxy(
+    resource: Resource,
+    session: DemoCookieSessionState,
+    request: DemoProxyRequest,
+  ): Promise<DemoProxyResponse> {
+    let cookie = session.cookie.toString('utf8');
+
+    try {
+      return await this.requestWithCookie(resource, cookie, request);
+    } finally {
+      cookie = '';
+    }
+  }
+
+  async closeSession(
+    resource: Resource,
+    session: DemoCookieSessionState,
+  ): Promise<void> {
+    let cookie = session.cookie.toString('utf8');
+
+    try {
+      const response = await this.requestWithCookie(resource, cookie, {
+        method: 'POST',
+        path: 'api/logout',
+        query: '',
+        headers: { accept: 'application/json' },
+        body: undefined,
+      });
+
+      if (
+        (response.status < 200 || response.status >= 300) &&
+        response.status !== 401
+      ) {
+        throw new BadGatewayException(
+          `Demo resource rejected session logout (HTTP ${response.status})`,
+        );
+      }
+    } finally {
+      cookie = '';
+    }
+  }
+
+  private async requestWithCookie(
+    resource: Resource,
+    cookie: string,
+    request: DemoProxyRequest,
+  ): Promise<DemoProxyResponse> {
+    const method = request.method.toUpperCase();
+
+    if (!['GET', 'HEAD', 'POST'].includes(method)) {
+      throw new BadGatewayException('Demo resource method is not allowed');
+    }
+
+    const targetUrl = this.createTargetUrl(
+      resource,
+      request.path,
+      request.query,
+    );
+    const contentType = this.readHeader(request.headers, 'content-type');
+    const data = this.createRequestBody(request.body, contentType);
+
+    try {
+      const response = await this.targetHttpService.request<ArrayBuffer>(
+        targetUrl,
+        {
+          method,
+          headers: {
+            Cookie: cookie,
+            Accept:
+              this.readHeader(request.headers, 'accept') ??
+              'text/html,application/json,text/plain,*/*;q=0.8',
+            ...(contentType ? { 'Content-Type': contentType } : {}),
+          },
+          data,
+          responseType: 'arraybuffer',
+          timeout: 5000,
+          maxContentLength: 2 * 1024 * 1024,
+          maxBodyLength: 64 * 1024,
+          validateStatus: () => true,
+        },
+      );
+
+      if (response.status === 401 || response.status === 403) {
+        throw new BadGatewayException(
+          `Demo resource rejected the target session (HTTP ${response.status})`,
+        );
+      }
+
+      const headers: Record<string, string> = {};
+      const responseContentType = this.readResponseHeader(
+        response.headers,
+        'content-type',
+      );
+
+      if (responseContentType) {
+        headers['Content-Type'] = responseContentType;
+      }
+
+      return {
+        status: response.status,
+        headers,
+        body: Buffer.from(response.data),
+      };
+    } catch (error: unknown) {
+      if (error instanceof BadGatewayException) {
+        throw error;
+      }
+
+      throw new ServiceUnavailableException(
+        'Could not establish an mTLS connection to the demo resource',
+      );
+    }
+  }
+
+  private createTargetUrl(
+    resource: Resource,
+    requestPath: string,
+    query: string,
+  ): URL {
+    if (resource.connectorType !== 'demo_cookie_proxy' || !resource.targetUrl) {
+      throw new ServiceUnavailableException(
+        'The resource is not configured with a demo session connector',
+      );
+    }
+
+    let baseUrl: URL;
+
+    try {
+      baseUrl = new URL(resource.targetUrl);
+    } catch {
+      throw new ServiceUnavailableException('Demo resource URL is invalid');
+    }
+
+    this.targetHttpService.validateTarget(baseUrl);
+
+    const safeSegments = requestPath
+      .split('/')
+      .filter(Boolean)
+      .map((segment) => {
+        let decoded: string;
+
+        try {
+          decoded = decodeURIComponent(segment);
+        } catch {
+          throw new ServiceUnavailableException(
+            'Demo resource path is malformed',
+          );
+        }
+
+        if (
+          decoded === '.' ||
+          decoded === '..' ||
+          decoded.includes('/') ||
+          decoded.includes('\\')
+        ) {
+          throw new ServiceUnavailableException('Demo resource path is unsafe');
+        }
+
+        return encodeURIComponent(decoded);
+      });
+    const basePath = baseUrl.pathname.endsWith('/')
+      ? baseUrl.pathname
+      : `${baseUrl.pathname}/`;
+
+    baseUrl.pathname = `${basePath}${safeSegments.join('/')}`.replace(
+      /\/{2,}/g,
+      '/',
+    );
+    baseUrl.search = query ? `?${query.replace(/^\?/, '')}` : '';
+
+    return baseUrl;
+  }
+
+  private extractSessionCookie(response: AxiosResponse<ArrayBuffer>): string {
+    const raw = response.headers['set-cookie'];
+    const values = Array.isArray(raw) ? raw : raw ? [String(raw)] : [];
+    const cookie = values
+      .map((value) => value.split(';', 1)[0]?.trim())
+      .find((value) => value?.startsWith('demo_session='));
+
+    if (!cookie) {
+      throw new BadGatewayException(
+        'Demo resource login did not return a session cookie',
+      );
+    }
+
+    return cookie;
+  }
+
+  private createRequestBody(body: unknown, contentType?: string): unknown {
+    if (body === undefined || body === null) {
+      return undefined;
+    }
+
+    if (Buffer.isBuffer(body) || typeof body === 'string') {
+      return body;
+    }
+
+    if (contentType?.includes('application/x-www-form-urlencoded')) {
+      return new URLSearchParams(body as Record<string, string>).toString();
+    }
+
+    return body;
+  }
+
+  private readHeader(
+    headers: Record<string, string | string[] | undefined>,
+    name: string,
+  ): string | undefined {
+    const value = headers[name];
+    return Array.isArray(value) ? value.join(', ') : value;
+  }
+
+  private readResponseHeader(
+    headers: unknown,
+    name: string,
+  ): string | undefined {
+    if (!headers || typeof headers !== 'object') {
+      return undefined;
+    }
+
+    const value = (headers as Record<string, unknown>)[name];
+    return typeof value === 'string' || typeof value === 'number'
+      ? String(value)
+      : undefined;
+  }
+}

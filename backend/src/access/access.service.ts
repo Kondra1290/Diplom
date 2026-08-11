@@ -15,6 +15,11 @@ import {
   AccessSessionSummary,
 } from './access-session.service';
 import { AccessRequestDto } from './dto/access-request.dto';
+import {
+  DemoProxyRequest,
+  DemoProxyResponse,
+  DemoResourceConnectorService,
+} from './demo-resource-connector.service';
 import { ProxiedResourceResponse } from './target-session-state';
 import {
   GrafanaConnectorService,
@@ -58,6 +63,7 @@ export class AccessService {
     private readonly accessSessionService: AccessSessionService,
     private readonly webResourceConnectorService: WebResourceConnectorService,
     private readonly grafanaConnectorService: GrafanaConnectorService,
+    private readonly demoResourceConnectorService: DemoResourceConnectorService,
   ) {}
 
   async requestAccess(
@@ -241,6 +247,11 @@ export class AccessService {
             resource,
             credentials,
           );
+        } else if (resource.connectorType === 'demo_cookie_proxy') {
+          targetSession = await this.demoResourceConnectorService.createSession(
+            resource,
+            credentials,
+          );
         } else {
           targetSession = await this.webResourceConnectorService.createSession(
             resource,
@@ -361,6 +372,34 @@ export class AccessService {
     }
 
     return this.grafanaConnectorService.proxy(
+      session.resource,
+      session.targetSession,
+      request,
+    );
+  }
+
+  async proxyDemoResource(
+    clientIdentity: string,
+    certificateSerialNumber: string,
+    sessionId: string,
+    request: DemoProxyRequest,
+  ): Promise<DemoProxyResponse> {
+    const sessionOwner = createCertificateBoundSessionOwner(
+      clientIdentity,
+      certificateSerialNumber,
+    );
+    const session = await this.accessSessionService.getOwned(
+      sessionId,
+      sessionOwner,
+    );
+
+    if (session.targetSession.kind !== 'demo-cookie') {
+      throw new ForbiddenException(
+        'The active session is not a demo resource session',
+      );
+    }
+
+    return this.demoResourceConnectorService.proxy(
       session.resource,
       session.targetSession,
       request,

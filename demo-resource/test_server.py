@@ -1,0 +1,61 @@
+import importlib.util
+import pathlib
+import sys
+import unittest
+
+
+MODULE_PATH = pathlib.Path(__file__).with_name("server.py")
+SPEC = importlib.util.spec_from_file_location("demo_server", MODULE_PATH)
+
+if SPEC is None or SPEC.loader is None:
+    raise RuntimeError("Could not load demo resource module")
+
+demo_server = importlib.util.module_from_spec(SPEC)
+sys.modules[SPEC.name] = demo_server
+SPEC.loader.exec_module(demo_server)
+
+
+class DemoApplicationStateTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.state = demo_server.DemoApplicationState(
+            {
+                "test-app": ("demo-test", "test-password"),
+                "admin-panel": ("demo-admin", "admin-password"),
+            },
+            300,
+        )
+
+    def tearDown(self) -> None:
+        self.state.close()
+
+    def test_authentication_creates_resource_bound_session(self) -> None:
+        token = self.state.authenticate("test-app", "demo-test", "test-password")
+
+        self.assertIsNotNone(token)
+        self.assertIsNotNone(self.state.get_session(token, "test-app"))
+        self.assertIsNone(self.state.get_session(token, "admin-panel"))
+
+    def test_invalid_password_does_not_create_session(self) -> None:
+        token = self.state.authenticate("test-app", "demo-test", "wrong")
+
+        self.assertIsNone(token)
+        self.assertEqual(self.state.sessions, {})
+
+    def test_action_and_logout_change_only_the_server_session(self) -> None:
+        token = self.state.authenticate("test-app", "demo-test", "test-password")
+        session = self.state.register_action(token, "test-app")
+
+        self.assertEqual(session.action_count, 1)
+        self.state.logout(token, "test-app")
+        self.assertIsNone(self.state.get_session(token, "test-app"))
+
+    def test_page_contains_no_credentials(self) -> None:
+        page = demo_server.resource_page("test-app").decode("utf-8")
+
+        self.assertIn("Доступ предоставлен", page)
+        self.assertNotIn("test-password", page)
+        self.assertNotIn("admin-password", page)
+
+
+if __name__ == "__main__":
+    unittest.main()

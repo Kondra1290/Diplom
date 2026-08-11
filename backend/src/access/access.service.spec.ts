@@ -7,6 +7,7 @@ import { ResourceService } from '../resources/resource.service';
 import { AccessRequestService } from './access-request.service';
 import { AccessSessionService } from './access-session.service';
 import { AccessService } from './access.service';
+import { DemoResourceConnectorService } from './demo-resource-connector.service';
 import { GrafanaConnectorService } from './grafana-connector.service';
 import { WebResourceConnectorService } from './web-resource-connector.service';
 
@@ -43,6 +44,10 @@ describe('AccessService', () => {
     createSession: jest.fn(),
   };
   const grafanaConnectorService = {
+    createSession: jest.fn(),
+    proxy: jest.fn(),
+  };
+  const demoResourceConnectorService = {
     createSession: jest.fn(),
     proxy: jest.fn(),
   };
@@ -88,6 +93,10 @@ describe('AccessService', () => {
         {
           provide: GrafanaConnectorService,
           useValue: grafanaConnectorService,
+        },
+        {
+          provide: DemoResourceConnectorService,
+          useValue: demoResourceConnectorService,
         },
       ],
     }).compile();
@@ -304,6 +313,58 @@ describe('AccessService', () => {
         requested_at: expect.any(String) as string,
       },
     });
+  });
+
+  it('exchanges demo credentials for an upstream cookie session', async () => {
+    resourceService.findActiveByCode.mockResolvedValue({
+      id: 1,
+      code: 'test-app',
+      allowedAction: 'open_session',
+      vaultMount: 'secret',
+      vaultPath: 'test-app',
+      connectorType: 'demo_cookie_proxy',
+      targetUrl: 'https://192.168.56.11:8443/test-app/',
+      sessionTtlSeconds: 300,
+    });
+    ldapService.findIdentity.mockResolvedValue({
+      username: 'petrov',
+      displayName: 'Petr Petrov',
+      groups: ['employees'],
+      role: 'user',
+    });
+    opaService.isAllowed.mockResolvedValue(true);
+    vaultService.readSecret.mockResolvedValue({
+      username: 'demo-test',
+      password: 'secret-value',
+    });
+    demoResourceConnectorService.createSession.mockResolvedValue({
+      kind: 'demo-cookie',
+      cookie: Buffer.from('demo_session=opaque'),
+    });
+    accessSessionService.create.mockReturnValue({
+      sessionId: '59e66f5d-e101-4d35-b80f-3a5357f9bed3',
+      expiresAt: '2026-08-11T12:05:00.000Z',
+      launchUrl: '/demo/59e66f5d-e101-4d35-b80f-3a5357f9bed3/',
+    });
+
+    await expect(
+      service.requestAccess('petrov', 'A350', {
+        resource: 'test-app',
+        action: 'open_session',
+      }),
+    ).resolves.toMatchObject({
+      allowed: true,
+      resource: 'test-app',
+      session: {
+        launchUrl: '/demo/59e66f5d-e101-4d35-b80f-3a5357f9bed3/',
+      },
+    });
+    expect(demoResourceConnectorService.createSession).toHaveBeenCalledWith(
+      expect.objectContaining({ code: 'test-app' }),
+      expect.any(Object),
+    );
+    expect(webResourceConnectorService.createSession).not.toHaveBeenCalled();
+    expect(grafanaConnectorService.createSession).not.toHaveBeenCalled();
   });
 
   it('does not create a session when the target rejects authentication', async () => {

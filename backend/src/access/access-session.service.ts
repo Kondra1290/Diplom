@@ -9,6 +9,7 @@ import {
 
 import { Resource } from '../resources/resource.entity';
 import { AccessRequestService } from './access-request.service';
+import { DemoResourceConnectorService } from './demo-resource-connector.service';
 import {
   disposeTargetSessionState,
   TargetSessionState,
@@ -35,7 +36,10 @@ export class AccessSessionService implements OnModuleDestroy {
   private readonly sessions = new Map<string, ActiveAccessSession>();
   private readonly cleanupTimer: NodeJS.Timeout;
 
-  constructor(private readonly accessRequestService: AccessRequestService) {
+  constructor(
+    private readonly accessRequestService: AccessRequestService,
+    private readonly demoResourceConnectorService: DemoResourceConnectorService,
+  ) {
     this.cleanupTimer = setInterval(() => {
       void this.expireSessions();
     }, 30_000);
@@ -70,7 +74,9 @@ export class AccessSessionService implements OnModuleDestroy {
       launchUrl:
         resource.connectorType === 'grafana_basic_proxy'
           ? '/grafana/'
-          : `/access/sessions/${sessionId}/content`,
+          : resource.connectorType === 'demo_cookie_proxy'
+            ? `/demo/${sessionId}/`
+            : `/access/sessions/${sessionId}/content`,
     };
   }
 
@@ -161,10 +167,26 @@ export class AccessSessionService implements OnModuleDestroy {
     eventType: 'SESSION_CLOSED' | 'SESSION_EXPIRED',
   ): Promise<void> {
     this.sessions.delete(session.id);
-    disposeTargetSessionState(session.targetSession);
-    await this.accessRequestService.finalizeActiveSession(
-      session.correlationId,
-      eventType,
-    );
+
+    try {
+      if (session.targetSession.kind === 'demo-cookie') {
+        await this.demoResourceConnectorService.closeSession(
+          session.resource,
+          session.targetSession,
+        );
+      }
+    } catch (error: unknown) {
+      this.logger.warn(
+        `Could not close upstream target session: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    } finally {
+      disposeTargetSessionState(session.targetSession);
+      await this.accessRequestService.finalizeActiveSession(
+        session.correlationId,
+        eventType,
+      );
+    }
   }
 }

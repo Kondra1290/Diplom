@@ -28,13 +28,14 @@ export class ResourceService implements OnModuleInit {
         {
           code: 'test-app',
           name: 'Тестовое приложение',
-          description: 'Тестовый ресурс для проверки полного контура доступа',
+          description:
+            'Интерактивное приложение с серверной cookie-сессией для сотрудников',
           vaultMount:
             this.configService.get<string>('VAULT_SECRET_MOUNT') ?? 'secret',
           vaultPath:
             this.configService.get<string>('VAULT_SECRET_PATH') ?? 'test-app',
           allowedAction: 'open_session',
-          connectorType: 'http_basic',
+          connectorType: 'demo_cookie_proxy',
           targetUrl: 'https://192.168.56.11:8443/test-app/',
           sessionTtlSeconds: 300,
           active: true,
@@ -42,11 +43,12 @@ export class ResourceService implements OnModuleInit {
         {
           code: 'admin-panel',
           name: 'Панель администратора',
-          description: 'Ресурс, доступный только администраторам',
+          description:
+            'Интерактивная административная панель с серверной cookie-сессией',
           vaultMount: 'secret',
           vaultPath: 'admin-panel',
           allowedAction: 'open_session',
-          connectorType: 'http_basic',
+          connectorType: 'demo_cookie_proxy',
           targetUrl: 'https://192.168.56.11:8443/admin-panel/',
           sessionTtlSeconds: 300,
           active: true,

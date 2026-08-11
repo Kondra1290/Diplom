@@ -11,6 +11,8 @@ import { AccessRequestService } from './access-request.service';
 import { AccessSessionService } from './access-session.service';
 import { AccessController } from './access.controller';
 import { AccessService } from './access.service';
+import { DemoResourceConnectorService } from './demo-resource-connector.service';
+import { DemoResourceProxyController } from './demo-resource-proxy.controller';
 import { GrafanaConnectorService } from './grafana-connector.service';
 import { GrafanaProxyController } from './grafana-proxy.controller';
 import { TargetMtlsHttpService } from './target-mtls-http.service';
@@ -25,12 +27,17 @@ import { WebResourceConnectorService } from './web-resource-connector.service';
     LdapModule,
     ResourceModule,
   ],
-  controllers: [AccessController, GrafanaProxyController],
+  controllers: [
+    AccessController,
+    DemoResourceProxyController,
+    GrafanaProxyController,
+  ],
   providers: [
     AccessService,
     AccessRequestService,
     AccessSessionService,
     TargetMtlsHttpService,
+    DemoResourceConnectorService,
     GrafanaConnectorService,
     WebResourceConnectorService,
   ],

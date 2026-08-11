@@ -95,7 +95,9 @@ try {
     'Session content is not HTML',
   );
   assert(
-    content.headers['content-security-policy']?.includes("default-src 'none'"),
+    content.headers['content-security-policy']?.includes(
+      "frame-ancestors 'none'",
+    ),
     'Session content is missing restrictive CSP',
   );
   assert(

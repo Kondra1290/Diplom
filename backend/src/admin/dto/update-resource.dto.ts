@@ -42,8 +42,8 @@ export class UpdateResourceDto {
   allowedAction?: 'open_session';
 
   @IsOptional()
-  @IsIn(['http_basic', 'grafana_basic_proxy'])
-  connectorType?: 'http_basic' | 'grafana_basic_proxy';
+  @IsIn(['http_basic', 'demo_cookie_proxy', 'grafana_basic_proxy'])
+  connectorType?: 'http_basic' | 'demo_cookie_proxy' | 'grafana_basic_proxy';
 
   @IsOptional()
   @IsString()

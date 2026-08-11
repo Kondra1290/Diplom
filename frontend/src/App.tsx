@@ -981,6 +981,7 @@ function App() {
                 }
               >
                 <option value="http_basic">HTTP Basic</option>
+                <option value="demo_cookie_proxy">Demo Cookie Proxy</option>
                 <option value="grafana_basic_proxy">Grafana Basic Proxy</option>
               </select>
             </label>
@@ -993,7 +994,7 @@ function App() {
                   setNewResourceTargetUrl(event.target.value)
                 }
                 maxLength={2000}
-                placeholder="http://192.168.56.11:8080/app/"
+                placeholder="https://192.168.56.11:8443/app/"
                 required
               />
             </label>

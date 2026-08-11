@@ -259,7 +259,7 @@ try {
           allowed_action <> 'open_session'
           OR vault_mount = ''
           OR vault_path = ''
-          OR connector_type NOT IN ('http_basic', 'grafana_basic_proxy')
+          OR connector_type NOT IN ('http_basic', 'demo_cookie_proxy', 'grafana_basic_proxy')
           OR target_url IS NULL
           OR target_url = ''
           OR session_ttl_seconds NOT BETWEEN 60 AND 3600
