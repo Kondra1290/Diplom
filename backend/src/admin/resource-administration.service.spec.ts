@@ -45,7 +45,7 @@ describe('ResourceAdministrationService', () => {
         {
           provide: ConfigService,
           useValue: {
-            get: jest.fn().mockReturnValue('192.168.56.11:8080'),
+            get: jest.fn().mockReturnValue('192.168.56.11:8443'),
           },
         },
       ],
@@ -75,7 +75,7 @@ describe('ResourceAdministrationService', () => {
           name: 'Reports',
           vaultMount: 'secret',
           vaultPath: 'reports',
-          targetUrl: 'http://192.168.56.11:8080/reports/',
+          targetUrl: 'https://192.168.56.11:8443/reports/',
         },
         {
           actor: {
@@ -112,7 +112,7 @@ describe('ResourceAdministrationService', () => {
           name: 'Reports',
           vaultMount: 'secret',
           vaultPath: 'reports',
-          targetUrl: 'http://192.168.56.11:8080/reports/',
+          targetUrl: 'https://192.168.56.11:8443/reports/',
         },
         {
           actor: {

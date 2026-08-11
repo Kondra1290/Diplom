@@ -91,6 +91,18 @@ function Test-HttpEndpoint {
   }
 }
 
+function Test-TargetMtlsEndpoint {
+  param(
+    [Parameter(Mandatory)]
+    [string]$Uri
+  )
+
+  $checker = Join-Path $script:ProjectRoot 'operations\check-target-mtls.mjs'
+  & (Get-Command node.exe).Source $checker $Uri 2>$null | Out-Null
+
+  return $LASTEXITCODE -eq 0
+}
+
 function Get-StackServiceStatus {
   $services = @(
     [pscustomobject]@{
@@ -105,13 +117,13 @@ function Get-StackServiceStatus {
     },
     [pscustomobject]@{
       Service = 'Demo resource'
-      Endpoint = '192.168.56.11:8080'
-      Available = Test-HttpEndpoint -Uri 'http://192.168.56.11:8080/health'
+      Endpoint = '192.168.56.11:8443/test-app'
+      Available = Test-TargetMtlsEndpoint -Uri 'https://192.168.56.11:8443/health/demo'
     },
     [pscustomobject]@{
       Service = 'Grafana'
-      Endpoint = '192.168.56.11:3000'
-      Available = Test-HttpEndpoint -Uri 'http://192.168.56.11:3000/api/health'
+      Endpoint = '192.168.56.11:8443/grafana'
+      Available = Test-TargetMtlsEndpoint -Uri 'https://192.168.56.11:8443/health/grafana'
     },
     [pscustomobject]@{
       Service = 'OPA'

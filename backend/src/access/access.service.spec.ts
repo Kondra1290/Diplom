@@ -40,11 +40,10 @@ describe('AccessService', () => {
     closeOwned: jest.fn(),
   };
   const webResourceConnectorService = {
-    verifyAccess: jest.fn(),
-    fetchResource: jest.fn(),
+    createSession: jest.fn(),
   };
   const grafanaConnectorService = {
-    verifyAccess: jest.fn(),
+    createSession: jest.fn(),
     proxy: jest.fn(),
   };
 
@@ -178,7 +177,7 @@ describe('AccessService', () => {
       vaultMount: 'secret',
       vaultPath: 'applications/test-app',
       connectorType: 'http_basic',
-      targetUrl: 'http://192.168.56.11:8080/test-app/',
+      targetUrl: 'https://192.168.56.11:8443/test-app/',
       sessionTtlSeconds: 300,
     });
     ldapService.findIdentity.mockResolvedValue({
@@ -188,11 +187,18 @@ describe('AccessService', () => {
       role: 'admin',
     });
     opaService.isAllowed.mockResolvedValue(true);
-    vaultService.readSecret.mockResolvedValue({
+    const rawSecret = {
       username: 'service-user',
       password: 'secret-value',
+    };
+    vaultService.readSecret.mockResolvedValue(rawSecret);
+    webResourceConnectorService.createSession.mockResolvedValue({
+      kind: 'static-content',
+      response: {
+        body: Buffer.from('<h1>Protected</h1>'),
+        contentType: 'text/html',
+      },
     });
-    webResourceConnectorService.verifyAccess.mockResolvedValue(undefined);
     accessSessionService.create.mockReturnValue({
       sessionId: '59e66f5d-e101-4d35-b80f-3a5357f9bed3',
       expiresAt: '2026-07-31T12:05:00.000Z',
@@ -214,9 +220,17 @@ describe('AccessService', () => {
       expect.any(String),
       'ACTIVE',
     );
-    expect(webResourceConnectorService.verifyAccess).toHaveBeenCalledWith(
+    expect(webResourceConnectorService.createSession).toHaveBeenCalledWith(
       expect.objectContaining({ code: 'test-app' }),
-      { username: 'service-user', password: 'secret-value' },
+      expect.any(Object),
+    );
+    expect(rawSecret).not.toHaveProperty('username');
+    expect(rawSecret).not.toHaveProperty('password');
+    expect(accessSessionService.create).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.any(String),
+      expect.objectContaining({ code: 'test-app' }),
+      expect.objectContaining({ kind: 'static-content' }),
     );
     expect(response).toMatchObject({
       allowed: true,
@@ -236,7 +250,7 @@ describe('AccessService', () => {
       vaultMount: 'secret',
       vaultPath: 'grafana',
       connectorType: 'grafana_basic_proxy',
-      targetUrl: 'http://192.168.56.11:3000/',
+      targetUrl: 'https://192.168.56.11:8443/grafana/',
       sessionTtlSeconds: 300,
     });
     ldapService.findIdentity.mockResolvedValue({
@@ -250,7 +264,10 @@ describe('AccessService', () => {
       username: 'pm-broker-viewer',
       password: 'secret-value',
     });
-    grafanaConnectorService.verifyAccess.mockResolvedValue(undefined);
+    grafanaConnectorService.createSession.mockResolvedValue({
+      kind: 'grafana-cookie',
+      cookie: Buffer.from('grafana_session=opaque'),
+    });
     accessSessionService.create.mockReturnValue({
       sessionId: '59e66f5d-e101-4d35-b80f-3a5357f9bed3',
       expiresAt: '2026-07-31T12:05:00.000Z',
@@ -269,11 +286,11 @@ describe('AccessService', () => {
       resource: 'grafana',
       session: { launchUrl: '/grafana/' },
     });
-    expect(grafanaConnectorService.verifyAccess).toHaveBeenCalledWith(
+    expect(grafanaConnectorService.createSession).toHaveBeenCalledWith(
       expect.objectContaining({ code: 'grafana' }),
-      { username: 'pm-broker-viewer', password: 'secret-value' },
+      expect.any(Object),
     );
-    expect(webResourceConnectorService.verifyAccess).not.toHaveBeenCalled();
+    expect(webResourceConnectorService.createSession).not.toHaveBeenCalled();
     expect(opaService.isAllowed).toHaveBeenCalledWith({
       user: {
         username: 'petrov',
@@ -297,7 +314,7 @@ describe('AccessService', () => {
       vaultMount: 'secret',
       vaultPath: 'test-app',
       connectorType: 'http_basic',
-      targetUrl: 'http://192.168.56.11:8080/test-app/',
+      targetUrl: 'https://192.168.56.11:8443/test-app/',
       sessionTtlSeconds: 300,
     });
     ldapService.findIdentity.mockResolvedValue({
@@ -311,7 +328,7 @@ describe('AccessService', () => {
       username: 'service-user',
       password: 'wrong-value',
     });
-    webResourceConnectorService.verifyAccess.mockRejectedValue(
+    webResourceConnectorService.createSession.mockRejectedValue(
       new Error('authentication failed'),
     );
 

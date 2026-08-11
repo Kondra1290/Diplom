@@ -5,11 +5,12 @@ import {
   Injectable,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
-import axios from 'axios';
+import { AxiosResponse } from 'axios';
 
-import { CredentialSecret } from '../integrations/vault.service';
 import { Resource } from '../resources/resource.entity';
+import { SensitiveCredential } from './sensitive-credential';
+import { GrafanaCookieSessionState } from './target-session-state';
+import { TargetMtlsHttpService } from './target-mtls-http.service';
 
 export interface GrafanaProxyRequest {
   method: string;
@@ -27,53 +28,97 @@ export interface GrafanaProxyResponse {
 
 @Injectable()
 export class GrafanaConnectorService {
-  private readonly allowedTargets: Set<string>;
+  constructor(private readonly targetHttpService: TargetMtlsHttpService) {}
 
-  constructor(private readonly configService: ConfigService) {
-    this.allowedTargets = new Set(
-      (this.configService.get<string>('ACCESS_TARGET_ALLOWLIST') ?? '')
-        .split(',')
-        .map((target) => target.trim().toLowerCase())
-        .filter(Boolean),
-    );
+  async createSession(
+    resource: Resource,
+    credentials: SensitiveCredential,
+  ): Promise<GrafanaCookieSessionState> {
+    const loginUrl = this.createTargetUrl(resource, 'login', '');
+    let loginResponse: AxiosResponse<ArrayBuffer>;
 
-    if (this.allowedTargets.size === 0) {
-      throw new Error(
-        'ACCESS_TARGET_ALLOWLIST must contain at least one host:port',
+    try {
+      loginResponse = await credentials.withPlaintext(
+        async (username, password) => {
+          let serialized = JSON.stringify({ user: username, password });
+          const requestBody = Buffer.from(serialized, 'utf8');
+          serialized = '';
+
+          try {
+            return await this.targetHttpService.request<ArrayBuffer>(loginUrl, {
+              method: 'POST',
+              headers: {
+                Accept: 'application/json',
+                'Content-Type': 'application/json',
+                'Content-Length': String(requestBody.length),
+              },
+              data: requestBody,
+              responseType: 'arraybuffer',
+              timeout: 10_000,
+              maxContentLength: 1024 * 1024,
+              maxBodyLength: 1024 * 1024,
+              validateStatus: () => true,
+            });
+          } finally {
+            requestBody.fill(0);
+          }
+        },
+      );
+    } catch {
+      throw new ServiceUnavailableException(
+        'Could not establish an mTLS connection to Grafana',
       );
     }
-  }
 
-  async verifyAccess(
-    resource: Resource,
-    credentials: CredentialSecret,
-  ): Promise<void> {
-    const response = await this.request(resource, credentials, {
-      method: 'GET',
-      path: 'api/user',
-      query: '',
-      headers: { accept: 'application/json' },
-      body: undefined,
-    });
-
-    if (response.status < 200 || response.status >= 300) {
+    if (loginResponse.status < 200 || loginResponse.status >= 300) {
       throw new BadGatewayException(
-        `Grafana rejected target authentication (HTTP ${response.status})`,
+        `Grafana rejected target authentication (HTTP ${loginResponse.status})`,
       );
+    }
+
+    let cookie = this.extractSessionCookie(loginResponse);
+
+    try {
+      const verification = await this.requestWithCookie(resource, cookie, {
+        method: 'GET',
+        path: 'api/user',
+        query: '',
+        headers: { accept: 'application/json' },
+        body: undefined,
+      });
+
+      if (verification.status < 200 || verification.status >= 300) {
+        throw new BadGatewayException(
+          `Grafana rejected the created session (HTTP ${verification.status})`,
+        );
+      }
+
+      return {
+        kind: 'grafana-cookie',
+        cookie: Buffer.from(cookie, 'utf8'),
+      };
+    } finally {
+      cookie = '';
     }
   }
 
   async proxy(
     resource: Resource,
-    credentials: CredentialSecret,
+    session: GrafanaCookieSessionState,
     request: GrafanaProxyRequest,
   ): Promise<GrafanaProxyResponse> {
-    return this.request(resource, credentials, request);
+    let cookie = session.cookie.toString('utf8');
+
+    try {
+      return await this.requestWithCookie(resource, cookie, request);
+    } finally {
+      cookie = '';
+    }
   }
 
-  private async request(
+  private async requestWithCookie(
     resource: Resource,
-    credentials: CredentialSecret,
+    cookie: string,
     request: GrafanaProxyRequest,
   ): Promise<GrafanaProxyResponse> {
     const targetUrl = this.createTargetUrl(
@@ -81,49 +126,41 @@ export class GrafanaConnectorService {
       request.path,
       request.query,
     );
-
-    if (!credentials.username || !credentials.password) {
-      throw new ServiceUnavailableException(
-        'Grafana credentials are missing from Vault',
-      );
-    }
-
     const contentType = this.readHeader(request.headers, 'content-type');
     const data = this.createRequestBody(request.body, contentType);
 
     try {
-      const response = await axios.request<ArrayBuffer>({
-        url: targetUrl.toString(),
-        method: request.method.toUpperCase(),
-        headers: {
-          Authorization: `Basic ${Buffer.from(
-            `${credentials.username}:${credentials.password}`,
-          ).toString('base64')}`,
-          Accept:
-            this.readHeader(request.headers, 'accept') ??
-            'text/html,application/json,text/plain,*/*;q=0.8',
-          ...(contentType ? { 'Content-Type': contentType } : {}),
-          ...(this.readHeader(request.headers, 'accept-language')
-            ? {
-                'Accept-Language': this.readHeader(
-                  request.headers,
-                  'accept-language',
-                ),
-              }
-            : {}),
+      const response = await this.targetHttpService.request<ArrayBuffer>(
+        targetUrl,
+        {
+          method: request.method.toUpperCase(),
+          headers: {
+            Cookie: cookie,
+            Accept:
+              this.readHeader(request.headers, 'accept') ??
+              'text/html,application/json,text/plain,*/*;q=0.8',
+            ...(contentType ? { 'Content-Type': contentType } : {}),
+            ...(this.readHeader(request.headers, 'accept-language')
+              ? {
+                  'Accept-Language': this.readHeader(
+                    request.headers,
+                    'accept-language',
+                  ),
+                }
+              : {}),
+          },
+          data,
+          responseType: 'arraybuffer',
+          timeout: 10_000,
+          maxContentLength: 10 * 1024 * 1024,
+          maxBodyLength: 1024 * 1024,
+          validateStatus: () => true,
         },
-        data,
-        responseType: 'arraybuffer',
-        timeout: 10_000,
-        maxRedirects: 0,
-        maxContentLength: 10 * 1024 * 1024,
-        maxBodyLength: 1024 * 1024,
-        validateStatus: () => true,
-      });
+      );
 
       if (response.status === 401 || response.status === 403) {
         throw new BadGatewayException(
-          `Grafana rejected target authentication (HTTP ${response.status})`,
+          `Grafana rejected the target session (HTTP ${response.status})`,
         );
       }
 
@@ -139,16 +176,16 @@ export class GrafanaConnectorService {
       const location = this.readResponseHeader(response.headers, 'location');
 
       if (responseContentType) {
-        headers['Content-Type'] = String(responseContentType);
+        headers['Content-Type'] = responseContentType;
       }
 
       if (contentDisposition) {
-        headers['Content-Disposition'] = String(contentDisposition);
+        headers['Content-Disposition'] = contentDisposition;
       }
 
       if (location) {
         headers.Location = this.rewriteLocation(
-          String(location),
+          location,
           new URL(resource.targetUrl ?? ''),
         );
       }
@@ -164,7 +201,7 @@ export class GrafanaConnectorService {
       }
 
       throw new ServiceUnavailableException(
-        'Could not establish a connection to Grafana',
+        'Could not establish an mTLS connection to Grafana',
       );
     }
   }
@@ -191,25 +228,7 @@ export class GrafanaConnectorService {
       throw new ServiceUnavailableException('Grafana target URL is invalid');
     }
 
-    if (
-      !['http:', 'https:'].includes(baseUrl.protocol) ||
-      baseUrl.username ||
-      baseUrl.password
-    ) {
-      throw new ServiceUnavailableException(
-        'Grafana target URL does not meet security requirements',
-      );
-    }
-
-    const authority = `${baseUrl.hostname.toLowerCase()}:${
-      baseUrl.port || (baseUrl.protocol === 'https:' ? '443' : '80')
-    }`;
-
-    if (!this.allowedTargets.has(authority)) {
-      throw new ServiceUnavailableException(
-        'Grafana target is absent from ACCESS_TARGET_ALLOWLIST',
-      );
-    }
+    this.targetHttpService.validateTarget(baseUrl);
 
     const safeSegments = requestPath
       .split('/')
@@ -245,6 +264,22 @@ export class GrafanaConnectorService {
     baseUrl.search = query ? `?${query.replace(/^\?/, '')}` : '';
 
     return baseUrl;
+  }
+
+  private extractSessionCookie(response: AxiosResponse<ArrayBuffer>): string {
+    const raw = response.headers['set-cookie'];
+    const values = Array.isArray(raw) ? raw : raw ? [String(raw)] : [];
+    const cookies = values
+      .map((value) => value.split(';', 1)[0]?.trim())
+      .filter((value): value is string => Boolean(value));
+
+    if (cookies.length === 0) {
+      throw new BadGatewayException(
+        'Grafana login did not return a session cookie',
+      );
+    }
+
+    return cookies.join('; ');
   }
 
   private createRequestBody(body: unknown, contentType?: string): unknown {

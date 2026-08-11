@@ -1,71 +1,90 @@
 import { ServiceUnavailableException } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
-import axios from 'axios';
+import { AxiosRequestConfig } from 'axios';
 
 import { Resource } from '../resources/resource.entity';
+import { SensitiveCredential } from './sensitive-credential';
+import { TargetMtlsHttpService } from './target-mtls-http.service';
 import { WebResourceConnectorService } from './web-resource-connector.service';
 
-jest.mock('axios', () => ({
-  __esModule: true,
-  default: {
-    request: jest.fn(),
-  },
-}));
-
 describe('WebResourceConnectorService', () => {
-  const mockedAxios = jest.mocked(axios);
+  type TargetRequest = (
+    target: URL,
+    configuration: AxiosRequestConfig,
+  ) => Promise<unknown>;
+
+  const targetHttpService = {
+    validateTarget: jest.fn<(target: URL) => void>(),
+    request: jest.fn<TargetRequest>(),
+  };
 
   beforeEach(() => {
-    jest.clearAllMocks();
+    jest.resetAllMocks();
   });
 
-  it('authenticates only to an allowlisted target without returning credentials', async () => {
-    const service = new WebResourceConnectorService({
-      get: jest.fn().mockReturnValue('192.168.56.11:8080'),
-    } as unknown as ConfigService);
-    mockedAxios.request.mockResolvedValue({
-      status: 200,
-      headers: { 'content-type': 'text/html; charset=utf-8' },
-      data: Buffer.from('<h1>Protected resource</h1>'),
+  it('authenticates once through the generic mTLS transport', async () => {
+    const service = new WebResourceConnectorService(
+      targetHttpService as unknown as TargetMtlsHttpService,
+    );
+    let forwardedHeaders: AxiosRequestConfig['headers'];
+    targetHttpService.request.mockImplementation(
+      (_target: URL, configuration: AxiosRequestConfig) => {
+        forwardedHeaders = configuration.headers;
+        return Promise.resolve({
+          status: 200,
+          headers: { 'content-type': 'text/html; charset=utf-8' },
+          data: Buffer.from('<h1>Protected resource</h1>'),
+        });
+      },
+    );
+    const credentials = SensitiveCredential.consume({
+      username: 'service-user',
+      password: 'secret-value',
     });
 
-    const response = await service.fetchResource(
+    const session = await service.createSession(
       {
         connectorType: 'http_basic',
-        targetUrl: 'http://192.168.56.11:8080/test-app/',
+        targetUrl: 'https://192.168.56.11:8443/test-app/',
       } as Resource,
-      { username: 'service-user', password: 'secret-value' },
+      credentials,
     );
+    credentials.dispose();
 
-    expect(response.contentType).toContain('text/html');
-    expect(response.body.toString('utf8')).toContain('Protected resource');
-    expect(mockedAxios.request.mock.calls).toHaveLength(1);
-    const requestConfiguration = mockedAxios.request.mock.calls[0][0];
-    const requestHeaders = requestConfiguration.headers as Record<
-      string,
-      string
-    >;
-    expect(requestConfiguration.url).toBe(
-      'http://192.168.56.11:8080/test-app/',
+    expect(session.kind).toBe('static-content');
+    expect(session.response.contentType).toContain('text/html');
+    expect(session.response.body.toString('utf8')).toContain(
+      'Protected resource',
     );
+    expect(targetHttpService.validateTarget).toHaveBeenCalledWith(
+      new URL('https://192.168.56.11:8443/test-app/'),
+    );
+    const requestHeaders = forwardedHeaders as Record<string, string>;
     expect(requestHeaders.Authorization).toMatch(/^Basic /);
-    expect(response).not.toHaveProperty('credentials');
+    expect(session).not.toHaveProperty('credentials');
   });
 
-  it('rejects a target outside ACCESS_TARGET_ALLOWLIST before connecting', async () => {
-    const service = new WebResourceConnectorService({
-      get: jest.fn().mockReturnValue('192.168.56.11:8080'),
-    } as unknown as ConfigService);
+  it('rejects a non-HTTPS target before connecting', async () => {
+    const service = new WebResourceConnectorService(
+      targetHttpService as unknown as TargetMtlsHttpService,
+    );
+    targetHttpService.validateTarget.mockImplementation(() => {
+      throw new ServiceUnavailableException('HTTPS required');
+    });
+    const credentials = SensitiveCredential.consume({
+      username: 'service-user',
+      password: 'secret-value',
+    });
 
     await expect(
-      service.fetchResource(
+      service.createSession(
         {
           connectorType: 'http_basic',
-          targetUrl: 'http://127.0.0.1:8300/v1/sys/health',
+          targetUrl: 'http://192.168.56.11:8080/test-app/',
         } as Resource,
-        { username: 'service-user', password: 'secret-value' },
+        credentials,
       ),
     ).rejects.toBeInstanceOf(ServiceUnavailableException);
-    expect(mockedAxios.request.mock.calls).toHaveLength(0);
+    credentials.dispose();
+    expect(targetHttpService.request).not.toHaveBeenCalled();
   });
 });

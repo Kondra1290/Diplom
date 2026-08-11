@@ -15,15 +15,21 @@ import {
   AccessSessionSummary,
 } from './access-session.service';
 import { AccessRequestDto } from './dto/access-request.dto';
-import {
-  ProxiedResourceResponse,
-  WebResourceConnectorService,
-} from './web-resource-connector.service';
+import { ProxiedResourceResponse } from './target-session-state';
 import {
   GrafanaConnectorService,
   GrafanaProxyRequest,
   GrafanaProxyResponse,
 } from './grafana-connector.service';
+import {
+  SensitiveCredential,
+  scrubCredentialSecret,
+} from './sensitive-credential';
+import {
+  disposeTargetSessionState,
+  TargetSessionState,
+} from './target-session-state';
+import { WebResourceConnectorService } from './web-resource-connector.service';
 
 export interface AccessDeniedResponse {
   allowed: false;
@@ -188,13 +194,17 @@ export class AccessService {
     });
     await this.accessRequestService.setStatus(correlationId, 'ALLOWED');
 
-    let secret: CredentialSecret;
+    let rawSecret: CredentialSecret | undefined;
+    let credentials: SensitiveCredential | undefined;
+    let targetSession: TargetSessionState | undefined;
 
     try {
-      secret = await this.vaultService.readSecret<CredentialSecret>(
+      rawSecret = await this.vaultService.readSecret<CredentialSecret>(
         resource.vaultPath,
         resource.vaultMount,
       );
+      credentials = SensitiveCredential.consume(rawSecret);
+      rawSecret = undefined;
     } catch (error: unknown) {
       await this.accessRequestService.setStatus(correlationId, 'ERROR');
       await this.auditService.record({
@@ -225,58 +235,74 @@ export class AccessService {
     });
 
     try {
-      if (resource.connectorType === 'grafana_basic_proxy') {
-        await this.grafanaConnectorService.verifyAccess(resource, secret);
-      } else {
-        await this.webResourceConnectorService.verifyAccess(resource, secret);
+      try {
+        if (resource.connectorType === 'grafana_basic_proxy') {
+          targetSession = await this.grafanaConnectorService.createSession(
+            resource,
+            credentials,
+          );
+        } else {
+          targetSession = await this.webResourceConnectorService.createSession(
+            resource,
+            credentials,
+          );
+        }
+      } catch (error: unknown) {
+        await this.accessRequestService.setStatus(correlationId, 'ERROR');
+        await this.auditService.record({
+          ...identityAudit,
+          eventTypeCode: 'TARGET_AUTH_FAILED',
+          resultCode: 'ERROR',
+          severityCode: 'ERROR',
+          actionCode: 'authenticate_target',
+          message: 'Target resource authentication failed',
+        });
+        throw error;
+      } finally {
+        credentials.dispose();
+        credentials = undefined;
       }
-    } catch (error: unknown) {
-      await this.accessRequestService.setStatus(correlationId, 'ERROR');
+
       await this.auditService.record({
         ...identityAudit,
-        eventTypeCode: 'TARGET_AUTH_FAILED',
-        resultCode: 'ERROR',
-        severityCode: 'ERROR',
+        eventTypeCode: 'TARGET_AUTH_SUCCESS',
+        resultCode: 'SUCCESS',
+        severityCode: 'INFO',
         actionCode: 'authenticate_target',
-        message: 'Target resource authentication failed',
       });
-      throw error;
+
+      await this.accessSessionService.closeOwnedResourceSessions(
+        sessionOwner,
+        resource.code,
+      );
+      await this.accessRequestService.setStatus(correlationId, 'ACTIVE');
+      await this.auditService.record({
+        ...identityAudit,
+        eventTypeCode: 'SESSION_OPENED',
+        resultCode: 'SUCCESS',
+        severityCode: 'INFO',
+        actionCode: 'open_session',
+      });
+
+      const session = this.accessSessionService.create(
+        sessionOwner,
+        correlationId,
+        resource,
+        targetSession,
+      );
+      targetSession = undefined;
+
+      return {
+        allowed: true,
+        correlationId,
+        resource: dto.resource,
+        session,
+      };
+    } finally {
+      scrubCredentialSecret(rawSecret);
+      credentials?.dispose();
+      disposeTargetSessionState(targetSession);
     }
-
-    await this.auditService.record({
-      ...identityAudit,
-      eventTypeCode: 'TARGET_AUTH_SUCCESS',
-      resultCode: 'SUCCESS',
-      severityCode: 'INFO',
-      actionCode: 'authenticate_target',
-    });
-
-    await this.accessSessionService.closeOwnedResourceSessions(
-      sessionOwner,
-      resource.code,
-    );
-    await this.accessRequestService.setStatus(correlationId, 'ACTIVE');
-    await this.auditService.record({
-      ...identityAudit,
-      eventTypeCode: 'SESSION_OPENED',
-      resultCode: 'SUCCESS',
-      severityCode: 'INFO',
-      actionCode: 'open_session',
-    });
-
-    const session = this.accessSessionService.create(
-      sessionOwner,
-      correlationId,
-      resource,
-      secret,
-    );
-
-    return {
-      allowed: true,
-      correlationId,
-      resource: dto.resource,
-      session,
-    };
   }
 
   async getSessionContent(
@@ -293,10 +319,13 @@ export class AccessService {
       sessionOwner,
     );
 
-    return this.webResourceConnectorService.fetchResource(
-      session.resource,
-      session.credentials,
-    );
+    if (session.targetSession.kind !== 'static-content') {
+      throw new ForbiddenException(
+        'The active session does not expose static resource content',
+      );
+    }
+
+    return session.targetSession.response;
   }
 
   async closeSession(
@@ -325,9 +354,15 @@ export class AccessService {
       'grafana',
     );
 
+    if (session.targetSession.kind !== 'grafana-cookie') {
+      throw new ForbiddenException(
+        'The active session is not a Grafana session',
+      );
+    }
+
     return this.grafanaConnectorService.proxy(
       session.resource,
-      session.credentials,
+      session.targetSession,
       request,
     );
   }

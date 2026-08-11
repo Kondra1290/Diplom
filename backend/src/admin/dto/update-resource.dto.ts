@@ -48,7 +48,7 @@ export class UpdateResourceDto {
   @IsOptional()
   @IsString()
   @MaxLength(2000)
-  @Matches(/^https?:\/\/[^\s]+$/)
+  @Matches(/^https:\/\/[^\s]+$/)
   targetUrl?: string;
 
   @IsOptional()

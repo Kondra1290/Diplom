@@ -48,7 +48,10 @@ foreach ($name in @(
   'PGPASSWORD',
   'PGDATABASE',
   'DB_SYNCHRONIZE',
-  'ACCESS_TARGET_ALLOWLIST'
+  'ACCESS_TARGET_ALLOWLIST',
+  'ACCESS_TARGET_CA_PATH',
+  'ACCESS_TARGET_CLIENT_CERT_PATH',
+  'ACCESS_TARGET_CLIENT_KEY_PATH'
 )) {
   Require-ProductionSetting -Name $name
 }
@@ -114,6 +117,9 @@ foreach ($pathSettingName in @(
   'HTTPS_CA_PATH',
   'LDAP_CA_PATH',
   'VAULT_CA_PATH'
+  'ACCESS_TARGET_CA_PATH'
+  'ACCESS_TARGET_CLIENT_CERT_PATH'
+  'ACCESS_TARGET_CLIENT_KEY_PATH'
 )) {
   if ($settings.ContainsKey($pathSettingName) -and $settings[$pathSettingName]) {
     $configuredPath = $settings[$pathSettingName]

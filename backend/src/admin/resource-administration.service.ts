@@ -212,19 +212,13 @@ export class ResourceAdministrationService {
       throw new BadRequestException('Указан некорректный целевой URL');
     }
 
-    if (
-      !['http:', 'https:'].includes(url.protocol) ||
-      url.username ||
-      url.password
-    ) {
+    if (url.protocol !== 'https:' || url.username || url.password) {
       throw new BadRequestException(
         'Целевой URL не соответствует требованиям безопасности',
       );
     }
 
-    const authority = `${url.hostname.toLowerCase()}:${
-      url.port || (url.protocol === 'https:' ? '443' : '80')
-    }`;
+    const authority = `${url.hostname.toLowerCase()}:${url.port || '443'}`;
     const allowedTargets = new Set(
       (this.configService.get<string>('ACCESS_TARGET_ALLOWLIST') ?? '')
         .split(',')

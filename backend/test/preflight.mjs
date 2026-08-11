@@ -71,6 +71,13 @@ const frontendUrl = new URL(
   process.env.FRONTEND_ORIGINS?.split(',')[0]?.trim() ??
     'https://localhost:5173',
 );
+const targetMtls = {
+  ca: readFileSync(process.env.ACCESS_TARGET_CA_PATH),
+  cert: readFileSync(process.env.ACCESS_TARGET_CLIENT_CERT_PATH),
+  key: readFileSync(process.env.ACCESS_TARGET_CLIENT_KEY_PATH),
+  rejectUnauthorized: true,
+  minVersion: 'TLSv1.2',
+};
 const checks = await Promise.all([
   checkTcp('OpenLDAP', ldapUrl.hostname, Number(ldapUrl.port || 636)),
   checkTcp('Backend', 'localhost', backendPort),
@@ -81,11 +88,13 @@ const checks = await Promise.all([
   }),
   checkHttp(
     'Brokered demo resource',
-    new URL('http://192.168.56.11:8080/health'),
+    new URL('https://192.168.56.11:8443/health/demo'),
+    targetMtls,
   ),
   checkHttp(
     'Grafana',
-    new URL('http://192.168.56.11:3000/api/health'),
+    new URL('https://192.168.56.11:8443/health/grafana'),
+    targetMtls,
   ),
   checkHttp(
     'Frontend',

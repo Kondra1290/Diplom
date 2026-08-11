@@ -1,0 +1,6 @@
+basicConstraints=critical,CA:FALSE
+keyUsage=critical,digitalSignature,keyEncipherment
+extendedKeyUsage=serverAuth
+subjectAltName=IP:192.168.56.11,DNS:resource-gateway.corp.test
+subjectKeyIdentifier=hash
+authorityKeyIdentifier=keyid,issuer

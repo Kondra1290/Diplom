@@ -2,103 +2,140 @@ import {
   BadGatewayException,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
-import axios from 'axios';
+import { AxiosRequestConfig } from 'axios';
 
 import { Resource } from '../resources/resource.entity';
 import { GrafanaConnectorService } from './grafana-connector.service';
-
-jest.mock('axios', () => ({
-  __esModule: true,
-  default: {
-    request: jest.fn(),
-  },
-}));
+import { SensitiveCredential } from './sensitive-credential';
+import { TargetMtlsHttpService } from './target-mtls-http.service';
 
 describe('GrafanaConnectorService', () => {
-  const mockedAxios = jest.mocked(axios);
+  type TargetRequest = (
+    target: URL,
+    configuration: AxiosRequestConfig,
+  ) => Promise<unknown>;
+
+  const targetHttpService = {
+    validateTarget: jest.fn<(target: URL) => void>(),
+    request: jest.fn<TargetRequest>(),
+  };
   const resource = {
     code: 'grafana',
     connectorType: 'grafana_basic_proxy',
-    targetUrl: 'http://192.168.56.11:3000/',
+    targetUrl: 'https://192.168.56.11:8443/grafana/',
   } as Resource;
-  const credentials = {
-    username: 'pm-broker-viewer',
-    password: 'secret-value',
-  };
 
   function createService(): GrafanaConnectorService {
-    return new GrafanaConnectorService({
-      get: jest.fn().mockReturnValue('192.168.56.11:8080,192.168.56.11:3000'),
-    } as unknown as ConfigService);
+    return new GrafanaConnectorService(
+      targetHttpService as unknown as TargetMtlsHttpService,
+    );
+  }
+
+  function createCredentials(): SensitiveCredential {
+    return SensitiveCredential.consume({
+      username: 'pm-broker-viewer',
+      password: 'secret-value',
+    });
   }
 
   beforeEach(() => {
-    jest.clearAllMocks();
+    jest.resetAllMocks();
   });
 
-  it('verifies credentials through the allowlisted Grafana API', async () => {
-    mockedAxios.request.mockResolvedValue({
-      status: 200,
-      headers: { 'content-type': 'application/json' },
-      data: Buffer.from('{"login":"pm-broker-viewer"}'),
-    });
+  it('exchanges the Vault password for an opaque Grafana session cookie', async () => {
+    const requestedUrls: string[] = [];
+    let requestNumber = 0;
+    targetHttpService.request.mockImplementation((target: URL) => {
+      requestedUrls.push(target.toString());
+      requestNumber += 1;
 
-    await expect(
-      createService().verifyAccess(resource, credentials),
-    ).resolves.toBeUndefined();
-    expect(mockedAxios.request.mock.calls[0][0].url).toBe(
-      'http://192.168.56.11:3000/api/user',
+      return Promise.resolve(
+        requestNumber === 1
+          ? {
+              status: 200,
+              headers: {
+                'set-cookie': ['grafana_session=opaque; Path=/grafana'],
+              },
+              data: Buffer.from('{"message":"Logged in"}'),
+            }
+          : {
+              status: 200,
+              headers: { 'content-type': 'application/json' },
+              data: Buffer.from('{"login":"pm-broker-viewer"}'),
+            },
+      );
+    });
+    const credentials = createCredentials();
+
+    const session = await createService().createSession(resource, credentials);
+    credentials.dispose();
+
+    expect(session.kind).toBe('grafana-cookie');
+    expect(session.cookie.toString('utf8')).toBe('grafana_session=opaque');
+    expect(requestedUrls[0]).toBe('https://192.168.56.11:8443/grafana/login');
+    expect(requestedUrls[1]).toBe(
+      'https://192.168.56.11:8443/grafana/api/user',
     );
-    const requestHeaders = mockedAxios.request.mock.calls[0][0]
-      .headers as Record<string, unknown>;
-    expect(typeof requestHeaders.Authorization).toBe('string');
-    expect(String(requestHeaders.Authorization)).toMatch(/^Basic /);
+    expect(session).not.toHaveProperty('password');
   });
 
-  it('never forwards a browser supplied Authorization header', async () => {
-    mockedAxios.request.mockResolvedValue({
-      status: 200,
-      headers: { 'content-type': 'text/html' },
-      data: Buffer.from('<html></html>'),
-    });
+  it('uses only the server-created cookie and ignores browser authorization', async () => {
+    let forwardedHeaders: AxiosRequestConfig['headers'];
+    targetHttpService.request.mockImplementation(
+      (_target: URL, configuration: AxiosRequestConfig) => {
+        forwardedHeaders = configuration.headers;
+        return Promise.resolve({
+          status: 200,
+          headers: { 'content-type': 'text/html' },
+          data: Buffer.from('<html></html>'),
+        });
+      },
+    );
 
-    await createService().proxy(resource, credentials, {
-      method: 'GET',
-      path: 'dashboards',
-      query: '',
-      headers: { authorization: 'Bearer attacker-value' },
-      body: undefined,
-    });
+    await createService().proxy(
+      resource,
+      {
+        kind: 'grafana-cookie',
+        cookie: Buffer.from('grafana_session=opaque'),
+      },
+      {
+        method: 'GET',
+        path: 'dashboards',
+        query: '',
+        headers: { authorization: 'Bearer attacker-value' },
+        body: undefined,
+      },
+    );
 
-    const headers = mockedAxios.request.mock.calls[0][0].headers as Record<
-      string,
-      string
-    >;
-    expect(headers.Authorization).not.toContain('attacker-value');
+    const headers = forwardedHeaders as Record<string, string>;
+    expect(headers.Cookie).toBe('grafana_session=opaque');
+    expect(headers.Authorization).toBeUndefined();
   });
 
-  it('rejects Grafana outside the outbound allowlist', async () => {
-    const blocked = {
-      ...resource,
-      targetUrl: 'http://127.0.0.1:8300/',
-    } as Resource;
+  it('rejects a target blocked by the generic mTLS transport', async () => {
+    targetHttpService.validateTarget.mockImplementation(() => {
+      throw new ServiceUnavailableException('Target blocked');
+    });
+    const credentials = createCredentials();
 
     await expect(
-      createService().verifyAccess(blocked, credentials),
+      createService().createSession(resource, credentials),
     ).rejects.toBeInstanceOf(ServiceUnavailableException);
-    expect(mockedAxios.request.mock.calls).toHaveLength(0);
+    credentials.dispose();
+    expect(targetHttpService.request).not.toHaveBeenCalled();
   });
 
   it('converts rejected Grafana credentials to a gateway error', async () => {
-    mockedAxios.request.mockResolvedValue({
+    targetHttpService.request.mockResolvedValue({
       status: 401,
       headers: {},
       data: Buffer.alloc(0),
     });
+    const credentials = createCredentials();
 
     await expect(
-      createService().verifyAccess(resource, credentials),
+      createService().createSession(resource, credentials),
     ).rejects.toBeInstanceOf(BadGatewayException);
+    credentials.dispose();
   });
 });

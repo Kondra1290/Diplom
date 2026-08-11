@@ -87,3 +87,10 @@ Backend-аудит сохраняет реального пользовател�
 
 Полная live-проверка временно отзывает и восстанавливает тестовый сертификат и добавляет audit-записи: `Set-Location C:\Users\X\Diplom; powershell.exe -ExecutionPolicy Bypass -File .\operations\release-check.ps1 -Production -IncludeLive`
 
+## Дополнение: исходящий mTLS и удаление пароля из сессии
+
+Высокий риск передачи Basic Auth по HTTP устранён на уровне приложения: общий target transport теперь принимает только HTTPS, предъявляет клиентский сертификат backend, проверяет CA/SAN сервера и TLS не ниже 1.2. Текущие ресурсы переводятся миграцией `006-target-resource-mtls` на `https://192.168.56.11:8443`.
+
+Пароль удалён из `ActiveAccessSession`. Он читается из Vault только во время создания доступа, переносится в очищаемые буферы и уничтожается в `finally`. Для Grafana пароль обменивается на opaque session cookie; для статического demo resource в сессии сохраняется только уже полученный ответ. Cookie и буферы ответа обнуляются при закрытии/истечении сессии.
+
+Статическая проверка: 53 unit-теста, lint и backend build успешны. Live-подтверждение mTLS остаётся внешним шагом после установки `resource-gateway/nginx-password-manager.conf` в Ubuntu и применения миграции базы данных.

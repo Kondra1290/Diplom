@@ -50,7 +50,7 @@ export class CreateResourceDto {
 
   @IsString()
   @MaxLength(2000)
-  @Matches(/^https?:\/\/[^\s]+$/)
+  @Matches(/^https:\/\/[^\s]+$/)
   targetUrl!: string;
 
   @IsOptional()

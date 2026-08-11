@@ -13,6 +13,7 @@ import { AccessController } from './access.controller';
 import { AccessService } from './access.service';
 import { GrafanaConnectorService } from './grafana-connector.service';
 import { GrafanaProxyController } from './grafana-proxy.controller';
+import { TargetMtlsHttpService } from './target-mtls-http.service';
 import { WebResourceConnectorService } from './web-resource-connector.service';
 
 @Module({
@@ -29,6 +30,7 @@ import { WebResourceConnectorService } from './web-resource-connector.service';
     AccessService,
     AccessRequestService,
     AccessSessionService,
+    TargetMtlsHttpService,
     GrafanaConnectorService,
     WebResourceConnectorService,
   ],

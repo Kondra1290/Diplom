@@ -196,4 +196,18 @@
 - Миграция `004-grafana-resource` создаёт Grafana выключенной. Активация
   выполняется только после проверки учётной записи и записи секрета в Vault.
 
+- Исходящие HTTP-коннекторы переведены на общий HTTPS/mTLS-транспорт. Он требует
+  `ACCESS_TARGET_CA_PATH`, `ACCESS_TARGET_CLIENT_CERT_PATH` и
+  `ACCESS_TARGET_CLIENT_KEY_PATH`, принимает только `https://`, проверяет target
+  allowlist и запрещает redirect/proxy bypass. Учебный gateway использует
+  `https://192.168.56.11:8443`.
+- `ActiveAccessSession` больше не хранит `CredentialSecret`. Пароль читается из
+  Vault только при создании доступа, немедленно переносится в очищаемые буферы и
+  уничтожается в `finally`. Статический коннектор хранит только полученный ответ,
+  Grafana-коннектор — только opaque session cookie, которая обнуляется при
+  завершении сессии.
+- Миграция `006-target-resource-mtls` переводит `test-app`, `admin-panel` и
+  `grafana` на общий mTLS gateway. До установки Nginx-конфигурации в Ubuntu и
+  применения миграции live-сценарии целевых ресурсов ожидаемо недоступны.
+
 Подробный запуск описан в `docs/запуск-сервисов.md`.

@@ -7,16 +7,19 @@ import {
   OnModuleDestroy,
 } from '@nestjs/common';
 
-import { CredentialSecret } from '../integrations/vault.service';
 import { Resource } from '../resources/resource.entity';
 import { AccessRequestService } from './access-request.service';
+import {
+  disposeTargetSessionState,
+  TargetSessionState,
+} from './target-session-state';
 
 export interface ActiveAccessSession {
   id: string;
   owner: string;
   correlationId: string;
   resource: Resource;
-  credentials: CredentialSecret;
+  targetSession: TargetSessionState;
   expiresAt: Date;
 }
 
@@ -43,7 +46,7 @@ export class AccessSessionService implements OnModuleDestroy {
     owner: string,
     correlationId: string,
     resource: Resource,
-    credentials: CredentialSecret,
+    targetSession: TargetSessionState,
   ): AccessSessionSummary {
     const sessionId = randomUUID();
     const ttlSeconds = Math.min(
@@ -57,7 +60,7 @@ export class AccessSessionService implements OnModuleDestroy {
       owner,
       correlationId,
       resource,
-      credentials,
+      targetSession,
       expiresAt,
     });
 
@@ -126,6 +129,11 @@ export class AccessSessionService implements OnModuleDestroy {
 
   onModuleDestroy(): void {
     clearInterval(this.cleanupTimer);
+
+    for (const session of this.sessions.values()) {
+      disposeTargetSessionState(session.targetSession);
+    }
+
     this.sessions.clear();
   }
 
@@ -153,6 +161,7 @@ export class AccessSessionService implements OnModuleDestroy {
     eventType: 'SESSION_CLOSED' | 'SESSION_EXPIRED',
   ): Promise<void> {
     this.sessions.delete(session.id);
+    disposeTargetSessionState(session.targetSession);
     await this.accessRequestService.finalizeActiveSession(
       session.correlationId,
       eventType,
