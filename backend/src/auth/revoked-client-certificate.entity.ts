@@ -14,6 +14,14 @@ export class RevokedClientCertificate {
   @Column({ type: 'boolean', default: true })
   active!: boolean;
 
+  @Column({
+    name: 'lifecycle_status',
+    type: 'varchar',
+    length: 32,
+    default: 'REVOKED',
+  })
+  lifecycleStatus!: 'REVOKED' | 'SUSPENDED' | 'RESTORED';
+
   @CreateDateColumn({ name: 'revoked_at', type: 'timestamptz' })
   revokedAt!: Date;
 

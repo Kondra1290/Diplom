@@ -47,7 +47,7 @@ export class ClientCertificateGuard implements CanActivate {
       (await this.certificateRevocationService.isRevoked(serialNumber))
     ) {
       throw new UnauthorizedException(
-        'Клиентский сертификат отозван или не содержит серийный номер',
+        'Клиентский сертификат отозван, приостановлен или не содержит серийный номер',
       );
     }
 

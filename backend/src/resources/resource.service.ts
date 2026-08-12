@@ -12,6 +12,7 @@ export interface ResourceSummary {
   allowedAction: string;
   connectorType: string;
   sessionTtlSeconds: number;
+  active: boolean;
 }
 
 @Injectable()
@@ -72,14 +73,27 @@ export class ResourceService implements OnModuleInit {
       order: { name: 'ASC' },
     });
 
-    return resources.map((resource) => ({
+    return resources.map((resource) => this.toSummary(resource));
+  }
+
+  async listAll(): Promise<ResourceSummary[]> {
+    const resources = await this.resourceRepository.find({
+      order: { name: 'ASC' },
+    });
+
+    return resources.map((resource) => this.toSummary(resource));
+  }
+
+  private toSummary(resource: Resource): ResourceSummary {
+    return {
       code: resource.code,
       name: resource.name,
       description: resource.description,
       allowedAction: resource.allowedAction,
       connectorType: resource.connectorType,
       sessionTtlSeconds: resource.sessionTtlSeconds,
-    }));
+      active: resource.active,
+    };
   }
 
   async findActiveByCode(code: string): Promise<Resource> {

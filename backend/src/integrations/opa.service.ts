@@ -1,3 +1,7 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { Agent } from 'node:https';
+import { isAbsolute, resolve } from 'node:path';
+
 import { HttpService } from '@nestjs/axios';
 import {
   Injectable,
@@ -29,6 +33,7 @@ interface OpaDecisionResponse {
 export class OpaService {
   private readonly logger = new Logger(OpaService.name);
   private readonly opaUrl: string;
+  private readonly httpsAgent?: Agent;
 
   constructor(
     private readonly httpService: HttpService,
@@ -37,6 +42,18 @@ export class OpaService {
     this.opaUrl = this.configService
       .getOrThrow<string>('OPA_URL')
       .replace(/\/+$/, '');
+
+    if (this.opaUrl.startsWith('https://')) {
+      this.httpsAgent = new Agent({
+        ca: this.readConfiguredFile('OPA_CA_PATH'),
+        cert: this.readConfiguredFile('OPA_CLIENT_CERT_PATH'),
+        key: this.readConfiguredFile('OPA_CLIENT_KEY_PATH'),
+        rejectUnauthorized: true,
+        minVersion: 'TLSv1.2',
+      });
+    } else if (this.configService.get<string>('NODE_ENV') === 'production') {
+      throw new Error('OPA_URL must use https:// in production');
+    }
   }
 
   async isAllowed(input: OpaAccessInput): Promise<boolean> {
@@ -44,9 +61,11 @@ export class OpaService {
 
     try {
       const response = await firstValueFrom(
-        this.httpService.post<OpaDecisionResponse>(url, {
-          input,
-        }),
+        this.httpService.post<OpaDecisionResponse>(
+          url,
+          { input },
+          { httpsAgent: this.httpsAgent },
+        ),
       );
 
       const result = response.data.result;
@@ -65,5 +84,18 @@ export class OpaService {
         'Не удалось получить решение от OPA',
       );
     }
+  }
+
+  private readConfiguredFile(settingName: string): Buffer {
+    const configuredPath = this.configService.getOrThrow<string>(settingName);
+    const resolvedPath = isAbsolute(configuredPath)
+      ? configuredPath
+      : resolve(process.cwd(), configuredPath);
+
+    if (!existsSync(resolvedPath)) {
+      throw new Error(`${settingName} file was not found: ${resolvedPath}`);
+    }
+
+    return readFileSync(resolvedPath);
   }
 }

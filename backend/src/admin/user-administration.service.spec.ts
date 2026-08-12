@@ -5,6 +5,7 @@ import { AccessSessionService } from '../access/access-session.service';
 import { AuditService } from '../audit/audit.service';
 import { VaultService } from '../integrations/vault.service';
 import { LdapService } from '../ldap/ldap.service';
+import { ResourceService } from '../resources/resource.service';
 import { UserAdministrationService } from './user-administration.service';
 
 describe('UserAdministrationService', () => {
@@ -38,6 +39,9 @@ describe('UserAdministrationService', () => {
   const accessSessionService = {
     closeUserSessions: jest.fn(),
   };
+  const resourceService = {
+    listAll: jest.fn(),
+  };
   let service: UserAdministrationService;
 
   const employeeGroup = {
@@ -66,6 +70,17 @@ describe('UserAdministrationService', () => {
     });
     auditService.record.mockResolvedValue(undefined);
     accessSessionService.closeUserSessions.mockResolvedValue(2);
+    resourceService.listAll.mockResolvedValue([
+      {
+        code: 'test-app',
+        name: 'Тестовое приложение',
+        active: true,
+      },
+      { code: 'grafana', name: 'Grafana', active: true },
+      { code: 'admin-panel', name: 'Admin panel', active: true },
+      { code: 'postgres-demo', name: 'PostgreSQL', active: true },
+      { code: 'new-resource', name: 'New resource', active: true },
+    ]);
 
     const module = await Test.createTestingModule({
       providers: [
@@ -83,6 +98,7 @@ describe('UserAdministrationService', () => {
         { provide: VaultService, useValue: vaultService },
         { provide: AuditService, useValue: auditService },
         { provide: AccessSessionService, useValue: accessSessionService },
+        { provide: ResourceService, useValue: resourceService },
       ],
     }).compile();
 
@@ -114,11 +130,13 @@ describe('UserAdministrationService', () => {
       service.create(
         {
           username: 'sidorov',
-          displayName: 'Semen Sidorov',
+          firstName: 'Semen',
+          middleName: 'Sergeevich',
           surname: 'Sidorov',
-          employee: true,
-          grafanaUser: true,
-          administrator: false,
+          resourceAccesses: [
+            { resourceCode: 'test-app', accessLevel: 'standard' },
+            { resourceCode: 'grafana', accessLevel: 'standard' },
+          ],
         },
         {
           actor: {
@@ -142,9 +160,10 @@ describe('UserAdministrationService', () => {
       {
         objectClass: ['top', 'person', 'organizationalPerson', 'inetOrgPerson'],
         uid: 'sidorov',
-        cn: 'Semen Sidorov',
+        cn: 'Semen Sergeevich Sidorov',
+        givenName: 'Semen',
         sn: 'Sidorov',
-        displayName: 'Semen Sidorov',
+        displayName: 'Semen Sergeevich Sidorov',
       },
     );
     expect(client.modify).toHaveBeenCalledTimes(2);
@@ -213,5 +232,136 @@ describe('UserAdministrationService', () => {
         objectName: 'petrov',
       }),
     );
+  });
+
+  it('changes resource groups and creates the managed PostgreSQL group', async () => {
+    client.search.mockImplementation(
+      (_dn: string, options: { filter: unknown }) => {
+        const filter = String(options.filter);
+
+        if (filter.includes('(uid=petrov)')) {
+          return Promise.resolve({
+            searchEntries: [
+              {
+                dn: 'uid=petrov,ou=People,dc=corp,dc=test',
+                uid: 'petrov',
+                cn: 'Petr Petrov',
+                displayName: 'Petr Petrov',
+                sn: 'Petrov',
+              },
+            ],
+          });
+        }
+
+        if (filter.includes('(member=uid=petrov')) {
+          return Promise.resolve({
+            searchEntries: [employeeGroup, grafanaGroup],
+          });
+        }
+
+        if (filter.includes('(cn=postgres-demo-editors)')) {
+          return Promise.resolve({ searchEntries: [] });
+        }
+
+        return Promise.resolve({ searchEntries: [] });
+      },
+    );
+
+    await expect(
+      service.updateAccess(
+        'petrov',
+        {
+          resourceAccesses: [
+            { resourceCode: 'grafana', accessLevel: 'standard' },
+            { resourceCode: 'postgres-demo', accessLevel: 'read_write' },
+          ],
+        },
+        {
+          actor: {
+            username: 'admin1',
+            displayName: 'Admin User',
+            role: 'user',
+            groups: ['admins'],
+            canManageSystem: true,
+          },
+          ipAddress: '127.0.0.1',
+        },
+      ),
+    ).resolves.toMatchObject({
+      username: 'petrov',
+      groups: ['grafana-users', 'postgres-demo-editors'],
+      postgresAccess: 'read_write',
+    });
+    expect(client.add).toHaveBeenCalledWith(
+      'cn=postgres-demo-editors,ou=Groups,dc=corp,dc=test',
+      {
+        objectClass: ['top', 'posixGroup'],
+        cn: 'postgres-demo-editors',
+        gidNumber: '24002',
+      },
+    );
+    expect(client.modify).toHaveBeenCalledTimes(2);
+    expect(accessSessionService.closeUserSessions).toHaveBeenCalledWith(
+      'petrov',
+    );
+  });
+
+  it('creates and assigns a managed LDAP group for a newly catalogued resource', async () => {
+    client.search.mockImplementation(
+      (_dn: string, options: { filter: unknown }) => {
+        const filter = String(options.filter);
+
+        if (filter.includes('(uid=petrov)')) {
+          return Promise.resolve({
+            searchEntries: [
+              {
+                dn: 'uid=petrov,ou=People,dc=corp,dc=test',
+                uid: 'petrov',
+                cn: 'Petr Petrov',
+                displayName: 'Petr Petrov',
+                sn: 'Petrov',
+              },
+            ],
+          });
+        }
+
+        return Promise.resolve({ searchEntries: [] });
+      },
+    );
+
+    await expect(
+      service.updateAccess(
+        'petrov',
+        {
+          resourceAccesses: [
+            { resourceCode: 'new-resource', accessLevel: 'standard' },
+          ],
+        },
+        {
+          actor: {
+            username: 'admin1',
+            displayName: 'Admin User',
+            role: 'user',
+            groups: ['admins'],
+            canManageSystem: true,
+          },
+          ipAddress: '127.0.0.1',
+        },
+      ),
+    ).resolves.toMatchObject({
+      username: 'petrov',
+      groups: ['resource-new-resource-users'],
+      resourceAccesses: [
+        { resourceCode: 'new-resource', accessLevel: 'standard' },
+      ],
+    });
+    expect(client.add).toHaveBeenCalledWith(
+      'cn=resource-new-resource-users,ou=Groups,dc=corp,dc=test',
+      expect.objectContaining({
+        objectClass: ['top', 'posixGroup'],
+        cn: 'resource-new-resource-users',
+      }),
+    );
+    expect(client.modify).toHaveBeenCalledTimes(1);
   });
 });

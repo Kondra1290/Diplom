@@ -6,12 +6,12 @@ import pg from 'pg';
 
 process.loadEnvFile('.env');
 
-const [action, certificatePath, ...reasonParts] = process.argv.slice(2);
-const supportedActions = new Set(['revoke', 'restore', 'status']);
+const [action, certificatePath] = process.argv.slice(2);
+const supportedActions = new Set(['revoke', 'suspend', 'restore', 'status']);
 
 if (!supportedActions.has(action) || !certificatePath) {
   throw new Error(
-    'Usage: node ./scripts/manage-client-certificate.mjs <revoke|restore|status> <certificate.pem> [reason]',
+    'Usage: node ./scripts/manage-client-certificate.mjs <revoke|suspend|restore|status> <certificate.pem>',
   );
 }
 
@@ -29,7 +29,6 @@ const commonName =
     .split(/\r?\n/)
     .find((part) => part.startsWith('CN='))
     ?.slice(3) ?? null;
-const reason = reasonParts.join(' ').trim();
 
 const { Client } = pg;
 const database = new Client({
@@ -44,10 +43,6 @@ await database.connect();
 
 try {
   if (action === 'revoke') {
-    if (!reason) {
-      throw new Error('A revocation reason is required.');
-    }
-
     await database.query(
       `INSERT INTO revoked_client_certificates (
          serial_number,
@@ -55,33 +50,65 @@ try {
          reason,
          active,
          revoked_at,
-         restored_at
+         restored_at,
+         lifecycle_status
        )
-       VALUES ($1, $2, $3, true, now(), NULL)
+       VALUES ($1, $2, NULL, true, now(), NULL, 'REVOKED')
        ON CONFLICT (serial_number) DO UPDATE
          SET common_name = EXCLUDED.common_name,
-             reason = EXCLUDED.reason,
+             reason = NULL,
              active = true,
+             lifecycle_status = 'REVOKED',
              revoked_at = now(),
-             restored_at = NULL`,
-      [serialNumber, commonName, reason],
+             restored_at = NULL
+       WHERE revoked_client_certificates.lifecycle_status <> 'REVOKED'`,
+      [serialNumber, commonName],
     );
+  } else if (action === 'suspend') {
+    const suspended = await database.query(
+      `INSERT INTO revoked_client_certificates (
+         serial_number,
+         common_name,
+         reason,
+         active,
+         revoked_at,
+         restored_at,
+         lifecycle_status
+       )
+       VALUES ($1, $2, NULL, true, now(), NULL, 'SUSPENDED')
+       ON CONFLICT (serial_number) DO UPDATE
+         SET common_name = EXCLUDED.common_name,
+             reason = NULL,
+             active = true,
+             lifecycle_status = 'SUSPENDED',
+             revoked_at = now(),
+             restored_at = NULL
+       WHERE revoked_client_certificates.lifecycle_status <> 'REVOKED'`,
+      [serialNumber, commonName],
+    );
+
+    if (suspended.rowCount === 0) {
+      throw new Error('A permanently revoked certificate cannot be suspended.');
+    }
   } else if (action === 'restore') {
     const restored = await database.query(
       `UPDATE revoked_client_certificates
           SET active = false,
+              lifecycle_status = 'RESTORED',
               restored_at = now()
-        WHERE serial_number = $1`,
+        WHERE serial_number = $1
+          AND lifecycle_status = 'SUSPENDED'
+          AND active = true`,
       [serialNumber],
     );
 
     if (restored.rowCount === 0) {
-      throw new Error('The certificate has no revocation history.');
+      throw new Error('Only a suspended certificate can be restored.');
     }
   }
 
   const status = await database.query(
-    `SELECT active, reason, revoked_at, restored_at
+    `SELECT active, lifecycle_status, revoked_at, restored_at
        FROM revoked_client_certificates
       WHERE serial_number = $1`,
     [serialNumber],
@@ -93,8 +120,11 @@ try {
       {
         commonName,
         serialNumber,
-        status: record ? (record.active ? 'revoked' : 'restored') : 'trusted',
-        reason: record?.reason ?? null,
+        status: record
+          ? record.active
+            ? record.lifecycle_status.toLowerCase()
+            : 'restored'
+          : 'trusted',
         revokedAt: record?.revoked_at ?? null,
         restoredAt: record?.restored_at ?? null,
       },

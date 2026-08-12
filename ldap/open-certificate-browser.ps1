@@ -76,4 +76,4 @@ Start-Process -FilePath $edgePath -ArgumentList $arguments -WindowStyle Normal
 
 Write-Output "Opened isolated Edge profile for CN=$Username."
 Write-Output "Profile directory: $profileDirectory"
-Write-Output 'Select the requested client certificate, verify /ldap/me, then open http://localhost:5173 in the same window.'
+Write-Output 'Select the requested client certificate, verify /ldap/me, then open https://localhost:5173 in the same window.'

@@ -39,6 +39,7 @@
     "ldap:rename-resource-group": "node ./scripts/rename-ldap-resource-group.mjs",
     "resource:active": "node ./scripts/set-resource-active.mjs",
     "cert:revoke": "node ./scripts/manage-client-certificate.mjs revoke",
+    "cert:suspend": "node ./scripts/manage-client-certificate.mjs suspend",
     "cert:restore": "node ./scripts/manage-client-certificate.mjs restore",
     "cert:status": "node ./scripts/manage-client-certificate.mjs status"
   },

@@ -38,6 +38,9 @@ foreach ($name in @(
   'LDAP_CA_PATH',
   'LDAP_TLS_SERVER_NAME',
   'OPA_URL',
+  'OPA_CA_PATH',
+  'OPA_CLIENT_CERT_PATH',
+  'OPA_CLIENT_KEY_PATH',
   'VAULT_ADDR',
   'VAULT_ROLE_ID',
   'VAULT_SECRET_ID',
@@ -70,6 +73,10 @@ if ($settings.LDAP_URL -notmatch '^ldaps://') {
 
 if ($settings.VAULT_ADDR -notmatch '^https://') {
   Add-ReadinessIssue 'VAULT_ADDR must use https:// in production.'
+}
+
+if ($settings.OPA_URL -notmatch '^https://') {
+  Add-ReadinessIssue 'OPA_URL must use https:// in production.'
 }
 
 foreach ($target in @(
@@ -116,6 +123,9 @@ foreach ($pathSettingName in @(
   'HTTPS_CERT_PATH',
   'HTTPS_CA_PATH',
   'LDAP_CA_PATH',
+  'OPA_CA_PATH',
+  'OPA_CLIENT_CERT_PATH',
+  'OPA_CLIENT_KEY_PATH',
   'VAULT_CA_PATH'
   'ACCESS_TARGET_CA_PATH'
   'ACCESS_TARGET_CLIENT_CERT_PATH'

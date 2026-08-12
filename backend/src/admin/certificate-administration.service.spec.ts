@@ -1,4 +1,4 @@
-import { NotFoundException } from '@nestjs/common';
+import { ConflictException, NotFoundException } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { DataSource } from 'typeorm';
 
@@ -82,5 +82,87 @@ describe('CertificateAdministrationService', () => {
       }),
     ).rejects.toBeInstanceOf(NotFoundException);
     expect(dataSource.transaction).not.toHaveBeenCalled();
+  });
+
+  it('does not restore an irreversibly revoked certificate', async () => {
+    const find = jest.fn().mockResolvedValue([]);
+    dataSource.getRepository.mockReturnValue({ find });
+    const known = await service.findKnownCertificates();
+    const petrov = known.find(
+      (certificate) => certificate.commonName === 'petrov',
+    );
+    expect(petrov).toBeDefined();
+
+    const repository = {
+      findOneBy: jest.fn().mockResolvedValue({
+        serialNumber: petrov!.serialNumber,
+        commonName: 'petrov',
+        active: true,
+        lifecycleStatus: 'REVOKED',
+      }),
+    };
+    dataSource.transaction.mockImplementation(
+      (
+        operation: (manager: {
+          getRepository: () => typeof repository;
+        }) => Promise<unknown>,
+      ) => operation({ getRepository: () => repository }),
+    );
+
+    await expect(
+      service.restore(petrov!.serialNumber, {
+        actor: {
+          username: 'admin1',
+          displayName: 'Admin User',
+          groups: ['admins'],
+          role: 'user',
+          canManageSystem: true,
+        },
+      }),
+    ).rejects.toBeInstanceOf(ConflictException);
+  });
+
+  it('temporarily suspends an active certificate', async () => {
+    const find = jest.fn().mockResolvedValue([]);
+    dataSource.getRepository.mockReturnValue({ find });
+    const known = await service.findKnownCertificates();
+    const petrov = known.find(
+      (certificate) => certificate.commonName === 'petrov',
+    );
+    expect(petrov).toBeDefined();
+
+    const repository = {
+      findOneBy: jest.fn().mockResolvedValue(undefined),
+      create: jest.fn((value: Record<string, unknown>) => value),
+      save: jest.fn(
+        (value: Record<string, unknown>): Promise<Record<string, unknown>> =>
+          Promise.resolve(value),
+      ),
+    };
+    dataSource.transaction.mockImplementation(
+      (
+        operation: (manager: {
+          getRepository: () => typeof repository;
+        }) => Promise<unknown>,
+      ) => operation({ getRepository: () => repository }),
+    );
+
+    await expect(
+      service.suspend(petrov!.serialNumber, {
+        actor: {
+          username: 'admin1',
+          displayName: 'Admin User',
+          groups: ['admins'],
+          role: 'user',
+          canManageSystem: true,
+        },
+      }),
+    ).resolves.toEqual(expect.objectContaining({ status: 'SUSPENDED' }));
+    expect(repository.save).toHaveBeenCalledWith(
+      expect.objectContaining({
+        lifecycleStatus: 'SUSPENDED',
+        active: true,
+      }),
+    );
   });
 });

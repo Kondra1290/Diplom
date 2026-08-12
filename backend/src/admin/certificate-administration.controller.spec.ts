@@ -10,7 +10,9 @@ describe('CertificateAdministrationController', () => {
   const administrationService = {
     findKnownCertificates: jest.fn(),
     revoke: jest.fn(),
+    suspend: jest.fn(),
     restore: jest.fn(),
+    issue: jest.fn(),
   };
   const ldapService = {
     findIdentity: jest.fn(),
@@ -85,5 +87,60 @@ describe('CertificateAdministrationController', () => {
       }),
     ).rejects.toBeInstanceOf(BadRequestException);
     expect(administrationService.revoke).not.toHaveBeenCalled();
+  });
+
+  it('prevents suspension of the current session certificate', async () => {
+    ldapService.findIdentity.mockResolvedValue({
+      username: 'admin1',
+      role: 'user',
+      groups: ['admins'],
+      canManageSystem: true,
+    });
+
+    await expect(
+      controller.suspend('admin1', '01:AB:CD', '127.0.0.1', {
+        serialNumber: '01ABCD',
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(administrationService.suspend).not.toHaveBeenCalled();
+  });
+
+  it('issues a PFX only after verifying the LDAP user', async () => {
+    const actor = {
+      username: 'admin1',
+      role: 'user' as const,
+      groups: ['admins'],
+      canManageSystem: true,
+    };
+    const send = jest.fn();
+    const setHeader = jest.fn();
+    ldapService.findIdentity
+      .mockResolvedValueOnce(actor)
+      .mockResolvedValueOnce({ username: 'petrov' });
+    administrationService.issue.mockResolvedValue({
+      filename: 'petrov.pfx',
+      serialNumber: 'ABC123',
+      pfx: Buffer.from('pfx'),
+    });
+    const body = {
+      username: 'petrov',
+      pfxPassword: 'strong-password',
+      validityDays: 365,
+    };
+
+    await controller.issue('admin1', '127.0.0.1', body, {
+      setHeader,
+      send,
+    } as never);
+
+    expect(ldapService.findIdentity).toHaveBeenNthCalledWith(2, 'petrov');
+    expect(administrationService.issue).toHaveBeenCalledWith(
+      'petrov',
+      'strong-password',
+      365,
+      { actor, ipAddress: '127.0.0.1' },
+    );
+    expect(send).toHaveBeenCalledWith(Buffer.from('pfx'));
+    expect(body.pfxPassword).toBe('');
   });
 });

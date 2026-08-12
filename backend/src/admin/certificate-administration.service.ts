@@ -1,8 +1,19 @@
 import { X509Certificate, randomUUID } from 'node:crypto';
-import { readdirSync, readFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
+import { execFileSync } from 'node:child_process';
 
 import {
+  ConflictException,
   Injectable,
   NotFoundException,
   ServiceUnavailableException,
@@ -17,11 +28,20 @@ import { LdapUserIdentity } from '../ldap/ldap.service';
 export interface CertificateRevocationSummary {
   serialNumber: string;
   commonName: string | null;
-  status: 'ACTIVE' | 'REVOKED' | 'EXPIRED' | 'NOT_YET_VALID';
+  status: 'ACTIVE' | 'SUSPENDED' | 'REVOKED' | 'EXPIRED' | 'NOT_YET_VALID';
   validFrom: Date;
   validTo: Date;
   revokedAt: Date | null;
   restoredAt: Date | null;
+}
+
+export interface IssuedClientCertificate {
+  commonName: string;
+  serialNumber: string;
+  validFrom: Date;
+  validTo: Date;
+  filename: string;
+  pfx: Buffer;
 }
 
 interface KnownCertificate {
@@ -85,12 +105,20 @@ export class CertificateAdministrationService {
       const existing = await repository.findOneBy({
         serialNumber: certificate.serialNumber,
       });
+
+      if (existing?.lifecycleStatus === 'REVOKED') {
+        throw new ConflictException(
+          'Клиентский сертификат уже окончательно отозван',
+        );
+      }
+
       const record = repository.create({
         ...(existing ?? {}),
         serialNumber: certificate.serialNumber,
         commonName: certificate.commonName,
         reason: null,
         active: true,
+        lifecycleStatus: 'REVOKED',
         revokedAt: new Date(),
         restoredAt: null,
       });
@@ -118,6 +146,70 @@ export class CertificateAdministrationService {
     });
   }
 
+  async suspend(
+    serialNumber: string,
+    context: AdministrationContext,
+  ): Promise<CertificateRevocationSummary> {
+    const normalizedSerialNumber =
+      normalizeCertificateSerialNumber(serialNumber);
+    const certificate = this.readKnownCertificates().find(
+      (candidate) => candidate.serialNumber === normalizedSerialNumber,
+    );
+
+    if (!certificate) {
+      throw new NotFoundException('Клиентский сертификат не найден');
+    }
+
+    return this.dataSource.transaction(async (entityManager) => {
+      const repository = entityManager.getRepository(RevokedClientCertificate);
+      const existing = await repository.findOneBy({
+        serialNumber: certificate.serialNumber,
+      });
+
+      if (existing?.lifecycleStatus === 'REVOKED') {
+        throw new ConflictException(
+          'Окончательно отозванный сертификат нельзя приостановить',
+        );
+      }
+
+      if (existing?.lifecycleStatus === 'SUSPENDED' && existing.active) {
+        return this.toSummary(certificate, existing);
+      }
+
+      const record = repository.create({
+        ...(existing ?? {}),
+        serialNumber: certificate.serialNumber,
+        commonName: certificate.commonName,
+        reason: null,
+        active: true,
+        lifecycleStatus: 'SUSPENDED',
+        revokedAt: new Date(),
+        restoredAt: null,
+      });
+      const saved = await repository.save(record);
+
+      await this.auditService.record(
+        {
+          correlationId: randomUUID(),
+          eventTypeCode: 'CLIENT_CERTIFICATE_SUSPENDED',
+          resultCode: 'SUCCESS',
+          severityCode: 'WARN',
+          actionCode: 'suspend_certificate',
+          objectTypeCode: 'CLIENT_CERTIFICATE',
+          actorUsername: context.actor.username,
+          actorRole: context.actor.role,
+          actorGroups: context.actor.groups,
+          objectName: certificate.commonName ?? certificate.serialNumber,
+          ipAddress: context.ipAddress,
+          message: 'Действие клиентского сертификата временно приостановлено',
+        },
+        entityManager,
+      );
+
+      return this.toSummary(certificate, saved);
+    });
+  }
+
   async restore(
     serialNumber: string,
     context: AdministrationContext,
@@ -137,6 +229,16 @@ export class CertificateAdministrationService {
         );
       }
 
+      if (record.lifecycleStatus === 'REVOKED') {
+        throw new ConflictException(
+          'Окончательно отозванный сертификат восстановить нельзя',
+        );
+      }
+
+      if (record.lifecycleStatus !== 'SUSPENDED' || !record.active) {
+        throw new ConflictException('Сертификат не приостановлен');
+      }
+
       const certificate = this.readKnownCertificates().find(
         (candidate) => candidate.serialNumber === normalizedSerialNumber,
       );
@@ -146,6 +248,7 @@ export class CertificateAdministrationService {
       }
 
       record.active = false;
+      record.lifecycleStatus = 'RESTORED';
       record.restoredAt = new Date();
       const saved = await repository.save(record);
 
@@ -169,6 +272,158 @@ export class CertificateAdministrationService {
 
       return this.toSummary(certificate, saved);
     });
+  }
+
+  async issue(
+    username: string,
+    pfxPassword: string,
+    validityDays: number,
+    context: AdministrationContext,
+  ): Promise<IssuedClientCertificate> {
+    const commonName = username.trim().toLowerCase();
+    const certificateDirectory = resolve(process.cwd(), 'certs');
+    const caCertificatePath = resolve(certificateDirectory, 'ca-cert.pem');
+    const caKeyPath = resolve(certificateDirectory, 'ca-key.pem');
+    const caSerialPath = resolve(certificateDirectory, 'ca-cert.srl');
+    const opensslPath = 'C:\\Program Files\\Git\\usr\\bin\\openssl.exe';
+    const temporaryDirectory = mkdtempSync(
+      resolve(tmpdir(), 'password-manager-certificate-'),
+    );
+    const keyPath = resolve(temporaryDirectory, 'client-key.pem');
+    const requestPath = resolve(temporaryDirectory, 'client.csr');
+    const extensionPath = resolve(temporaryDirectory, 'client.ext');
+    const certificatePath = resolve(temporaryDirectory, 'client-cert.pem');
+    const pfxPath = resolve(temporaryDirectory, 'client.pfx');
+
+    try {
+      for (const requiredPath of [opensslPath, caCertificatePath, caKeyPath]) {
+        if (!existsSync(requiredPath)) {
+          throw new ServiceUnavailableException(
+            `Не найден обязательный файл выпуска сертификата: ${requiredPath}`,
+          );
+        }
+      }
+
+      writeFileSync(
+        extensionPath,
+        [
+          'basicConstraints=CA:FALSE',
+          'keyUsage=digitalSignature,keyEncipherment',
+          'extendedKeyUsage=clientAuth',
+          '',
+        ].join('\n'),
+        { encoding: 'utf8', mode: 0o600 },
+      );
+      execFileSync(opensslPath, ['genrsa', '-out', keyPath, '2048'], {
+        stdio: 'pipe',
+      });
+      execFileSync(
+        opensslPath,
+        [
+          'req',
+          '-new',
+          '-sha256',
+          '-key',
+          keyPath,
+          '-subj',
+          `/CN=${commonName}`,
+          '-out',
+          requestPath,
+        ],
+        { stdio: 'pipe' },
+      );
+
+      const signArguments = [
+        'x509',
+        '-req',
+        '-sha256',
+        '-in',
+        requestPath,
+        '-CA',
+        caCertificatePath,
+        '-CAkey',
+        caKeyPath,
+        '-days',
+        String(validityDays),
+        '-extfile',
+        extensionPath,
+        '-out',
+        certificatePath,
+        ...(existsSync(caSerialPath)
+          ? ['-CAserial', caSerialPath]
+          : ['-CAcreateserial']),
+      ];
+      execFileSync(opensslPath, signArguments, { stdio: 'pipe' });
+      execFileSync(
+        opensslPath,
+        [
+          'pkcs12',
+          '-export',
+          '-out',
+          pfxPath,
+          '-inkey',
+          keyPath,
+          '-in',
+          certificatePath,
+          '-certfile',
+          caCertificatePath,
+          '-name',
+          commonName,
+          '-passout',
+          'stdin',
+        ],
+        { input: `${pfxPassword}\n`, stdio: ['pipe', 'pipe', 'pipe'] },
+      );
+
+      const certificate = new X509Certificate(readFileSync(certificatePath));
+      const serialNumber = normalizeCertificateSerialNumber(
+        certificate.serialNumber,
+      );
+      const publicCertificateFilename = `${commonName}-${serialNumber}-cert.pem`;
+      copyFileSync(
+        certificatePath,
+        resolve(certificateDirectory, publicCertificateFilename),
+      );
+
+      await this.auditService.record({
+        correlationId: randomUUID(),
+        eventTypeCode: 'CLIENT_CERTIFICATE_ISSUED',
+        resultCode: 'SUCCESS',
+        severityCode: 'INFO',
+        actionCode: 'issue_certificate',
+        objectTypeCode: 'CLIENT_CERTIFICATE',
+        actorUsername: context.actor.username,
+        actorRole: context.actor.role,
+        actorGroups: context.actor.groups,
+        objectName: commonName,
+        ipAddress: context.ipAddress,
+        message: `Выпущен клиентский сертификат ${serialNumber}`,
+      });
+
+      return {
+        commonName,
+        serialNumber,
+        validFrom: new Date(certificate.validFrom),
+        validTo: new Date(certificate.validTo),
+        filename: `${commonName}.pfx`,
+        pfx: readFileSync(pfxPath),
+      };
+    } catch (error: unknown) {
+      if (
+        error instanceof NotFoundException ||
+        error instanceof ConflictException ||
+        error instanceof ServiceUnavailableException
+      ) {
+        throw error;
+      }
+
+      throw new ServiceUnavailableException(
+        'Не удалось выпустить клиентский сертификат',
+      );
+    } finally {
+      pfxPassword = '';
+      rmSync(temporaryDirectory, { recursive: true, force: true });
+    }
   }
 
   private readKnownCertificates(): KnownCertificate[] {
@@ -225,7 +480,9 @@ export class CertificateAdministrationService {
   ): CertificateRevocationSummary {
     const now = new Date();
     const status = record?.active
-      ? 'REVOKED'
+      ? record.lifecycleStatus === 'SUSPENDED'
+        ? 'SUSPENDED'
+        : 'REVOKED'
       : certificate.validFrom > now
         ? 'NOT_YET_VALID'
         : certificate.validTo <= now

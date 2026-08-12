@@ -64,7 +64,7 @@ await database.connect();
 
 try {
   const existing = await database.query(
-    `SELECT active
+    `SELECT active, lifecycle_status
        FROM revoked_client_certificates
       WHERE serial_number = $1`,
     [serialNumber],
@@ -83,13 +83,15 @@ try {
        reason,
        active,
        revoked_at,
-       restored_at
+       restored_at,
+       lifecycle_status
      )
-     VALUES ($1, 'petrov', 'Automated security smoke test', true, now(), NULL)
+     VALUES ($1, 'petrov', 'Automated security smoke test', true, now(), NULL, 'SUSPENDED')
      ON CONFLICT (serial_number) DO UPDATE
        SET common_name = EXCLUDED.common_name,
            reason = EXCLUDED.reason,
            active = true,
+           lifecycle_status = 'SUSPENDED',
            revoked_at = now(),
            restored_at = NULL`,
     [serialNumber],
@@ -106,6 +108,7 @@ try {
   await database.query(
     `UPDATE revoked_client_certificates
         SET active = false,
+            lifecycle_status = 'RESTORED',
             restored_at = now()
       WHERE serial_number = $1`,
     [serialNumber],
@@ -138,6 +141,7 @@ try {
   await database.query(
     `UPDATE revoked_client_certificates
         SET active = false,
+            lifecycle_status = 'RESTORED',
             restored_at = COALESCE(restored_at, now())
       WHERE serial_number = $1
         AND reason = 'Automated security smoke test'`,

@@ -42,7 +42,9 @@ export type AuditEventTypeCode =
   | 'SESSION_CLOSED'
   | 'SESSION_EXPIRED'
   | 'CLIENT_CERTIFICATE_REVOKED'
+  | 'CLIENT_CERTIFICATE_SUSPENDED'
   | 'CLIENT_CERTIFICATE_RESTORED'
+  | 'CLIENT_CERTIFICATE_ISSUED'
   | 'RESOURCE_CREATED'
   | 'RESOURCE_UPDATED'
   | 'RESOURCE_DISABLED_ACCESS_DENIED'
@@ -52,6 +54,7 @@ export type AuditEventTypeCode =
   | 'LDAP_USER_DELETE_REQUESTED'
   | 'LDAP_USER_DELETED'
   | 'LDAP_USER_DELETE_FAILED'
+  | 'LDAP_USER_ACCESS_UPDATED'
   | 'ACCESS_REQUEST_RECOVERED';
 
 export type AuditResultCode = 'SUCCESS' | 'ALLOW' | 'DENY' | 'ERROR';
@@ -65,11 +68,14 @@ export type AuditActionCode =
   | 'open_session'
   | 'close_session'
   | 'revoke_certificate'
+  | 'suspend_certificate'
   | 'restore_certificate'
+  | 'issue_certificate'
   | 'create_resource'
   | 'update_resource'
   | 'create_ldap_user'
   | 'delete_ldap_user'
+  | 'update_ldap_user_access'
   | 'recover_request';
 
 export type AuditObjectTypeCode =
@@ -131,7 +137,10 @@ const EVENT_TYPES: Record<AuditEventTypeCode, string> = {
   SESSION_CLOSED: 'Сессия доступа закрыта',
   SESSION_EXPIRED: 'Истёк срок сессии доступа',
   CLIENT_CERTIFICATE_REVOKED: 'Клиентский сертификат отозван',
+  CLIENT_CERTIFICATE_SUSPENDED:
+    'Действие клиентского сертификата приостановлено',
   CLIENT_CERTIFICATE_RESTORED: 'Клиентский сертификат восстановлен',
+  CLIENT_CERTIFICATE_ISSUED: 'Клиентский сертификат выпущен',
   RESOURCE_CREATED: 'Ресурс добавлен в каталог',
   RESOURCE_UPDATED: 'Ресурс изменён',
   RESOURCE_DISABLED_ACCESS_DENIED: 'Доступ к отключённому ресурсу заблокирован',
@@ -141,6 +150,7 @@ const EVENT_TYPES: Record<AuditEventTypeCode, string> = {
   LDAP_USER_DELETE_REQUESTED: 'Запрошено удаление пользователя LDAP',
   LDAP_USER_DELETED: 'Пользователь LDAP удалён',
   LDAP_USER_DELETE_FAILED: 'Ошибка удаления пользователя LDAP',
+  LDAP_USER_ACCESS_UPDATED: 'Права доступа пользователя LDAP изменены',
   ACCESS_REQUEST_RECOVERED: 'Зависший запрос доступа завершён',
 };
 
@@ -166,11 +176,14 @@ const ACTIONS: Record<AuditActionCode, string> = {
   open_session: 'Открытие сессии',
   close_session: 'Закрытие сессии',
   revoke_certificate: 'Отзыв клиентского сертификата',
+  suspend_certificate: 'Приостановка клиентского сертификата',
   restore_certificate: 'Восстановление клиентского сертификата',
+  issue_certificate: 'Выпуск клиентского сертификата',
   create_resource: 'Создание ресурса',
   update_resource: 'Изменение ресурса',
   create_ldap_user: 'Создание пользователя LDAP',
   delete_ldap_user: 'Удаление пользователя LDAP',
+  update_ldap_user_access: 'Изменение прав доступа пользователя LDAP',
   recover_request: 'Восстановление состояния запроса',
 };
 

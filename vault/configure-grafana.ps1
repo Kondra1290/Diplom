@@ -1,6 +1,5 @@
 [CmdletBinding()]
 param(
-  [string]$TargetUrl = 'http://192.168.56.11:3000/',
   [string]$DefaultUsername = 'pm-broker-viewer'
 )
 
@@ -26,13 +25,6 @@ function ConvertFrom-ProtectedString {
 }
 
 try {
-  $healthUrl = [Uri]::new([Uri]$TargetUrl, 'api/health')
-  $health = Invoke-RestMethod -Uri $healthUrl -Method Get -TimeoutSec 5
-
-  if ($health.database -ne 'ok') {
-    throw 'Grafana health endpoint did not report database=ok.'
-  }
-
   $username = Read-Host "Grafana username [$DefaultUsername]"
 
   if (-not $username) {
@@ -51,16 +43,6 @@ try {
   if ($firstPlain -cne $secondPlain) {
     throw 'Grafana passwords do not match.'
   }
-
-  $basicValue = [Convert]::ToBase64String(
-    [Text.Encoding]::UTF8.GetBytes("${username}:${firstPlain}")
-  )
-  $userUrl = [Uri]::new([Uri]$TargetUrl, 'api/user')
-  $null = Invoke-RestMethod `
-    -Uri $userUrl `
-    -Method Get `
-    -Headers @{ Authorization = "Basic $basicValue" } `
-    -TimeoutSec 5
 
   New-Item -ItemType Directory -Path $temporaryDirectory | Out-Null
   $secretPath = Join-Path $temporaryDirectory 'grafana.json'
@@ -91,13 +73,13 @@ try {
     Pop-Location
   }
 
-  Write-Output 'Grafana credentials were verified and stored in Vault.'
+  Write-Output 'Grafana credentials were stored in Vault.'
+  Write-Output 'Credential verification will be performed by backend through the HTTPS/mTLS resource gateway when a session is created.'
   Write-Output 'The secret values were not printed and were not stored in PostgreSQL.'
   Write-Output 'Enable the grafana resource only after restarting OPA and backend.'
 } finally {
   $firstPlain = $null
   $secondPlain = $null
-  $basicValue = $null
   $secret = $null
 
   if (

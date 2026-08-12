@@ -78,10 +78,17 @@ const targetMtls = {
   rejectUnauthorized: true,
   minVersion: 'TLSv1.2',
 };
+const opaMtls = {
+  ca: readFileSync(process.env.OPA_CA_PATH),
+  cert: readFileSync(process.env.OPA_CLIENT_CERT_PATH),
+  key: readFileSync(process.env.OPA_CLIENT_KEY_PATH),
+  rejectUnauthorized: true,
+  minVersion: 'TLSv1.2',
+};
 const checks = await Promise.all([
   checkTcp('OpenLDAP', ldapUrl.hostname, Number(ldapUrl.port || 636)),
   checkTcp('Backend', 'localhost', backendPort),
-  checkHttp('OPA', new URL('/health', process.env.OPA_URL)),
+  checkHttp('OPA', new URL('/health', process.env.OPA_URL), opaMtls),
   checkHttp('Vault', vaultUrl, {
     ca: readFileSync(process.env.VAULT_CA_PATH),
     rejectUnauthorized: true,

@@ -121,6 +121,10 @@ if (-not (Test-TargetMtlsEndpoint -Uri 'https://192.168.56.11:8443/health/grafan
 }
 
 if (-not (Test-TcpPort -HostName '127.0.0.1' -Port 8181)) {
+  $opaCaPath = Join-Path $script:ProjectRoot 'backend\certs\opa-ca-cert.pem'
+  $opaServerCertificatePath = Join-Path $script:ProjectRoot 'backend\certs\opa-server-cert.pem'
+  $opaServerKeyPath = Join-Path $script:ProjectRoot 'backend\certs\opa-server-key.pem'
+
   Start-TrackedProcess `
     -ServiceName 'opa' `
     -FilePath (Join-Path $script:ProjectRoot 'opa\opa.exe') `
@@ -128,6 +132,12 @@ if (-not (Test-TcpPort -HostName '127.0.0.1' -Port 8181)) {
       'run',
       '--server',
       '--watch',
+      '--addr=localhost:8181',
+      '--authentication=tls',
+      '--min-tls-version=1.2',
+      "--tls-ca-cert-file=$opaCaPath",
+      "--tls-cert-file=$opaServerCertificatePath",
+      "--tls-private-key-file=$opaServerKeyPath",
       '.\opa\access.rego',
       '.\opa\access-data.json'
     ) `
@@ -137,12 +147,15 @@ if (-not (Test-TcpPort -HostName '127.0.0.1' -Port 8181)) {
 }
 
 try {
-  $grafanaPolicy = Invoke-RestMethod `
-    -Uri 'http://127.0.0.1:8181/v1/data/policy_config/grafana' `
-    -Method Get `
-    -TimeoutSec 5
+  $grafanaPolicyJson = & (Get-Command node.exe).Source (Join-Path $PSScriptRoot 'check-opa-mtls.mjs')
+
+  if ($LASTEXITCODE -ne 0) {
+    throw "OPA mTLS check failed with exit code $LASTEXITCODE."
+  }
+
+  $grafanaPolicy = $grafanaPolicyJson | ConvertFrom-Json
 } catch {
-  throw 'OPA is listening on port 8181 but its Grafana policy configuration cannot be read. Stop the manually started OPA process and run project.ps1 Start again.'
+  throw 'OPA is listening on port 8181 but its HTTPS/mTLS policy endpoint cannot be read. Stop the manually started OPA process and run project.ps1 Start again.'
 }
 
 if (-not $grafanaPolicy.result) {

@@ -19,7 +19,12 @@ import {
 } from '../audit/audit.service';
 import { VaultService } from '../integrations/vault.service';
 import { LdapService, LdapUserIdentity } from '../ldap/ldap.service';
+import {
+  ResourceService,
+  ResourceSummary,
+} from '../resources/resource.service';
 import { CreateLdapUserDto } from './dto/create-ldap-user.dto';
+import { UpdateLdapUserAccessDto } from './dto/update-ldap-user-access.dto';
 
 interface LdapManagementSecret {
   bindDn: string;
@@ -52,6 +57,13 @@ export interface LdapUserAdministrationSummary {
   groups: string[];
   role: 'admin' | 'user';
   canManageSystem: boolean;
+  postgresAccess: 'none' | 'read_only' | 'read_write';
+  resourceAccesses: ResourceAccessAssignment[];
+}
+
+export interface ResourceAccessAssignment {
+  resourceCode: string;
+  accessLevel: 'standard' | 'read_only' | 'read_write';
 }
 
 @Injectable()
@@ -64,6 +76,7 @@ export class UserAdministrationService {
     private readonly vaultService: VaultService,
     private readonly auditService: AuditService,
     private readonly accessSessionService: AccessSessionService,
+    private readonly resourceService: ResourceService,
   ) {}
 
   async list(): Promise<LdapUserAdministrationSummary[]> {
@@ -88,6 +101,12 @@ export class UserAdministrationService {
     context: AdministrationContext,
   ): Promise<LdapUserAdministrationSummary> {
     const username = input.username.trim().toLowerCase();
+    const firstName = input.firstName.trim();
+    const middleName = input.middleName?.trim();
+    const surname = input.surname.trim();
+    const displayName = [firstName, middleName, surname]
+      .filter((part): part is string => Boolean(part))
+      .join(' ');
     const correlationId = randomUUID();
 
     await this.recordAudit(
@@ -111,7 +130,11 @@ export class UserAdministrationService {
 
         const usersDn = this.configService.getOrThrow<string>('LDAP_USERS_DN');
         const userDn = `uid=${username},${usersDn}`;
-        const desiredGroups = this.getDesiredGroups(input);
+        const resources = await this.resourceService.listAll();
+        const desiredGroups = this.getDesiredGroups(
+          input.resourceAccesses,
+          resources,
+        );
         const addedMemberships: ManagedGroup[] = [];
 
         await client.add(userDn, {
@@ -122,9 +145,10 @@ export class UserAdministrationService {
             'inetOrgPerson',
           ],
           uid: username,
-          cn: input.displayName.trim(),
-          sn: input.surname.trim(),
-          displayName: input.displayName.trim(),
+          cn: displayName,
+          givenName: firstName,
+          sn: surname,
+          displayName,
         });
 
         try {
@@ -162,13 +186,15 @@ export class UserAdministrationService {
 
         return {
           username,
-          displayName: input.displayName.trim(),
-          surname: input.surname.trim(),
+          displayName,
+          surname,
           groups,
           role: groups.includes(this.getPrivilegedResourceGroup())
             ? 'admin'
             : 'user',
           canManageSystem: false,
+          postgresAccess: this.getPostgresAccess(groups),
+          resourceAccesses: this.getResourceAccesses(groups, resources),
         } satisfies LdapUserAdministrationSummary;
       });
 
@@ -196,6 +222,135 @@ export class UserAdministrationService {
         'Создание пользователя LDAP завершилось ошибкой',
       );
       throw this.toPublicError(error, 'Не удалось создать пользователя LDAP');
+    }
+  }
+
+  async updateAccess(
+    username: string,
+    input: UpdateLdapUserAccessDto,
+    context: AdministrationContext,
+  ): Promise<LdapUserAdministrationSummary> {
+    const normalizedUsername = username.trim().toLowerCase();
+    const correlationId = randomUUID();
+
+    try {
+      const updated = await this.withManagementClient(async (client) => {
+        const user = await this.findUser(client, normalizedUsername);
+
+        if (!user) {
+          throw new NotFoundException('Пользователь LDAP не найден');
+        }
+
+        const currentGroups = await this.findUserGroups(
+          client,
+          user.dn,
+          user.username,
+        );
+        const resources = await this.resourceService.listAll();
+        const desiredGroups = this.getDesiredGroups(
+          input.resourceAccesses,
+          resources,
+        );
+        const managedGroups = this.getManagedAccessGroups(resources);
+        const currentManagedGroups = new Map(
+          currentGroups
+            .filter((group) => managedGroups.has(group.name))
+            .map((group) => [group.name, group]),
+        );
+        const addedGroups: ManagedGroup[] = [];
+        const removedGroups: ManagedGroup[] = [];
+
+        try {
+          for (const groupName of desiredGroups) {
+            if (currentManagedGroups.has(groupName)) {
+              continue;
+            }
+
+            const group = await this.findGroup(client, groupName);
+            await this.changeMembership(
+              client,
+              group,
+              this.getMembershipValue(group, user.dn, user.username),
+              'add',
+            );
+            addedGroups.push(group);
+          }
+
+          for (const [groupName, group] of currentManagedGroups) {
+            if (desiredGroups.has(groupName)) {
+              continue;
+            }
+
+            await this.changeMembership(
+              client,
+              group,
+              this.getMembershipValue(group, user.dn, user.username),
+              'delete',
+            );
+            removedGroups.push(group);
+          }
+        } catch (error: unknown) {
+          for (const group of addedGroups.reverse()) {
+            await this.changeMembership(
+              client,
+              group,
+              this.getMembershipValue(group, user.dn, user.username),
+              'delete',
+            ).catch(() => undefined);
+          }
+
+          for (const group of removedGroups.reverse()) {
+            await this.changeMembership(
+              client,
+              group,
+              this.getMembershipValue(group, user.dn, user.username),
+              'add',
+            ).catch(() => undefined);
+          }
+
+          throw error;
+        }
+
+        await this.accessSessionService.closeUserSessions(normalizedUsername);
+
+        const preservedGroups = currentGroups
+          .map((group) => group.name)
+          .filter((groupName) => !managedGroups.has(groupName));
+        const groups = [
+          ...new Set([...preservedGroups, ...desiredGroups]),
+        ].sort();
+
+        return {
+          username: user.username,
+          displayName: user.displayName,
+          surname: user.surname,
+          groups,
+          role: groups.includes(this.getPrivilegedResourceGroup())
+            ? 'admin'
+            : 'user',
+          canManageSystem: groups.includes(this.getManagementGroup()),
+          postgresAccess: this.getPostgresAccess(groups),
+          resourceAccesses: this.getResourceAccesses(groups, resources),
+        } satisfies LdapUserAdministrationSummary;
+      });
+
+      await this.recordAuditBestEffort(
+        correlationId,
+        'LDAP_USER_ACCESS_UPDATED',
+        'SUCCESS',
+        'WARN',
+        'update_ldap_user_access',
+        normalizedUsername,
+        context,
+        `Права доступа пользователя изменены; группы: ${updated.groups.join(', ') || 'нет'}`,
+      );
+
+      return updated;
+    } catch (error: unknown) {
+      throw this.toPublicError(
+        error,
+        'Не удалось изменить права доступа пользователя LDAP',
+      );
     }
   }
 
@@ -314,6 +469,7 @@ export class UserAdministrationService {
   private async listWithClient(
     client: Client,
   ): Promise<LdapUserAdministrationSummary[]> {
+    const resources = await this.resourceService.listAll();
     const usersDn = this.configService.getOrThrow<string>('LDAP_USERS_DN');
     const { searchEntries } = await client.search(usersDn, {
       scope: 'sub',
@@ -354,6 +510,8 @@ export class UserAdministrationService {
             ? 'admin'
             : 'user',
           canManageSystem: memberships.includes(managementGroup),
+          postgresAccess: this.getPostgresAccess(memberships),
+          resourceAccesses: this.getResourceAccesses(memberships, resources),
         } satisfies LdapUserAdministrationSummary;
       })
       .sort((left, right) => left.username.localeCompare(right.username));
@@ -408,6 +566,26 @@ export class UserAdministrationService {
       attributes: ['cn', 'objectClass', 'member', 'uniqueMember', 'memberUid'],
       sizeLimit: 2,
     });
+
+    if (searchEntries.length === 0) {
+      const gidNumber = this.getAutomaticallyManagedGid(groupName);
+
+      if (gidNumber !== undefined) {
+        const groupDn = `cn=${groupName},${groupsDn}`;
+        await client.add(groupDn, {
+          objectClass: ['top', 'posixGroup'],
+          cn: groupName,
+          gidNumber: String(gidNumber),
+        });
+
+        return {
+          dn: groupDn,
+          name: groupName,
+          membershipAttribute: 'memberUid',
+          membershipValues: [],
+        };
+      }
+    }
 
     if (searchEntries.length !== 1) {
       throw new ServiceUnavailableException(
@@ -539,26 +717,156 @@ export class UserAdministrationService {
       : value.toLowerCase() === userDn.toLowerCase();
   }
 
-  private getDesiredGroups(input: CreateLdapUserDto): Set<string> {
+  private getDesiredGroups(
+    assignments: ResourceAccessAssignment[],
+    resources: ResourceSummary[],
+  ): Set<string> {
     const groups = new Set<string>();
+    const resourcesByCode = new Map(
+      resources.map((resource) => [resource.code, resource]),
+    );
 
-    if (input.employee !== false) {
-      groups.add(
-        this.configService.get<string>('LDAP_EMPLOYEE_GROUP', 'employees'),
-      );
-    }
+    for (const assignment of assignments) {
+      const resource = resourcesByCode.get(assignment.resourceCode);
 
-    if (input.grafanaUser === true) {
-      groups.add(
-        this.configService.get<string>('LDAP_GRAFANA_GROUP', 'grafana-users'),
-      );
-    }
+      if (!resource) {
+        throw new NotFoundException(
+          `Ресурс не найден: ${assignment.resourceCode}`,
+        );
+      }
 
-    if (input.administrator === true) {
-      groups.add(this.getPrivilegedResourceGroup());
+      if (!resource.active) {
+        throw new ConflictException(
+          `Нельзя назначить отключённый ресурс: ${resource.name}`,
+        );
+      }
+
+      if (resource.code === 'postgres-demo') {
+        if (assignment.accessLevel === 'read_only') {
+          groups.add(this.getPostgresReaderGroup());
+        } else if (assignment.accessLevel === 'read_write') {
+          groups.add(this.getPostgresEditorGroup());
+        } else {
+          throw new ConflictException(
+            'Для PostgreSQL необходимо выбрать уровень доступа',
+          );
+        }
+        continue;
+      }
+
+      if (assignment.accessLevel !== 'standard') {
+        throw new ConflictException(
+          `Ресурс ${resource.name} не поддерживает выбранный уровень доступа`,
+        );
+      }
+
+      groups.add(this.getResourceGroup(resource.code));
     }
 
     return groups;
+  }
+
+  private getManagedAccessGroups(resources: ResourceSummary[]): Set<string> {
+    return new Set([
+      ...resources
+        .filter((resource) => resource.code !== 'postgres-demo')
+        .map((resource) => this.getResourceGroup(resource.code)),
+      this.getPostgresReaderGroup(),
+      this.getPostgresEditorGroup(),
+    ]);
+  }
+
+  private getResourceAccesses(
+    groups: string[],
+    resources: ResourceSummary[],
+  ): ResourceAccessAssignment[] {
+    const assignments: ResourceAccessAssignment[] = [];
+
+    for (const resource of resources) {
+      if (resource.code === 'postgres-demo') {
+        const postgresAccess = this.getPostgresAccess(groups);
+        if (postgresAccess !== 'none') {
+          assignments.push({
+            resourceCode: resource.code,
+            accessLevel: postgresAccess,
+          });
+        }
+        continue;
+      }
+
+      if (groups.includes(this.getResourceGroup(resource.code))) {
+        assignments.push({
+          resourceCode: resource.code,
+          accessLevel: 'standard',
+        });
+      }
+    }
+
+    return assignments;
+  }
+
+  private getResourceGroup(resourceCode: string): string {
+    if (resourceCode === 'test-app') {
+      return this.configService.get<string>('LDAP_EMPLOYEE_GROUP', 'employees');
+    }
+
+    if (resourceCode === 'grafana') {
+      return this.configService.get<string>(
+        'LDAP_GRAFANA_GROUP',
+        'grafana-users',
+      );
+    }
+
+    if (resourceCode === 'admin-panel') {
+      return this.getPrivilegedResourceGroup();
+    }
+
+    return `resource-${resourceCode}-users`;
+  }
+
+  private getPostgresReaderGroup(): string {
+    return 'postgres-demo-readers';
+  }
+
+  private getPostgresEditorGroup(): string {
+    return 'postgres-demo-editors';
+  }
+
+  private getPostgresAccess(
+    groups: string[],
+  ): 'none' | 'read_only' | 'read_write' {
+    if (groups.includes(this.getPostgresEditorGroup())) {
+      return 'read_write';
+    }
+
+    if (groups.includes(this.getPostgresReaderGroup())) {
+      return 'read_only';
+    }
+
+    return 'none';
+  }
+
+  private getAutomaticallyManagedGid(groupName: string): number | undefined {
+    if (groupName === this.getPostgresReaderGroup()) {
+      return 24001;
+    }
+
+    if (groupName === this.getPostgresEditorGroup()) {
+      return 24002;
+    }
+
+    if (groupName.startsWith('resource-') && groupName.endsWith('-users')) {
+      let hash = 2166136261;
+
+      for (const character of groupName) {
+        hash ^= character.charCodeAt(0);
+        hash = Math.imul(hash, 16777619);
+      }
+
+      return 30000 + ((hash >>> 0) % 30000);
+    }
+
+    return undefined;
   }
 
   private getPrivilegedResourceGroup(): string {

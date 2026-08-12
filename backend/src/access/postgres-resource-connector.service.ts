@@ -33,6 +33,7 @@ export class PostgresResourceConnectorService {
   async createSession(
     resource: Resource,
     identityUsername: string,
+    identityGroups: string[],
     credentials: SensitiveCredential,
   ): Promise<PostgresSessionState> {
     if (resource.connectorType !== 'postgres_broker' || !resource.targetUrl) {
@@ -42,7 +43,7 @@ export class PostgresResourceConnectorService {
     }
 
     const target = this.parseTarget(resource.targetUrl);
-    const expected = this.expectedAccess(identityUsername);
+    const expected = this.expectedAccess(identityGroups);
 
     return credentials.withPlaintext(async (username, password) => {
       const client = new Client({
@@ -202,15 +203,15 @@ export class PostgresResourceConnectorService {
     }
   }
 
-  private expectedAccess(identityUsername: string): {
+  private expectedAccess(identityGroups: string[]): {
     databaseRole: string;
     accessMode: 'read_only' | 'read_write';
   } {
-    if (identityUsername === 'petrov') {
+    if (identityGroups.includes('postgres-demo-editors')) {
       return { databaseRole: 'pm_demo_editor', accessMode: 'read_write' };
     }
 
-    if (identityUsername === 'ivanov') {
+    if (identityGroups.includes('postgres-demo-readers')) {
       return { databaseRole: 'pm_demo_reader', accessMode: 'read_only' };
     }
 

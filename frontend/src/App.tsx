@@ -70,7 +70,7 @@ interface AuditLogSummary {
 interface CertificateRevocationSummary {
   serialNumber: string;
   commonName: string | null;
-  status: "ACTIVE" | "REVOKED" | "EXPIRED" | "NOT_YET_VALID";
+  status: "ACTIVE" | "SUSPENDED" | "REVOKED" | "EXPIRED" | "NOT_YET_VALID";
   validFrom: string;
   validTo: string;
   revokedAt: string | null;
@@ -99,6 +99,170 @@ interface LdapUserAdministrationSummary {
   groups: string[];
   role: "admin" | "user";
   canManageSystem: boolean;
+  postgresAccess: "none" | "read_only" | "read_write";
+  resourceAccesses: ResourceAccessAssignment[];
+}
+
+interface ResourceAccessAssignment {
+  resourceCode: string;
+  accessLevel: "standard" | "read_only" | "read_write";
+}
+
+function getUserAccessLabels(
+  user: LdapUserAdministrationSummary,
+  resources: ResourceAdministrationSummary[],
+): string[] {
+  const resourcesByCode = new Map(
+    resources.map((resource) => [resource.code, resource]),
+  );
+
+  return user.resourceAccesses.map((assignment) => {
+    const name =
+      resourcesByCode.get(assignment.resourceCode)?.name ??
+      assignment.resourceCode;
+    if (assignment.accessLevel === "read_only") {
+      return `${name}: просмотр`;
+    }
+    if (assignment.accessLevel === "read_write") {
+      return `${name}: просмотр и изменение`;
+    }
+    return name;
+  });
+}
+
+function describeUserAccess(
+  user: LdapUserAdministrationSummary,
+  resources: ResourceAdministrationSummary[],
+): string {
+  const labels = getUserAccessLabels(user, resources);
+  if (labels.length === 0) {
+    return "Нет доступа";
+  }
+
+  const visibleLabels = labels.slice(0, 2).join(", ");
+  return labels.length > 2 ? `${visibleLabels}, …` : visibleLabels;
+}
+
+interface ResourceAccessEditorProps {
+  resources: ResourceAdministrationSummary[];
+  value: ResourceAccessAssignment[];
+  onChange: (value: ResourceAccessAssignment[]) => void;
+  disabled?: boolean;
+}
+
+function ResourceAccessEditor({
+  resources,
+  value,
+  onChange,
+  disabled = false,
+}: ResourceAccessEditorProps) {
+  const assignedCodes = new Set(value.map((item) => item.resourceCode));
+  const availableResources = resources.filter(
+    (resource) => resource.active && !assignedCodes.has(resource.code),
+  );
+  const resourcesByCode = new Map(
+    resources.map((resource) => [resource.code, resource]),
+  );
+
+  function addResource(resourceCode: string): void {
+    if (!resourceCode || assignedCodes.has(resourceCode)) {
+      return;
+    }
+
+    onChange([
+      ...value,
+      {
+        resourceCode,
+        accessLevel:
+          resourceCode === "postgres-demo" ? "read_only" : "standard",
+      },
+    ]);
+  }
+
+  function removeResource(resourceCode: string): void {
+    onChange(value.filter((item) => item.resourceCode !== resourceCode));
+  }
+
+  function changeAccessLevel(
+    resourceCode: string,
+    accessLevel: ResourceAccessAssignment["accessLevel"],
+  ): void {
+    onChange(
+      value.map((item) =>
+        item.resourceCode === resourceCode ? { ...item, accessLevel } : item,
+      ),
+    );
+  }
+
+  return (
+    <div className="resource-access-editor">
+      <label className="resource-picker">
+        Добавить доступ к ресурсу
+        <select
+          value=""
+          disabled={disabled || availableResources.length === 0}
+          onChange={(event) => addResource(event.target.value)}
+        >
+          <option value="">
+            {availableResources.length === 0
+              ? "Все доступные ресурсы уже добавлены"
+              : "Выберите ресурс"}
+          </option>
+          {availableResources.map((resource) => (
+            <option key={resource.code} value={resource.code}>
+              {resource.name}
+            </option>
+          ))}
+        </select>
+      </label>
+
+      <div className="resource-access-list" aria-live="polite">
+        {value.map((assignment) => {
+          const resource = resourcesByCode.get(assignment.resourceCode);
+          return (
+            <div className="resource-access-item" key={assignment.resourceCode}>
+              <div className="resource-access-name">
+                <strong>{resource?.name ?? assignment.resourceCode}</strong>
+                {!resource?.active && <span>Ресурс отключён</span>}
+              </div>
+              {assignment.resourceCode === "postgres-demo" && (
+                <label>
+                  Уровень доступа
+                  <select
+                    value={assignment.accessLevel}
+                    disabled={disabled}
+                    onChange={(event) =>
+                      changeAccessLevel(
+                        assignment.resourceCode,
+                        event.target.value as "read_only" | "read_write",
+                      )
+                    }
+                  >
+                    <option value="read_only">Только просмотр</option>
+                    <option value="read_write">Просмотр и изменение</option>
+                  </select>
+                </label>
+              )}
+              <button
+                className="resource-remove"
+                type="button"
+                disabled={disabled}
+                aria-label={`Убрать доступ к ресурсу ${resource?.name ?? assignment.resourceCode}`}
+                onClick={() => removeResource(assignment.resourceCode)}
+              >
+                Убрать
+              </button>
+            </div>
+          );
+        })}
+        {value.length === 0 && (
+          <p className="resource-access-empty">
+            Доступ к ресурсам не назначен.
+          </p>
+        )}
+      </div>
+    </div>
+  );
 }
 
 function readErrorMessage(status: number, payload: ErrorResponse): string {
@@ -218,16 +382,26 @@ function App() {
   const [auditOffset, setAuditOffset] = useState(0);
   const [certificateError, setCertificateError] = useState<string>();
   const [certificateMessage, setCertificateMessage] = useState<string>();
+  const [certificateUsername, setCertificateUsername] = useState("");
+  const [certificateValidityDays, setCertificateValidityDays] = useState(365);
+  const [certificatePfxPassword, setCertificatePfxPassword] = useState("");
+  const [certificatePfxPasswordAgain, setCertificatePfxPasswordAgain] =
+    useState("");
   const [resourceAdminError, setResourceAdminError] = useState<string>();
   const [resourceAdminMessage, setResourceAdminMessage] = useState<string>();
   const [userAdminError, setUserAdminError] = useState<string>();
   const [userAdminMessage, setUserAdminMessage] = useState<string>();
   const [newUsername, setNewUsername] = useState("");
-  const [newUserDisplayName, setNewUserDisplayName] = useState("");
+  const [newUserFirstName, setNewUserFirstName] = useState("");
+  const [newUserMiddleName, setNewUserMiddleName] = useState("");
   const [newUserSurname, setNewUserSurname] = useState("");
-  const [newUserEmployee, setNewUserEmployee] = useState(true);
-  const [newUserGrafana, setNewUserGrafana] = useState(false);
-  const [newUserAdministrator, setNewUserAdministrator] = useState(false);
+  const [newUserResourceAccesses, setNewUserResourceAccesses] = useState<
+    ResourceAccessAssignment[]
+  >([]);
+  const [editingUsername, setEditingUsername] = useState<string>();
+  const [accessDetailsUsername, setAccessDetailsUsername] = useState<string>();
+  const [editingUserResourceAccesses, setEditingUserResourceAccesses] =
+    useState<ResourceAccessAssignment[]>([]);
   const [newResourceCode, setNewResourceCode] = useState("");
   const [newResourceName, setNewResourceName] = useState("");
   const [newResourceDescription, setNewResourceDescription] = useState("");
@@ -250,6 +424,9 @@ function App() {
     useState(false);
   const [isResourceActionLoading, setIsResourceActionLoading] = useState(false);
   const [isUserActionLoading, setIsUserActionLoading] = useState(false);
+  const accessDetailsUser = adminUsers.find(
+    (user) => user.username === accessDetailsUsername,
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -282,9 +459,8 @@ function App() {
         }
 
         if (!isAdminConsole) {
-          const activeSessions = await getJson<ActiveAccessSessionResponse[]>(
-            "/access/sessions",
-          );
+          const activeSessions =
+            await getJson<ActiveAccessSessionResponse[]>("/access/sessions");
           const restoredSession = activeSessions.find((session) =>
             availableResources.some(
               (resourceItem) => resourceItem.code === session.resource,
@@ -297,8 +473,7 @@ function App() {
 
           if (restoredSession) {
             const restoredResource = availableResources.find(
-              (resourceItem) =>
-                resourceItem.code === restoredSession.resource,
+              (resourceItem) => resourceItem.code === restoredSession.resource,
             );
             setResource(restoredSession.resource);
             setAction(restoredResource?.allowedAction ?? "open_session");
@@ -596,11 +771,10 @@ function App() {
         "/admin/users",
         {
           username: newUsername,
-          displayName: newUserDisplayName,
+          firstName: newUserFirstName,
+          middleName: newUserMiddleName.trim() || undefined,
           surname: newUserSurname,
-          employee: newUserEmployee,
-          grafanaUser: newUserGrafana,
-          administrator: newUserAdministrator,
+          resourceAccesses: newUserResourceAccesses,
         },
       );
 
@@ -608,11 +782,10 @@ function App() {
         `Пользователь ${created.username} создан. Теперь выпустите клиентский сертификат с CN=${created.username}.`,
       );
       setNewUsername("");
-      setNewUserDisplayName("");
+      setNewUserFirstName("");
+      setNewUserMiddleName("");
       setNewUserSurname("");
-      setNewUserEmployee(true);
-      setNewUserGrafana(false);
-      setNewUserAdministrator(false);
+      setNewUserResourceAccesses([]);
       await Promise.all([refreshAdminUsers(), refreshAudit()]);
     } catch (requestError: unknown) {
       setUserAdminError(
@@ -649,6 +822,51 @@ function App() {
         requestError instanceof Error
           ? requestError.message
           : "Не удалось удалить пользователя LDAP.",
+      );
+    } finally {
+      setIsUserActionLoading(false);
+    }
+  }
+
+  function startEditingUser(user: LdapUserAdministrationSummary): void {
+    setEditingUsername(user.username);
+    setEditingUserResourceAccesses(user.resourceAccesses);
+    setUserAdminError(undefined);
+    setUserAdminMessage(undefined);
+  }
+
+  function cancelEditingUser(): void {
+    setEditingUsername(undefined);
+  }
+
+  async function updateUserAccess(
+    event: FormEvent<HTMLFormElement>,
+  ): Promise<void> {
+    event.preventDefault();
+
+    if (!editingUsername) {
+      return;
+    }
+
+    setIsUserActionLoading(true);
+    setUserAdminError(undefined);
+    setUserAdminMessage(undefined);
+
+    try {
+      const updated = await patchJson<LdapUserAdministrationSummary>(
+        `/admin/users/${encodeURIComponent(editingUsername)}/access`,
+        {
+          resourceAccesses: editingUserResourceAccesses,
+        },
+      );
+      setUserAdminMessage(`Права пользователя ${updated.username} изменены.`);
+      setEditingUsername(undefined);
+      await Promise.all([refreshAdminUsers(), refreshAudit()]);
+    } catch (requestError: unknown) {
+      setUserAdminError(
+        requestError instanceof Error
+          ? requestError.message
+          : "Не удалось изменить права пользователя.",
       );
     } finally {
       setIsUserActionLoading(false);
@@ -803,8 +1021,113 @@ function App() {
     }
   }
 
+  async function issueCertificate(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setCertificateError(undefined);
+    setCertificateMessage(undefined);
+
+    if (!certificateUsername) {
+      setCertificateError("Выберите пользователя.");
+      return;
+    }
+
+    if (certificatePfxPassword.length < 12) {
+      setCertificateError("Пароль PFX должен содержать не менее 12 символов.");
+      return;
+    }
+
+    if (certificatePfxPassword !== certificatePfxPasswordAgain) {
+      setCertificateError("Пароли PFX не совпадают.");
+      return;
+    }
+
+    setIsCertificateActionLoading(true);
+
+    try {
+      const response = await fetch(
+        `${API_URL}/admin/client-certificates/issue`,
+        {
+          method: "POST",
+          credentials: "include",
+          cache: "no-store",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            username: certificateUsername,
+            pfxPassword: certificatePfxPassword,
+            validityDays: certificateValidityDays,
+          }),
+        },
+      );
+
+      if (!response.ok) {
+        const payload = (await response.json()) as ErrorResponse;
+        throw new HttpRequestError(
+          response.status,
+          readErrorMessage(response.status, payload),
+        );
+      }
+
+      const pfx = await response.blob();
+      const downloadUrl = URL.createObjectURL(pfx);
+      const link = document.createElement("a");
+      link.href = downloadUrl;
+      link.download = `${certificateUsername}.pfx`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(downloadUrl);
+
+      setCertificateMessage(
+        `Новый сертификат для ${certificateUsername} выпущен и загружен.`,
+      );
+      setCertificatePfxPassword("");
+      setCertificatePfxPasswordAgain("");
+      await Promise.all([refreshRevocations(), refreshAudit()]);
+    } catch (requestError: unknown) {
+      setCertificateError(
+        requestError instanceof Error
+          ? requestError.message
+          : "Не удалось выпустить клиентский сертификат.",
+      );
+    } finally {
+      setCertificatePfxPassword("");
+      setCertificatePfxPasswordAgain("");
+      setIsCertificateActionLoading(false);
+    }
+  }
+
+  async function suspendCertificate(serialNumber: string) {
+    setIsCertificateActionLoading(true);
+    setCertificateError(undefined);
+    setCertificateMessage(undefined);
+
+    try {
+      const result = await postJson<CertificateRevocationSummary>(
+        "/admin/client-certificates/suspend",
+        { serialNumber },
+      );
+
+      setCertificateMessage(
+        `Действие сертификата ${result.commonName ?? result.serialNumber} временно приостановлено.`,
+      );
+      await Promise.all([refreshRevocations(), refreshAudit()]);
+    } catch (requestError: unknown) {
+      setCertificateError(
+        requestError instanceof Error
+          ? requestError.message
+          : "Не удалось приостановить сертификат.",
+      );
+    } finally {
+      setIsCertificateActionLoading(false);
+    }
+  }
+
   async function revokeCertificate(serialNumber: string) {
-    if (!window.confirm("Отозвать выбранный клиентский сертификат?")) {
+    if (
+      !window.confirm(
+        "Окончательно отозвать сертификат? Восстановить его будет невозможно.",
+      )
+    ) {
       return;
     }
 
@@ -951,9 +1274,7 @@ function App() {
       setSessionSecondsRemaining(0);
       setError(undefined);
       setSessionActionError(undefined);
-      setSessionNotice(
-        "Сессия доступа завершена.",
-      );
+      setSessionNotice("Сессия доступа завершена.");
       await refreshAudit();
     } catch (closeError: unknown) {
       if (closeError instanceof HttpRequestError && closeError.status === 404) {
@@ -961,9 +1282,7 @@ function App() {
         setSessionSecondsRemaining(0);
         setError(undefined);
         setSessionActionError(undefined);
-        setSessionNotice(
-          "Сессия уже завершена.",
-        );
+        setSessionNotice("Сессия уже завершена.");
         await Promise.all([refreshResourceCatalog(), refreshAudit()]);
         return;
       }
@@ -1023,7 +1342,7 @@ function App() {
             </p>
           </div>
           <nav aria-label="Разделы администрирования">
-            <a href="#ldap-users">Пользователи LDAP</a>
+            <a href="#ldap-users">Пользователи</a>
             <a href="#resource-catalog">Каталог ресурсов</a>
             <a href="#certificate-revocations">Сертификаты</a>
             <a href="#audit-log">Журнал аудита</a>
@@ -1102,72 +1421,71 @@ function App() {
                 {isLoading ? "Открываем сессию…" : "Получить доступ"}
               </button>
             </form>
-
           </section>
 
           {hasRequestedAccess && (
-          <section className="panel result-panel" aria-live="polite">
-            <div className="panel-heading">
-              <div>
-                <p className="eyebrow">Результат</p>
-                <h2>Решение системы</h2>
+            <section className="panel result-panel" aria-live="polite">
+              <div className="panel-heading">
+                <div>
+                  <p className="eyebrow">Результат</p>
+                  <h2>Решение системы</h2>
+                </div>
+                <span className="step">02</span>
               </div>
-              <span className="step">02</span>
-            </div>
 
-            {isLoading && !result && !error && !sessionNotice && (
-              <div className="empty-state">
-                <p>Обработка запроса…</p>
-              </div>
-            )}
+              {isLoading && !result && !error && !sessionNotice && (
+                <div className="empty-state">
+                  <p>Обработка запроса…</p>
+                </div>
+              )}
 
-            {!result && !error && sessionNotice && (
-              <div className="message success-message">
-                <strong>Сессия завершена</strong>
-                <p>{sessionNotice}</p>
-              </div>
-            )}
-
-            {error && (
-              <div className="message error-message">
-                <strong>Доступ не получен</strong>
-                <p>{error}</p>
-              </div>
-            )}
-
-            {result && (
-              <div className="session-card">
+              {!result && !error && sessionNotice && (
                 <div className="message success-message">
-                  <strong>Сессия доступа готова</strong>
-                  <p>До завершения сессии: {sessionSecondsRemaining} сек.</p>
+                  <strong>Сессия завершена</strong>
+                  <p>{sessionNotice}</p>
                 </div>
-                {sessionActionError && (
-                  <div className="message error-message">
-                    <strong>Не удалось завершить сессию</strong>
-                    <p>{sessionActionError}</p>
-                  </div>
-                )}
-                <div className="session-actions">
-                  <button type="button" onClick={openResource}>
-                    Открыть ресурс
-                  </button>
-                  <button
-                    className="secondary"
-                    type="button"
-                    onClick={() => void closeSession()}
-                  >
-                    Завершить сессию
-                  </button>
-                </div>
-              </div>
-            )}
+              )}
 
-            {correlationId && (
-              <p className="correlation">
-                Correlation ID <code>{correlationId}</code>
-              </p>
-            )}
-          </section>
+              {error && (
+                <div className="message error-message">
+                  <strong>Доступ не получен</strong>
+                  <p>{error}</p>
+                </div>
+              )}
+
+              {result && (
+                <div className="session-card">
+                  <div className="message success-message">
+                    <strong>Сессия доступа готова</strong>
+                    <p>До завершения сессии: {sessionSecondsRemaining} сек.</p>
+                  </div>
+                  {sessionActionError && (
+                    <div className="message error-message">
+                      <strong>Не удалось завершить сессию</strong>
+                      <p>{sessionActionError}</p>
+                    </div>
+                  )}
+                  <div className="session-actions">
+                    <button type="button" onClick={openResource}>
+                      Открыть ресурс
+                    </button>
+                    <button
+                      className="secondary"
+                      type="button"
+                      onClick={() => void closeSession()}
+                    >
+                      Завершить сессию
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {correlationId && (
+                <p className="correlation">
+                  Correlation ID <code>{correlationId}</code>
+                </p>
+              )}
+            </section>
           )}
         </div>
       )}
@@ -1177,7 +1495,7 @@ function App() {
           <div className="audit-heading">
             <div>
               <p className="eyebrow">Только для администратора</p>
-              <h2>Пользователи LDAP</h2>
+              <h2>Пользователи</h2>
             </div>
             <button
               className="secondary"
@@ -1197,84 +1515,117 @@ function App() {
           </p>
 
           <form className="user-form" onSubmit={createUser}>
-            <label>
-              Имя пользователя
-              <input
-                type="text"
-                value={newUsername}
-                onChange={(event) => setNewUsername(event.target.value)}
-                pattern="[a-z][a-z0-9._-]{2,63}"
-                minLength={3}
-                maxLength={64}
-                placeholder="sidorov"
-                required
-              />
-            </label>
-            <label>
-              Отображаемое имя
-              <input
-                type="text"
-                value={newUserDisplayName}
-                onChange={(event) => setNewUserDisplayName(event.target.value)}
-                minLength={2}
-                maxLength={255}
-                placeholder="Semen Sidorov"
-                required
-              />
-            </label>
-            <label>
-              Фамилия
-              <input
-                type="text"
-                value={newUserSurname}
-                onChange={(event) => setNewUserSurname(event.target.value)}
-                minLength={1}
-                maxLength={128}
-                placeholder="Sidorov"
-                required
-              />
-            </label>
-            <div className="user-group-options">
-              <label className="checkbox-field">
+            <fieldset className="user-identity-fields">
+              <legend>Данные пользователя</legend>
+              <label>
+                Пользователь
                 <input
-                  type="checkbox"
-                  checked={newUserEmployee}
-                  onChange={(event) => setNewUserEmployee(event.target.checked)}
+                  type="text"
+                  value={newUsername}
+                  onChange={(event) => setNewUsername(event.target.value)}
+                  pattern="[A-Za-z0-9]+"
+                  title="Только латинские буквы и цифры"
+                  minLength={1}
+                  maxLength={64}
+                  placeholder="sidorov01"
+                  autoComplete="off"
+                  required
                 />
-                employees
               </label>
-              <label className="checkbox-field">
+              <label>
+                Фамилия
                 <input
-                  type="checkbox"
-                  checked={newUserGrafana}
-                  onChange={(event) => setNewUserGrafana(event.target.checked)}
+                  type="text"
+                  value={newUserSurname}
+                  onChange={(event) => setNewUserSurname(event.target.value)}
+                  pattern="[A-Za-zА-Яа-яЁё]+"
+                  title="Только кириллические или латинские буквы"
+                  minLength={1}
+                  maxLength={128}
+                  placeholder="Сидоров"
+                  required
                 />
-                grafana-users
               </label>
-              <label className="checkbox-field">
+              <label>
+                Имя
                 <input
-                  type="checkbox"
-                  checked={newUserAdministrator}
-                  onChange={(event) =>
-                    setNewUserAdministrator(event.target.checked)
-                  }
+                  type="text"
+                  value={newUserFirstName}
+                  onChange={(event) => setNewUserFirstName(event.target.value)}
+                  pattern="[A-Za-zА-Яа-яЁё]+"
+                  title="Только кириллические или латинские буквы"
+                  minLength={1}
+                  maxLength={128}
+                  placeholder="Семён"
+                  required
                 />
-                Привилегированный пользователь ресурсов
-                (privileged-resource-users)
               </label>
-            </div>
+              <label>
+                Отчество (необязательно)
+                <input
+                  type="text"
+                  value={newUserMiddleName}
+                  onChange={(event) => setNewUserMiddleName(event.target.value)}
+                  pattern="[A-Za-zА-Яа-яЁё]+"
+                  title="Только кириллические или латинские буквы"
+                  minLength={1}
+                  maxLength={128}
+                  placeholder="Сергеевич"
+                />
+              </label>
+            </fieldset>
+
+            <fieldset className="user-resource-fields">
+              <legend>Доступ к ресурсам</legend>
+              <ResourceAccessEditor
+                resources={adminResources}
+                value={newUserResourceAccesses}
+                onChange={setNewUserResourceAccesses}
+                disabled={isUserActionLoading}
+              />
+            </fieldset>
+
             <button
+              className="user-submit"
               type="submit"
               disabled={
                 isUserActionLoading ||
                 !newUsername ||
-                !newUserDisplayName ||
+                !newUserFirstName ||
                 !newUserSurname
               }
             >
               {isUserActionLoading ? "Выполняется…" : "Добавить пользователя"}
             </button>
           </form>
+
+          {editingUsername && (
+            <form className="user-access-form" onSubmit={updateUserAccess}>
+              <div className="user-access-heading">
+                <p className="eyebrow">Изменение прав доступа</p>
+                <strong>{editingUsername}</strong>
+              </div>
+              <ResourceAccessEditor
+                resources={adminResources}
+                value={editingUserResourceAccesses}
+                onChange={setEditingUserResourceAccesses}
+                disabled={isUserActionLoading}
+              />
+              <div className="table-action-group">
+                <button type="submit" disabled={isUserActionLoading}>
+                  Сохранить права
+                </button>
+                <button
+                  className="secondary"
+                  type="button"
+                  disabled={isUserActionLoading}
+                  onClick={cancelEditingUser}
+                >
+                  Отмена
+                </button>
+              </div>
+            </form>
+          )}
 
           {userAdminError && (
             <p className="certificate-feedback error-text">{userAdminError}</p>
@@ -1285,14 +1636,21 @@ function App() {
             </p>
           )}
 
-          <div className="audit-table-wrap">
-            <table>
+          <div className="user-table-wrap">
+            <table className="user-table">
+              <colgroup>
+                <col className="user-column-username" />
+                <col className="user-column-name" />
+                <col className="user-column-role" />
+                <col className="user-column-access" />
+                <col className="user-column-actions" />
+              </colgroup>
               <thead>
                 <tr>
                   <th>Пользователь</th>
                   <th>Имя</th>
                   <th>Роль</th>
-                  <th>Группы</th>
+                  <th>Права доступа</th>
                   <th>Действие</th>
                 </tr>
               </thead>
@@ -1318,31 +1676,105 @@ function App() {
                             : "USER"}
                       </span>
                     </td>
-                    <td>{user.groups.join(", ") || "—"}</td>
                     <td>
-                      <button
-                        className="danger table-action"
-                        type="button"
-                        disabled={
-                          isUserActionLoading ||
-                          user.username === identity.username
-                        }
-                        onClick={() => void removeUser(user.username)}
-                      >
-                        Удалить
-                      </button>
+                      <div className="user-access-summary">
+                        <span
+                          title={getUserAccessLabels(user, adminResources).join(
+                            ", ",
+                          )}
+                        >
+                          {describeUserAccess(user, adminResources)}
+                        </span>
+                        <button
+                          className="secondary table-action access-details-button"
+                          type="button"
+                          onClick={() =>
+                            setAccessDetailsUsername(user.username)
+                          }
+                        >
+                          Показать все права
+                        </button>
+                      </div>
+                    </td>
+                    <td>
+                      <div className="table-action-group">
+                        <button
+                          className="secondary table-action"
+                          type="button"
+                          disabled={isUserActionLoading}
+                          onClick={() => startEditingUser(user)}
+                        >
+                          Изменить
+                        </button>
+                        <button
+                          className="danger table-action"
+                          type="button"
+                          disabled={
+                            isUserActionLoading ||
+                            user.username === identity.username
+                          }
+                          onClick={() => void removeUser(user.username)}
+                        >
+                          Удалить
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
                 {adminUsers.length === 0 && (
                   <tr>
-                    <td colSpan={5}>Пользователи LDAP не найдены.</td>
+                    <td colSpan={5}>Пользователи не найдены.</td>
                   </tr>
                 )}
               </tbody>
             </table>
           </div>
         </section>
+      )}
+
+      {accessDetailsUser && (
+        <div className="modal-backdrop" role="presentation">
+          <section
+            className="access-details-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="access-details-title"
+          >
+            <div className="access-details-heading">
+              <div>
+                <p className="eyebrow">Назначенные ресурсы</p>
+                <h2 id="access-details-title">
+                  Права пользователя {accessDetailsUser.username}
+                </h2>
+              </div>
+              <button
+                className="secondary modal-close"
+                type="button"
+                aria-label="Закрыть список прав"
+                onClick={() => setAccessDetailsUsername(undefined)}
+              >
+                Закрыть
+              </button>
+            </div>
+            <div className="access-details-list">
+              {getUserAccessLabels(accessDetailsUser, adminResources).map(
+                (label, index) => (
+                  <div
+                    className="access-details-item"
+                    key={accessDetailsUser.resourceAccesses[index].resourceCode}
+                  >
+                    {label}
+                  </div>
+                ),
+              )}
+              {accessDetailsUser.resourceAccesses.length === 0 && (
+                <p className="resource-access-empty">
+                  Доступ к ресурсам не назначен.
+                </p>
+              )}
+            </div>
+          </section>
+        </div>
       )}
 
       {isAdminConsole && identity?.canManageSystem && (
@@ -1579,10 +2011,79 @@ function App() {
           </div>
 
           <p className="admin-description">
-            Backend автоматически определяет выпущенные клиентские сертификаты,
-            их владельцев и срок действия. Выбор файла и ввод причины не
-            требуются. Отзыв немедленно блокирует только выбранный сертификат.
+            Окончательно отозванный сертификат восстановить нельзя. Временную
+            приостановку можно отменить после возвращения сотрудника.
           </p>
+
+          <form className="admin-form" onSubmit={issueCertificate}>
+            <label>
+              Пользователь
+              <select
+                value={certificateUsername}
+                onChange={(event) => setCertificateUsername(event.target.value)}
+                disabled={isCertificateActionLoading}
+                required
+              >
+                <option value="">Выберите пользователя</option>
+                {adminUsers.map((user) => (
+                  <option key={user.username} value={user.username}>
+                    {user.displayName} ({user.username})
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Срок действия, дней
+              <input
+                type="number"
+                min={30}
+                max={825}
+                value={certificateValidityDays}
+                onChange={(event) =>
+                  setCertificateValidityDays(Number(event.target.value))
+                }
+                disabled={isCertificateActionLoading}
+                required
+              />
+            </label>
+            <label>
+              Пароль файла PFX
+              <input
+                type="password"
+                minLength={12}
+                maxLength={128}
+                autoComplete="new-password"
+                value={certificatePfxPassword}
+                onChange={(event) =>
+                  setCertificatePfxPassword(event.target.value)
+                }
+                disabled={isCertificateActionLoading}
+                required
+              />
+            </label>
+            <label>
+              Повторите пароль PFX
+              <input
+                type="password"
+                minLength={12}
+                maxLength={128}
+                autoComplete="new-password"
+                value={certificatePfxPasswordAgain}
+                onChange={(event) =>
+                  setCertificatePfxPasswordAgain(event.target.value)
+                }
+                disabled={isCertificateActionLoading}
+                required
+              />
+            </label>
+            <button
+              className="secondary"
+              type="submit"
+              disabled={isCertificateActionLoading}
+            >
+              Выпустить новый сертификат
+            </button>
+          </form>
 
           {certificateError && (
             <p className="certificate-feedback error-text">
@@ -1619,6 +2120,7 @@ function App() {
                       <span
                         className={`result-tag ${
                           record.status === "REVOKED" ||
+                          record.status === "SUSPENDED" ||
                           record.status === "EXPIRED"
                             ? "result-DENY"
                             : "result-SUCCESS"
@@ -1629,7 +2131,7 @@ function App() {
                     </td>
                     <td>{new Date(record.validTo).toLocaleString("ru-RU")}</td>
                     <td>
-                      {record.status === "REVOKED" ? (
+                      {record.status === "SUSPENDED" ? (
                         <button
                           className="secondary table-action"
                           type="button"
@@ -1641,19 +2143,34 @@ function App() {
                           Восстановить
                         </button>
                       ) : record.status === "ACTIVE" ? (
-                        <button
-                          className="danger table-action"
-                          type="button"
-                          disabled={
-                            isCertificateActionLoading ||
-                            record.commonName === identity.username
-                          }
-                          onClick={() =>
-                            void revokeCertificate(record.serialNumber)
-                          }
-                        >
-                          Отозвать
-                        </button>
+                        <div className="table-action-group">
+                          <button
+                            className="secondary table-action"
+                            type="button"
+                            disabled={
+                              isCertificateActionLoading ||
+                              record.commonName === identity.username
+                            }
+                            onClick={() =>
+                              void suspendCertificate(record.serialNumber)
+                            }
+                          >
+                            Приостановить
+                          </button>
+                          <button
+                            className="danger table-action"
+                            type="button"
+                            disabled={
+                              isCertificateActionLoading ||
+                              record.commonName === identity.username
+                            }
+                            onClick={() =>
+                              void revokeCertificate(record.serialNumber)
+                            }
+                          >
+                            Отозвать
+                          </button>
+                        </div>
                       ) : (
                         "—"
                       )}
@@ -1830,7 +2347,6 @@ function App() {
           </div>
         </section>
       )}
-
     </main>
   );
 }

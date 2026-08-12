@@ -12,12 +12,24 @@ test_admin_can_open_admin_panel_session if {
     }
 }
 
-test_admin_can_open_registered_resource_session if {
+test_user_with_resource_group_can_open_registered_resource_session if {
     allow with input as {
         "user": {
             "username": "ivanov",
-            "role": "admin",
-            "groups": ["employees", "privileged-resource-users"],
+            "role": "user",
+            "groups": ["resource-new-resource-users"],
+        },
+        "resource": "new-resource",
+        "action": "open_session",
+    }
+}
+
+test_user_without_resource_group_cannot_open_registered_resource_session if {
+    not allow with input as {
+        "user": {
+            "username": "petrov",
+            "role": "user",
+            "groups": ["employees"],
         },
         "resource": "new-resource",
         "action": "open_session",
@@ -140,18 +152,18 @@ test_admin_without_grafana_group_is_denied if {
     }
 }
 
-test_petrov_can_open_postgres_demo_during_allowed_time if {
+test_postgres_editor_can_open_postgres_demo_during_allowed_time if {
     allow with input as {
-        "user": {"username": "petrov", "role": "user", "groups": ["employees"]},
+        "user": {"username": "petrov", "role": "user", "groups": ["postgres-demo-editors"]},
         "resource": "postgres-demo",
         "action": "open_session",
         "request": {"ip_address": "127.0.0.1", "requested_at": "2026-08-11T10:00:00Z"},
     }
 }
 
-test_ivanov_can_open_postgres_demo_during_allowed_time if {
+test_postgres_reader_can_open_postgres_demo_during_allowed_time if {
     allow with input as {
-        "user": {"username": "ivanov", "role": "admin", "groups": ["privileged-resource-users"]},
+        "user": {"username": "ivanov", "role": "admin", "groups": ["postgres-demo-readers"]},
         "resource": "postgres-demo",
         "action": "open_session",
         "request": {"ip_address": "192.168.56.1", "requested_at": "2026-08-11T10:00:00Z"},
@@ -169,7 +181,7 @@ test_other_user_cannot_open_postgres_demo if {
 
 test_postgres_demo_is_denied_outside_allowed_time if {
     not allow with input as {
-        "user": {"username": "petrov", "role": "user", "groups": ["employees"]},
+        "user": {"username": "petrov", "role": "user", "groups": ["postgres-demo-editors"]},
         "resource": "postgres-demo",
         "action": "open_session",
         "request": {"ip_address": "127.0.0.1", "requested_at": "2026-08-11T21:30:00Z"},

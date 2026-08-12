@@ -7,6 +7,7 @@ import {
   Get,
   Ip,
   Param,
+  Patch,
   Post,
   UseGuards,
 } from '@nestjs/common';
@@ -15,6 +16,7 @@ import { ClientCertificateGuard } from '../auth/client-certificate.guard';
 import { ClientIdentity } from '../auth/client-identity.decorator';
 import { LdapService, LdapUserIdentity } from '../ldap/ldap.service';
 import { CreateLdapUserDto } from './dto/create-ldap-user.dto';
+import { UpdateLdapUserAccessDto } from './dto/update-ldap-user-access.dto';
 import { UserAdministrationService } from './user-administration.service';
 
 @Controller('admin/users')
@@ -62,6 +64,25 @@ export class UserAdministrationController {
     }
 
     await this.administrationService.remove(username, {
+      actor,
+      ipAddress,
+    });
+  }
+
+  @Patch(':username/access')
+  async updateAccess(
+    @ClientIdentity() clientIdentity: string,
+    @Ip() ipAddress: string,
+    @Param('username') username: string,
+    @Body() input: UpdateLdapUserAccessDto,
+  ) {
+    if (!/^[a-z][a-z0-9._-]{2,63}$/.test(username)) {
+      throw new BadRequestException('Некорректное имя пользователя');
+    }
+
+    const actor = await this.requireAdministrator(clientIdentity);
+
+    return this.administrationService.updateAccess(username, input, {
       actor,
       ipAddress,
     });

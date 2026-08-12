@@ -110,6 +110,9 @@ if (Test-Path -LiteralPath $environmentPath -PathType Leaf) {
     'LDAP_CA_PATH',
     'LDAP_TLS_SERVER_NAME',
     'OPA_URL',
+    'OPA_CA_PATH',
+    'OPA_CLIENT_CERT_PATH',
+    'OPA_CLIENT_KEY_PATH',
     'VAULT_ADDR',
     'VAULT_ROLE_ID',
     'VAULT_SECRET_ID',
@@ -134,7 +137,7 @@ if (Test-Path -LiteralPath $environmentPath -PathType Leaf) {
     }
   }
 
-  foreach ($pathSettingName in @('HTTPS_KEY_PATH', 'HTTPS_CERT_PATH', 'HTTPS_CA_PATH', 'LDAP_CA_PATH', 'VAULT_CA_PATH', 'ACCESS_TARGET_CA_PATH', 'ACCESS_TARGET_CLIENT_CERT_PATH', 'ACCESS_TARGET_CLIENT_KEY_PATH')) {
+  foreach ($pathSettingName in @('HTTPS_KEY_PATH', 'HTTPS_CERT_PATH', 'HTTPS_CA_PATH', 'LDAP_CA_PATH', 'OPA_CA_PATH', 'OPA_CLIENT_CERT_PATH', 'OPA_CLIENT_KEY_PATH', 'VAULT_CA_PATH', 'ACCESS_TARGET_CA_PATH', 'ACCESS_TARGET_CLIENT_CERT_PATH', 'ACCESS_TARGET_CLIENT_KEY_PATH')) {
     if ($settings.ContainsKey($pathSettingName) -and $settings[$pathSettingName]) {
       $resolvedPath = Resolve-BackendPath -Path $settings[$pathSettingName]
       Require-File -Path $resolvedPath -Description "File referenced by $pathSettingName"

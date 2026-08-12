@@ -344,7 +344,7 @@ describe('AccessService', () => {
     ldapService.findIdentity.mockResolvedValue({
       username: 'petrov',
       displayName: 'Petr Petrov',
-      groups: ['employees'],
+      groups: ['employees', 'postgres-demo-editors'],
       role: 'user',
     });
     opaService.isAllowed.mockResolvedValue(true);
@@ -383,6 +383,7 @@ describe('AccessService', () => {
     expect(postgresResourceConnectorService.createSession).toHaveBeenCalledWith(
       expect.objectContaining({ code: 'postgres-demo' }),
       'petrov',
+      ['employees', 'postgres-demo-editors'],
       expect.any(Object),
     );
     expect(webResourceConnectorService.createSession).not.toHaveBeenCalled();

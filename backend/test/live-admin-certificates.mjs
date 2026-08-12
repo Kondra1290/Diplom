@@ -64,19 +64,14 @@ function assert(condition, message) {
   }
 }
 
-const petrovSerialNumber = new X509Certificate(
-  certificates.petrov.cert,
-).serialNumber;
-const administratorSerialNumber = new X509Certificate(
-  certificates.admin1.cert,
-).serialNumber;
-let petrovWasRevoked = false;
+const petrovSerialNumber = new X509Certificate(certificates.petrov.cert)
+  .serialNumber;
+const administratorSerialNumber = new X509Certificate(certificates.admin1.cert)
+  .serialNumber;
+let petrovWasSuspended = false;
 
 try {
-  const userList = await request(
-    'petrov',
-    '/admin/client-certificates',
-  );
+  const userList = await request('petrov', '/admin/client-certificates');
   assert(
     userList.status === 403,
     `Ordinary user received HTTP ${userList.status} instead of 403`,
@@ -95,17 +90,17 @@ try {
     `Administrator self-revocation returned HTTP ${selfRevoke.status}`,
   );
 
-  const revoke = await request(
+  const suspend = await request(
     'admin1',
-    '/admin/client-certificates/revoke',
+    '/admin/client-certificates/suspend',
     'POST',
     {
       serialNumber: petrovSerialNumber,
     },
   );
-  assert(revoke.status === 201, `Revoke returned HTTP ${revoke.status}`);
-  assert(revoke.data.status === 'REVOKED', 'Certificate is not revoked');
-  petrovWasRevoked = true;
+  assert(suspend.status === 201, `Suspend returned HTTP ${suspend.status}`);
+  assert(suspend.data.status === 'SUSPENDED', 'Certificate is not suspended');
+  petrovWasSuspended = true;
 
   const rejectedIdentity = await request('petrov', '/ldap/me');
   assert(
@@ -118,12 +113,12 @@ try {
     '/admin/client-certificates/restore',
     'POST',
     {
-      serialNumber: revoke.data.serialNumber,
+      serialNumber: suspend.data.serialNumber,
     },
   );
   assert(restore.status === 201, `Restore returned HTTP ${restore.status}`);
   assert(restore.data.status === 'ACTIVE', 'Certificate is still revoked');
-  petrovWasRevoked = false;
+  petrovWasSuspended = false;
 
   const restoredIdentity = await request('petrov', '/ldap/me');
   assert(
@@ -136,9 +131,9 @@ try {
   assert(audit.status === 200, `Audit returned HTTP ${audit.status}`);
   assert(
     audit.data.some(
-      (event) => event.eventType === 'CLIENT_CERTIFICATE_REVOKED',
+      (event) => event.eventType === 'CLIENT_CERTIFICATE_SUSPENDED',
     ),
-    'Certificate revocation audit event is missing',
+    'Certificate suspension audit event is missing',
   );
   assert(
     audit.data.some(
@@ -155,7 +150,7 @@ try {
         revokedCertificateStatus: rejectedIdentity.status,
         restoredCertificateStatus: restoredIdentity.status,
         auditEvents: [
-          'CLIENT_CERTIFICATE_REVOKED',
+          'CLIENT_CERTIFICATE_SUSPENDED',
           'CLIENT_CERTIFICATE_RESTORED',
         ],
         finalCertificateStatus: 'restored',
@@ -165,25 +160,20 @@ try {
     ),
   );
 } finally {
-  if (petrovWasRevoked) {
+  if (petrovWasSuspended) {
     const revocations = await request(
       'admin1',
       '/admin/client-certificates',
     ).catch(() => null);
     const petrov = revocations?.data?.find(
       (record) =>
-        record.commonName === 'petrov' && record.status === 'REVOKED',
+        record.commonName === 'petrov' && record.status === 'SUSPENDED',
     );
 
     if (petrov) {
-      await request(
-        'admin1',
-        '/admin/client-certificates/restore',
-        'POST',
-        {
-          serialNumber: petrov.serialNumber,
-        },
-      ).catch(() => undefined);
+      await request('admin1', '/admin/client-certificates/restore', 'POST', {
+        serialNumber: petrov.serialNumber,
+      }).catch(() => undefined);
     }
   }
 }

@@ -6,8 +6,10 @@ import {
   Get,
   Ip,
   Post,
+  Res,
   UseGuards,
 } from '@nestjs/common';
+import type { Response } from 'express';
 
 import { ClientCertificateGuard } from '../auth/client-certificate.guard';
 import {
@@ -17,6 +19,7 @@ import {
 import { normalizeCertificateSerialNumber } from '../auth/certificate-revocation.service';
 import { LdapService, LdapUserIdentity } from '../ldap/ldap.service';
 import { CertificateAdministrationService } from './certificate-administration.service';
+import { IssueClientCertificateDto } from './dto/issue-client-certificate.dto';
 import { RestoreClientCertificateDto } from './dto/restore-client-certificate.dto';
 import { RevokeClientCertificateDto } from './dto/revoke-client-certificate.dto';
 
@@ -66,6 +69,30 @@ export class CertificateAdministrationController {
     });
   }
 
+  @Post('suspend')
+  async suspend(
+    @ClientIdentity() clientIdentity: string,
+    @ClientCertificateSerialNumber() currentSerialNumber: string,
+    @Ip() ipAddress: string,
+    @Body() body: RevokeClientCertificateDto,
+  ) {
+    const actor = await this.requireAdministrator(clientIdentity);
+    const serialNumber = normalizeCertificateSerialNumber(body.serialNumber);
+
+    if (
+      serialNumber === normalizeCertificateSerialNumber(currentSerialNumber)
+    ) {
+      throw new BadRequestException(
+        'Нельзя приостановить сертификат текущей административной сессии',
+      );
+    }
+
+    return this.administrationService.suspend(serialNumber, {
+      actor,
+      ipAddress,
+    });
+  }
+
   @Post('restore')
   async restore(
     @ClientIdentity() clientIdentity: string,
@@ -78,6 +105,39 @@ export class CertificateAdministrationController {
       actor,
       ipAddress,
     });
+  }
+
+  @Post('issue')
+  async issue(
+    @ClientIdentity() clientIdentity: string,
+    @Ip() ipAddress: string,
+    @Body() body: IssueClientCertificateDto,
+    @Res() response: Response,
+  ): Promise<void> {
+    const actor = await this.requireAdministrator(clientIdentity);
+    const username = body.username.trim().toLowerCase();
+
+    await this.ldapService.findIdentity(username);
+
+    try {
+      const issued = await this.administrationService.issue(
+        username,
+        body.pfxPassword,
+        body.validityDays,
+        { actor, ipAddress },
+      );
+
+      response.setHeader('Content-Type', 'application/x-pkcs12');
+      response.setHeader(
+        'Content-Disposition',
+        `attachment; filename="${issued.filename}"`,
+      );
+      response.setHeader('X-Certificate-Serial-Number', issued.serialNumber);
+      response.setHeader('Cache-Control', 'no-store');
+      response.send(issued.pfx);
+    } finally {
+      body.pfxPassword = '';
+    }
   }
 
   private async requireAdministrator(

@@ -8,6 +8,7 @@ import { OpaAccessInput, OpaService } from '../integrations/opa.service';
 import { createPolicyRequestContext } from '../integrations/policy-request-context';
 import { CredentialSecret, VaultService } from '../integrations/vault.service';
 import { LdapService, LdapUserIdentity } from '../ldap/ldap.service';
+import { Resource } from '../resources/resource.entity';
 import { ResourceService } from '../resources/resource.service';
 import { AccessRequestService } from './access-request.service';
 import {
@@ -223,10 +224,7 @@ export class AccessService {
     let targetSession: TargetSessionState | undefined;
 
     try {
-      const vaultPath =
-        resource.connectorType === 'postgres_broker'
-          ? `${resource.vaultPath}/${identity.username}`
-          : resource.vaultPath;
+      const vaultPath = this.resolveVaultPath(resource, identity);
       rawSecret = await this.vaultService.readSecret<CredentialSecret>(
         vaultPath,
         resource.vaultMount,
@@ -269,6 +267,7 @@ export class AccessService {
             await this.postgresResourceConnectorService.createSession(
               resource,
               identity.username,
+              identity.groups,
               credentials,
             );
         } else if (resource.connectorType === 'grafana_basic_proxy') {
@@ -349,6 +348,27 @@ export class AccessService {
       credentials?.dispose();
       await disposeTargetSessionState(targetSession);
     }
+  }
+
+  private resolveVaultPath(
+    resource: Resource,
+    identity: LdapUserIdentity,
+  ): string {
+    if (resource.connectorType !== 'postgres_broker') {
+      return resource.vaultPath;
+    }
+
+    if (identity.groups.includes('postgres-demo-editors')) {
+      return `${resource.vaultPath}/petrov`;
+    }
+
+    if (identity.groups.includes('postgres-demo-readers')) {
+      return `${resource.vaultPath}/ivanov`;
+    }
+
+    throw new ForbiddenException(
+      'Для пользователя не назначена роль PostgreSQL',
+    );
   }
 
   async getSessionContent(

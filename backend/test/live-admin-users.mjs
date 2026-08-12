@@ -95,20 +95,27 @@ try {
     `Ordinary user received HTTP ${deniedList.status} instead of 403`,
   );
 
-  const initialList = await request(systemAdministratorUsername, '/admin/users');
+  const initialList = await request(
+    systemAdministratorUsername,
+    '/admin/users',
+  );
   assert(
     initialList.status === 200,
     `Administrator user list returned HTTP ${initialList.status}: ${JSON.stringify(initialList.data)}`,
   );
 
-  const create = await request(systemAdministratorUsername, '/admin/users', 'POST', {
-    username: temporaryUsername,
-    displayName: 'Temporary Security Test User',
-    surname: 'Test',
-    employee: true,
-    grafanaUser: false,
-    administrator: false,
-  });
+  const create = await request(
+    systemAdministratorUsername,
+    '/admin/users',
+    'POST',
+    {
+      username: temporaryUsername,
+      firstName: 'Temporary',
+      middleName: 'Security',
+      surname: 'Test',
+      resourceAccesses: [{ resourceCode: 'test-app', accessLevel: 'standard' }],
+    },
+  );
   assert(
     create.status === 201,
     `LDAP user creation returned HTTP ${create.status}: ${JSON.stringify(create.data)}`,
@@ -123,11 +130,44 @@ try {
     'Created LDAP user is missing the employees group',
   );
   assert(
+    create.data?.resourceAccesses?.some(
+      (assignment) => assignment.resourceCode === 'test-app',
+    ),
+    'Created LDAP user is missing the test-app assignment',
+  );
+  assert(
     !Object.hasOwn(create.data ?? {}, 'password'),
     'LDAP user administration response exposed a password',
   );
 
-  const afterCreate = await request(systemAdministratorUsername, '/admin/users');
+  const updateAccess = await request(
+    systemAdministratorUsername,
+    `/admin/users/${encodeURIComponent(temporaryUsername)}/access`,
+    'PATCH',
+    {
+      resourceAccesses: [
+        { resourceCode: 'grafana', accessLevel: 'standard' },
+        { resourceCode: 'postgres-demo', accessLevel: 'read_only' },
+      ],
+    },
+  );
+  assert(
+    updateAccess.status === 200 &&
+      updateAccess.data?.groups?.includes('grafana-users') &&
+      updateAccess.data?.postgresAccess === 'read_only' &&
+      updateAccess.data?.resourceAccesses?.some(
+        (assignment) =>
+          assignment.resourceCode === 'postgres-demo' &&
+          assignment.accessLevel === 'read_only',
+      ) &&
+      !updateAccess.data?.groups?.includes('employees'),
+    `LDAP user access update failed: HTTP ${updateAccess.status}: ${JSON.stringify(updateAccess.data)}`,
+  );
+
+  const afterCreate = await request(
+    systemAdministratorUsername,
+    '/admin/users',
+  );
   assert(
     afterCreate.status === 200 &&
       afterCreate.data.some((user) => user.username === temporaryUsername),
@@ -145,7 +185,10 @@ try {
   );
   created = false;
 
-  const afterDelete = await request(systemAdministratorUsername, '/admin/users');
+  const afterDelete = await request(
+    systemAdministratorUsername,
+    '/admin/users',
+  );
   assert(
     afterDelete.status === 200 &&
       !afterDelete.data.some((user) => user.username === temporaryUsername),
@@ -160,6 +203,10 @@ try {
     systemAdministratorUsername,
     '/audit?eventType=LDAP_USER_DELETED&limit=100',
   );
+  const accessUpdatedAudit = await request(
+    systemAdministratorUsername,
+    '/audit?eventType=LDAP_USER_ACCESS_UPDATED&limit=100',
+  );
   assert(
     createdAudit.status === 200 &&
       createdAudit.data.some((event) => event.objectName === temporaryUsername),
@@ -170,6 +217,13 @@ try {
       deletedAudit.data.some((event) => event.objectName === temporaryUsername),
     'LDAP user deletion audit event was not found',
   );
+  assert(
+    accessUpdatedAudit.status === 200 &&
+      accessUpdatedAudit.data.some(
+        (event) => event.objectName === temporaryUsername,
+      ),
+    'LDAP user access update audit event was not found',
+  );
 
   console.log(
     JSON.stringify(
@@ -177,6 +231,7 @@ try {
         ordinaryUserStatus: deniedList.status,
         created: true,
         listedAfterCreate: true,
+        accessUpdated: true,
         deleted: true,
         absentAfterDelete: true,
         auditChain: 'complete',

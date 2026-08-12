@@ -10,6 +10,7 @@ describe('UserAdministrationController', () => {
   const administrationService = {
     list: jest.fn(),
     create: jest.fn(),
+    updateAccess: jest.fn(),
     remove: jest.fn(),
   };
   const ldapService = {
@@ -96,5 +97,39 @@ describe('UserAdministrationController', () => {
       controller.remove('admin1', '127.0.0.1', 'admin1'),
     ).rejects.toBeInstanceOf(BadRequestException);
     expect(administrationService.remove).not.toHaveBeenCalled();
+  });
+
+  it('allows a system administrator to update resource access', async () => {
+    const actor = {
+      username: 'admin1',
+      role: 'user' as const,
+      groups: ['admins'],
+      canManageSystem: true,
+    };
+    const input = {
+      resourceAccesses: [
+        {
+          resourceCode: 'postgres-demo',
+          accessLevel: 'read_only' as const,
+        },
+      ],
+    };
+    ldapService.findIdentity.mockResolvedValue(actor);
+    administrationService.updateAccess.mockResolvedValue({
+      username: 'petrov',
+      postgresAccess: 'read_only',
+    });
+
+    await expect(
+      controller.updateAccess('admin1', '127.0.0.1', 'petrov', input),
+    ).resolves.toEqual({
+      username: 'petrov',
+      postgresAccess: 'read_only',
+    });
+    expect(administrationService.updateAccess).toHaveBeenCalledWith(
+      'petrov',
+      input,
+      { actor, ipAddress: '127.0.0.1' },
+    );
   });
 });
