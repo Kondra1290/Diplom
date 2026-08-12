@@ -13,6 +13,7 @@ import { AuditService } from '../audit/audit.service';
 import { AccessSessionService } from '../access/access-session.service';
 import { LdapUserIdentity } from '../ldap/ldap.service';
 import { Resource } from '../resources/resource.entity';
+import { CredentialReference } from '../resources/credential-reference.entity';
 import { CreateResourceDto } from './dto/create-resource.dto';
 import { UpdateResourceDto } from './dto/update-resource.dto';
 
@@ -25,8 +26,10 @@ export interface ResourceAdministrationSummary {
   code: string;
   name: string;
   description: string | null;
-  vaultMount: string;
-  vaultPath: string;
+  credentialReference: {
+    id: string;
+    label: string;
+  };
   allowedAction: string;
   connectorType: string;
   targetUrl: string | null;
@@ -34,6 +37,11 @@ export interface ResourceAdministrationSummary {
   active: boolean;
   createdAt: Date;
   updatedAt: Date;
+}
+
+export interface CredentialReferenceSummary {
+  id: string;
+  label: string;
 }
 
 @Injectable()
@@ -46,11 +54,33 @@ export class ResourceAdministrationService {
   ) {}
 
   async list(): Promise<ResourceAdministrationSummary[]> {
-    const resources = await this.dataSource.getRepository(Resource).find({
-      order: { name: 'ASC' },
-    });
+    const [resources, credentialReferences] = await Promise.all([
+      this.dataSource.getRepository(Resource).find({ order: { name: 'ASC' } }),
+      this.dataSource.getRepository(CredentialReference).find(),
+    ]);
+    const referencesById = new Map(
+      credentialReferences.map((reference) => [reference.id, reference]),
+    );
 
-    return resources.map((resource) => this.toSummary(resource));
+    return resources.map((resource) => {
+      const reference = referencesById.get(resource.credentialReferenceId);
+
+      if (!reference) {
+        throw new Error(
+          `Credential reference is missing for resource ${resource.code}`,
+        );
+      }
+
+      return this.toSummary(resource, reference);
+    });
+  }
+
+  async listCredentialReferences(): Promise<CredentialReferenceSummary[]> {
+    const references = await this.dataSource
+      .getRepository(CredentialReference)
+      .find({ where: { active: true }, order: { label: 'ASC' } });
+
+    return references.map(({ id, label }) => ({ id, label }));
   }
 
   async create(
@@ -64,18 +94,32 @@ export class ResourceAdministrationService {
 
     return this.dataSource.transaction(async (entityManager) => {
       const repository = entityManager.getRepository(Resource);
+      const credentialRepository =
+        entityManager.getRepository(CredentialReference);
       const existing = await repository.findOneBy({ code: input.code });
 
       if (existing) {
         throw new ConflictException('Ресурс с таким кодом уже существует');
       }
 
+      const credentialReference = await credentialRepository.findOneBy({
+        id: input.credentialReferenceId,
+        active: true,
+      });
+
+      if (!credentialReference) {
+        throw new BadRequestException(
+          'Выбранная служебная учётная запись недоступна',
+        );
+      }
+
       const resource = repository.create({
         code: input.code,
         name: input.name.trim(),
         description: input.description?.trim() || null,
-        vaultMount: input.vaultMount,
-        vaultPath: input.vaultPath,
+        vaultMount: credentialReference.vaultMount,
+        vaultPath: credentialReference.vaultPath,
+        credentialReferenceId: credentialReference.id,
         allowedAction: input.allowedAction ?? 'open_session',
         connectorType: input.connectorType ?? 'http_basic',
         targetUrl: input.targetUrl,
@@ -102,7 +146,7 @@ export class ResourceAdministrationService {
         entityManager,
       );
 
-      return this.toSummary(saved);
+      return this.toSummary(saved, credentialReference);
     });
   }
 
@@ -113,6 +157,8 @@ export class ResourceAdministrationService {
   ): Promise<ResourceAdministrationSummary> {
     const updated = await this.dataSource.transaction(async (entityManager) => {
       const repository = entityManager.getRepository(Resource);
+      const credentialRepository =
+        entityManager.getRepository(CredentialReference);
       const resource = await repository.findOneBy({ code });
 
       if (!resource) {
@@ -127,12 +173,29 @@ export class ResourceAdministrationService {
         resource.description = input.description.trim() || null;
       }
 
-      if (input.vaultMount !== undefined) {
-        resource.vaultMount = input.vaultMount;
+      let credentialReference = await credentialRepository.findOneBy({
+        id: resource.credentialReferenceId,
+      });
+
+      if (input.credentialReferenceId !== undefined) {
+        credentialReference = await credentialRepository.findOneBy({
+          id: input.credentialReferenceId,
+          active: true,
+        });
+
+        if (!credentialReference) {
+          throw new BadRequestException(
+            'Выбранная служебная учётная запись недоступна',
+          );
+        }
+
+        resource.credentialReferenceId = credentialReference.id;
+        resource.vaultMount = credentialReference.vaultMount;
+        resource.vaultPath = credentialReference.vaultPath;
       }
 
-      if (input.vaultPath !== undefined) {
-        resource.vaultPath = input.vaultPath;
+      if (!credentialReference) {
+        throw new Error(`Credential reference is missing for ${resource.code}`);
       }
 
       if (input.allowedAction !== undefined) {
@@ -181,7 +244,7 @@ export class ResourceAdministrationService {
         entityManager,
       );
 
-      return this.toSummary(saved);
+      return this.toSummary(saved, credentialReference);
     });
 
     if (!updated.active) {
@@ -191,13 +254,18 @@ export class ResourceAdministrationService {
     return updated;
   }
 
-  private toSummary(resource: Resource): ResourceAdministrationSummary {
+  private toSummary(
+    resource: Resource,
+    credentialReference: CredentialReference,
+  ): ResourceAdministrationSummary {
     return {
       code: resource.code,
       name: resource.name,
       description: resource.description,
-      vaultMount: resource.vaultMount,
-      vaultPath: resource.vaultPath,
+      credentialReference: {
+        id: credentialReference.id,
+        label: credentialReference.label,
+      },
       allowedAction: resource.allowedAction,
       connectorType: resource.connectorType,
       targetUrl: resource.targetUrl,

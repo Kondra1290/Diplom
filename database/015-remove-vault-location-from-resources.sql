@@ -1,0 +1,7 @@
+BEGIN;
+
+ALTER TABLE resources
+  DROP COLUMN IF EXISTS vault_mount,
+  DROP COLUMN IF EXISTS vault_path;
+
+COMMIT;

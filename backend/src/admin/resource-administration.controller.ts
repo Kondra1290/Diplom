@@ -33,6 +33,13 @@ export class ResourceAdministrationController {
     return this.administrationService.list();
   }
 
+  @Get('credential-references')
+  async listCredentialReferences(@ClientIdentity() clientIdentity: string) {
+    await this.requireAdministrator(clientIdentity);
+
+    return this.administrationService.listCredentialReferences();
+  }
+
   @Post()
   async create(
     @ClientIdentity() clientIdentity: string,

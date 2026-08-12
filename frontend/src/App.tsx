@@ -81,8 +81,7 @@ interface ResourceAdministrationSummary {
   code: string;
   name: string;
   description: string | null;
-  vaultMount: string;
-  vaultPath: string;
+  credentialReference: CredentialReferenceSummary;
   allowedAction: string;
   connectorType: string;
   targetUrl: string | null;
@@ -90,6 +89,11 @@ interface ResourceAdministrationSummary {
   active: boolean;
   createdAt: string;
   updatedAt: string;
+}
+
+interface CredentialReferenceSummary {
+  id: string;
+  label: string;
 }
 
 interface LdapUserAdministrationSummary {
@@ -369,6 +373,9 @@ function App() {
   const [adminResources, setAdminResources] = useState<
     ResourceAdministrationSummary[]
   >([]);
+  const [credentialReferences, setCredentialReferences] = useState<
+    CredentialReferenceSummary[]
+  >([]);
   const [adminUsers, setAdminUsers] = useState<LdapUserAdministrationSummary[]>(
     [],
   );
@@ -405,8 +412,8 @@ function App() {
   const [newResourceCode, setNewResourceCode] = useState("");
   const [newResourceName, setNewResourceName] = useState("");
   const [newResourceDescription, setNewResourceDescription] = useState("");
-  const [newResourceVaultMount, setNewResourceVaultMount] = useState("secret");
-  const [newResourceVaultPath, setNewResourceVaultPath] = useState("");
+  const [newResourceCredentialReferenceId, setNewResourceCredentialReferenceId] =
+    useState("");
   const [newResourceConnectorType, setNewResourceConnectorType] =
     useState("http_basic");
   const [newResourceTargetUrl, setNewResourceTargetUrl] = useState("");
@@ -521,13 +528,19 @@ function App() {
           }
 
           try {
-            const catalog =
-              await getJson<ResourceAdministrationSummary[]>(
-                "/admin/resources",
-              );
+            const [catalog, references] = await Promise.all([
+              getJson<ResourceAdministrationSummary[]>("/admin/resources"),
+              getJson<CredentialReferenceSummary[]>(
+                "/admin/resources/credential-references",
+              ),
+            ]);
 
             if (!cancelled) {
               setAdminResources(catalog);
+              setCredentialReferences(references);
+              setNewResourceCredentialReferenceId(
+                (current) => current || references[0]?.id || "",
+              );
             }
           } catch (loadResourceError: unknown) {
             if (!cancelled) {
@@ -728,8 +741,16 @@ function App() {
     }
 
     try {
-      setAdminResources(
-        await getJson<ResourceAdministrationSummary[]>("/admin/resources"),
+      const [catalog, references] = await Promise.all([
+        getJson<ResourceAdministrationSummary[]>("/admin/resources"),
+        getJson<CredentialReferenceSummary[]>(
+          "/admin/resources/credential-references",
+        ),
+      ]);
+      setAdminResources(catalog);
+      setCredentialReferences(references);
+      setNewResourceCredentialReferenceId(
+        (current) => current || references[0]?.id || "",
       );
       setResourceAdminError(undefined);
     } catch (refreshError: unknown) {
@@ -957,8 +978,7 @@ function App() {
           code: newResourceCode,
           name: newResourceName,
           description: newResourceDescription,
-          vaultMount: newResourceVaultMount,
-          vaultPath: newResourceVaultPath,
+          credentialReferenceId: newResourceCredentialReferenceId,
           allowedAction: "open_session",
           connectorType: newResourceConnectorType,
           targetUrl: newResourceTargetUrl,
@@ -971,7 +991,7 @@ function App() {
       setNewResourceCode("");
       setNewResourceName("");
       setNewResourceDescription("");
-      setNewResourceVaultPath("");
+      setNewResourceCredentialReferenceId(credentialReferences[0]?.id ?? "");
       setNewResourceConnectorType("http_basic");
       setNewResourceTargetUrl("");
       setNewResourceSessionTtl(300);
@@ -1795,9 +1815,9 @@ function App() {
           </div>
 
           <p className="admin-description">
-            Здесь хранятся только метаданные ресурса, адрес целевого ПО и
-            служебный путь Vault. Значения секретов остаются исключительно в
-            Vault и используются backend только внутри короткоживущей сессии.
+            Добавьте ресурс и выберите заранее зарегистрированную служебную
+            учётную запись. Значения секретов и их расположение недоступны в
+            консоли управления.
           </p>
 
           <form className="resource-form" onSubmit={createResource}>
@@ -1827,30 +1847,21 @@ function App() {
               />
             </label>
             <label>
-              Vault mount
-              <input
-                type="text"
-                value={newResourceVaultMount}
+              Служебная учётная запись
+              <select
+                value={newResourceCredentialReferenceId}
                 onChange={(event) =>
-                  setNewResourceVaultMount(event.target.value)
+                  setNewResourceCredentialReferenceId(event.target.value)
                 }
-                pattern="[A-Za-z0-9_-]+"
-                maxLength={128}
                 required
-              />
-            </label>
-            <label>
-              Vault path
-              <input
-                type="text"
-                value={newResourceVaultPath}
-                onChange={(event) =>
-                  setNewResourceVaultPath(event.target.value)
-                }
-                maxLength={512}
-                placeholder="reports"
-                required
-              />
+              >
+                <option value="">Выберите учётную запись</option>
+                {credentialReferences.map((reference) => (
+                  <option key={reference.id} value={reference.id}>
+                    {reference.label}
+                  </option>
+                ))}
+              </select>
             </label>
             <label>
               Тип коннектора
@@ -1910,8 +1921,7 @@ function App() {
                 isResourceActionLoading ||
                 !newResourceCode ||
                 !newResourceName ||
-                !newResourceVaultMount ||
-                !newResourceVaultPath ||
+                !newResourceCredentialReferenceId ||
                 !newResourceTargetUrl
               }
             >
@@ -1936,7 +1946,7 @@ function App() {
                 <tr>
                   <th>Код</th>
                   <th>Название</th>
-                  <th>Путь Vault</th>
+                  <th>Учётные данные</th>
                   <th>Целевой URL</th>
                   <th>Статус</th>
                   <th>Действие</th>
@@ -1949,11 +1959,7 @@ function App() {
                       <code className="serial-number">{item.code}</code>
                     </td>
                     <td>{item.name}</td>
-                    <td>
-                      <code className="serial-number">
-                        {item.vaultMount}/{item.vaultPath}
-                      </code>
-                    </td>
+                    <td>{item.credentialReference.label}</td>
                     <td>
                       <code className="serial-number">
                         {item.targetUrl ?? "не настроен"}

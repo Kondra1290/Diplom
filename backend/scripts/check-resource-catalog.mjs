@@ -100,9 +100,14 @@ await database.connect();
 
 try {
   const resourceResult = await database.query(
-    `SELECT code, vault_mount, vault_path, connector_type, target_url, session_ttl_seconds
-       FROM resources
-      WHERE active = true
+    `SELECT resource.code, reference.id AS credential_reference_id,
+            reference.label AS credential_label, reference.vault_mount,
+            reference.vault_path, resource.connector_type,
+            resource.target_url, resource.session_ttl_seconds
+       FROM resources resource
+       JOIN credential_references reference
+         ON reference.id = resource.credential_reference_id
+      WHERE resource.active = true AND reference.active = true
       ORDER BY code`,
   );
 
@@ -123,10 +128,19 @@ try {
     throw new Error('Vault AppRole login did not return a token');
   }
 
-  const vaultPaths = resourceResult.rows.map(
-    (resource) =>
-      `${resource.vault_mount}/data/${resource.vault_path}`,
-  );
+  const pathsForResource = (resource) => {
+    const suffixes =
+      resource.connector_type === 'postgres_broker'
+        ? ['petrov', 'ivanov']
+        : [''];
+
+    return suffixes.map((suffix) =>
+      [resource.vault_mount, 'data', resource.vault_path, suffix]
+        .filter(Boolean)
+        .join('/'),
+    );
+  };
+  const vaultPaths = resourceResult.rows.flatMap(pathsForResource);
   const capabilityResponse = await requestVault(
     '/v1/sys/capabilities-self',
     {
@@ -138,53 +152,59 @@ try {
   const checks = [];
 
   for (const resource of resourceResult.rows) {
-    const vaultPath = `${resource.vault_mount}/data/${resource.vault_path}`;
-    const capabilities =
-      capabilityResponse[vaultPath] ??
-      capabilityResponse.data?.[vaultPath] ??
-      [];
+    const resourceVaultPaths = pathsForResource(resource);
 
     if (
-      !['http_basic', 'grafana_basic_proxy'].includes(resource.connector_type) ||
+      !['http_basic', 'demo_cookie_proxy', 'grafana_basic_proxy', 'postgres_broker'].includes(resource.connector_type) ||
       !resource.target_url ||
       resource.session_ttl_seconds < 60 ||
       resource.session_ttl_seconds > 3600
     ) {
       checks.push({
         resource: resource.code,
-        vaultPath,
+        credentialReferenceId: resource.credential_reference_id,
         status: 'invalid_connector_metadata',
       });
       continue;
     }
 
-    if (!capabilities.includes('read')) {
+    if (
+      resourceVaultPaths.some((vaultPath) => {
+        const capabilities =
+          capabilityResponse[vaultPath] ??
+          capabilityResponse.data?.[vaultPath] ??
+          [];
+        return !capabilities.includes('read');
+      })
+    ) {
       checks.push({
         resource: resource.code,
-        vaultPath,
+        credentialReferenceId: resource.credential_reference_id,
         status: 'missing_read_capability',
       });
       continue;
     }
 
     try {
-      const response = await requestVault(
-        `/v1/${encodeURIComponent(resource.vault_mount)}/data/${encodePath(
-          resource.vault_path,
-        )}`,
-        { token },
+      const secrets = await Promise.all(
+        resourceVaultPaths.map((vaultPath) =>
+          requestVault(`/v1/${encodePath(vaultPath)}`, { token }),
+        ),
       );
-      const secret = response.data?.data;
+      const secretObjects = secrets.map((response) => response.data?.data);
 
       if (
-        !secret ||
-        typeof secret !== 'object' ||
-        Array.isArray(secret) ||
-        Object.keys(secret).length === 0
+        secretObjects.some(
+          (secret) =>
+            !secret ||
+            typeof secret !== 'object' ||
+            Array.isArray(secret) ||
+            Object.keys(secret).length === 0,
+        )
       ) {
         checks.push({
           resource: resource.code,
-          vaultPath,
+          credentialReferenceId: resource.credential_reference_id,
           status: 'empty_secret',
         });
         continue;
@@ -192,14 +212,14 @@ try {
 
       checks.push({
         resource: resource.code,
-        vaultPath,
+        credentialReferenceId: resource.credential_reference_id,
         status: 'ready',
-        fieldCount: Object.keys(secret).length,
+        secretCount: secretObjects.length,
       });
     } catch (error) {
       checks.push({
         resource: resource.code,
-        vaultPath,
+        credentialReferenceId: resource.credential_reference_id,
         status: 'unavailable',
         error: error.message,
       });

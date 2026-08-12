@@ -35,6 +35,7 @@
     "test:resource-disable": "node ./test/live-resource-disable.mjs",
     "test:postgres-demo": "node ./test/live-postgres-demo.mjs",
     "test:catalog": "node ./scripts/check-resource-catalog.mjs",
+    "test:credential-references": "node ./test/live-credential-reference-security.mjs",
     "test:database-integrity": "node ./scripts/check-database-integrity.mjs",
     "ldap:rename-resource-group": "node ./scripts/rename-ldap-resource-group.mjs",
     "resource:active": "node ./scripts/set-resource-active.mjs",

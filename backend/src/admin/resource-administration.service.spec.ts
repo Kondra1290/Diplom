@@ -5,20 +5,30 @@ import { DataSource } from 'typeorm';
 
 import { AuditService } from '../audit/audit.service';
 import { AccessSessionService } from '../access/access-session.service';
+import { CredentialReference } from '../resources/credential-reference.entity';
 import { ResourceAdministrationService } from './resource-administration.service';
 
 describe('ResourceAdministrationService', () => {
+  const credentialReferenceId = '11111111-1111-4111-8111-111111111111';
   const repository = {
     find: jest.fn(),
     findOneBy: jest.fn(),
     create: jest.fn(),
     save: jest.fn(),
   };
+  const credentialRepository = {
+    find: jest.fn(),
+    findOneBy: jest.fn(),
+  };
   const entityManager = {
-    getRepository: jest.fn(() => repository),
+    getRepository: jest.fn((entity: unknown) =>
+      entity === CredentialReference ? credentialRepository : repository,
+    ),
   };
   const dataSource = {
-    getRepository: jest.fn(() => repository),
+    getRepository: jest.fn((entity: unknown) =>
+      entity === CredentialReference ? credentialRepository : repository,
+    ),
     transaction: jest.fn(
       (operation: (manager: typeof entityManager) => unknown) =>
         operation(entityManager),
@@ -35,6 +45,13 @@ describe('ResourceAdministrationService', () => {
   beforeEach(async () => {
     jest.clearAllMocks();
     accessSessionService.closeResourceSessions.mockResolvedValue(0);
+    credentialRepository.findOneBy.mockResolvedValue({
+      id: credentialReferenceId,
+      label: 'Reports account',
+      vaultMount: 'secret',
+      vaultPath: 'resources/reports',
+      active: true,
+    });
 
     const module = await Test.createTestingModule({
       providers: [
@@ -77,30 +94,34 @@ describe('ResourceAdministrationService', () => {
       }),
     );
 
-    await expect(
-      service.create(
-        {
-          code: 'reports',
-          name: 'Reports',
-          vaultMount: 'secret',
-          vaultPath: 'reports',
-          targetUrl: 'https://192.168.56.11:8443/reports/',
+    const result = await service.create(
+      {
+        code: 'reports',
+        name: 'Reports',
+        credentialReferenceId,
+        targetUrl: 'https://192.168.56.11:8443/reports/',
+      },
+      {
+        actor: {
+          username: 'ivanov',
+          displayName: 'Ivan Ivanov',
+          role: 'admin',
+          groups: ['privileged-resource-users'],
         },
-        {
-          actor: {
-            username: 'ivanov',
-            displayName: 'Ivan Ivanov',
-            role: 'admin',
-            groups: ['privileged-resource-users'],
-          },
-          ipAddress: '127.0.0.1',
-        },
-      ),
-    ).resolves.toMatchObject({
+        ipAddress: '127.0.0.1',
+      },
+    );
+
+    expect(result).toMatchObject({
       code: 'reports',
-      vaultPath: 'reports',
+      credentialReference: {
+        id: credentialReferenceId,
+        label: 'Reports account',
+      },
       active: true,
     });
+    expect(result).not.toHaveProperty('vaultMount');
+    expect(result).not.toHaveProperty('vaultPath');
     expect(auditService.record).toHaveBeenCalledWith(
       expect.objectContaining({
         eventTypeCode: 'RESOURCE_CREATED',
@@ -111,6 +132,22 @@ describe('ResourceAdministrationService', () => {
     );
   });
 
+  it('lists only opaque credential identifiers and labels', async () => {
+    credentialRepository.find.mockResolvedValue([
+      {
+        id: credentialReferenceId,
+        label: 'Reports account',
+        vaultMount: 'secret',
+        vaultPath: 'resources/private-path',
+        active: true,
+      },
+    ]);
+
+    await expect(service.listCredentialReferences()).resolves.toEqual([
+      { id: credentialReferenceId, label: 'Reports account' },
+    ]);
+  });
+
   it('rejects a duplicate resource code', async () => {
     repository.findOneBy.mockResolvedValue({ code: 'reports' });
 
@@ -119,8 +156,7 @@ describe('ResourceAdministrationService', () => {
         {
           code: 'reports',
           name: 'Reports',
-          vaultMount: 'secret',
-          vaultPath: 'reports',
+          credentialReferenceId,
           targetUrl: 'https://192.168.56.11:8443/reports/',
         },
         {
@@ -144,6 +180,7 @@ describe('ResourceAdministrationService', () => {
       description: null,
       vaultMount: 'secret',
       vaultPath: 'grafana',
+      credentialReferenceId,
       allowedAction: 'open_session',
       connectorType: 'grafana_basic_proxy',
       targetUrl: 'https://192.168.56.11:8443/grafana/',

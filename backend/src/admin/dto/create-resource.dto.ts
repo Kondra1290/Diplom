@@ -29,16 +29,10 @@ export class CreateResourceDto {
   description?: string;
 
   @IsString()
-  @MinLength(1)
-  @MaxLength(128)
-  @Matches(/^[A-Za-z0-9_-]+$/)
-  vaultMount!: string;
-
-  @IsString()
-  @MinLength(1)
-  @MaxLength(512)
-  @Matches(/^(?!\/)(?!.*\/\/)[A-Za-z0-9._/-]+$/)
-  vaultPath!: string;
+  @Matches(
+    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
+  )
+  credentialReferenceId!: string;
 
   @IsOptional()
   @IsIn(['open_session'])

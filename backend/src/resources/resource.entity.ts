@@ -20,11 +20,13 @@ export class Resource {
   @Column({ type: 'text', nullable: true })
   description!: string | null;
 
-  @Column({ name: 'vault_mount', type: 'varchar', length: 128 })
+  // Transient values populated from the protected credential reference.
   vaultMount!: string;
 
-  @Column({ name: 'vault_path', type: 'varchar', length: 512 })
   vaultPath!: string;
+
+  @Column({ name: 'credential_reference_id', type: 'uuid' })
+  credentialReferenceId!: string;
 
   @Column({
     name: 'allowed_action',

@@ -128,6 +128,7 @@ try {
        FROM information_schema.columns
       WHERE table_schema = 'public'
         AND column_name ~* '(password|secret|token|private.?key|credential)'
+        AND NOT (table_name = 'resources' AND column_name = 'credential_reference_id')
       ORDER BY table_name, column_name`,
   );
   addCheck(
@@ -253,13 +254,15 @@ try {
 
   const invalidResourceResult = await database.query(
     `SELECT count(*)::integer AS count
-       FROM resources
-      WHERE active = true
+       FROM resources resource
+       LEFT JOIN credential_references reference
+         ON reference.id = resource.credential_reference_id
+      WHERE resource.active = true
         AND (
           allowed_action <> 'open_session'
-          OR vault_mount = ''
-          OR vault_path = ''
-          OR connector_type NOT IN ('http_basic', 'demo_cookie_proxy', 'grafana_basic_proxy')
+          OR reference.id IS NULL
+          OR reference.active = false
+          OR connector_type NOT IN ('http_basic', 'demo_cookie_proxy', 'grafana_basic_proxy', 'postgres_broker')
           OR target_url IS NULL
           OR target_url = ''
           OR session_ttl_seconds NOT BETWEEN 60 AND 3600
@@ -278,13 +281,21 @@ try {
       .filter(Boolean),
   );
   const targetResult = await database.query(
-    `SELECT code, target_url
+    `SELECT code, connector_type, target_url
        FROM resources
       WHERE active = true`,
   );
   const invalidTargets = targetResult.rows.filter((resource) => {
     try {
       const url = new URL(resource.target_url);
+
+      if (resource.connector_type === 'postgres_broker') {
+        return !(
+          url.protocol === 'postgresql:' &&
+          ['127.0.0.1', 'localhost', '::1'].includes(url.hostname)
+        );
+      }
+
       const authority = `${url.hostname.toLowerCase()}:${
         url.port || (url.protocol === 'https:' ? '443' : '80')
       }`;

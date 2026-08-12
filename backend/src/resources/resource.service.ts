@@ -4,6 +4,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 
 import { Resource } from './resource.entity';
+import { CredentialReference } from './credential-reference.entity';
 
 export interface ResourceSummary {
   code: string;
@@ -20,6 +21,8 @@ export class ResourceService implements OnModuleInit {
   constructor(
     @InjectRepository(Resource)
     private readonly resourceRepository: Repository<Resource>,
+    @InjectRepository(CredentialReference)
+    private readonly credentialReferenceRepository: Repository<CredentialReference>,
     private readonly configService: ConfigService,
   ) {}
 
@@ -62,6 +65,20 @@ export class ResourceService implements OnModuleInit {
       });
 
       if (!exists) {
+        const credentialReference =
+          await this.credentialReferenceRepository.findOneBy({
+            vaultMount: resource.vaultMount,
+            vaultPath: resource.vaultPath,
+            active: true,
+          });
+
+        if (!credentialReference) {
+          throw new Error(
+            `Credential reference is missing for default resource ${resource.code}`,
+          );
+        }
+
+        resource.credentialReferenceId = credentialReference.id;
         await this.resourceRepository.save(resource);
       }
     }
@@ -104,6 +121,21 @@ export class ResourceService implements OnModuleInit {
     if (!resource) {
       throw new NotFoundException('Запрошенный ресурс не найден');
     }
+
+    const credentialReference =
+      await this.credentialReferenceRepository.findOneBy({
+        id: resource.credentialReferenceId,
+        active: true,
+      });
+
+    if (!credentialReference) {
+      throw new NotFoundException(
+        'Служебная учётная запись ресурса недоступна',
+      );
+    }
+
+    resource.vaultMount = credentialReference.vaultMount;
+    resource.vaultPath = credentialReference.vaultPath;
 
     return resource;
   }
