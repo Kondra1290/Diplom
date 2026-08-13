@@ -102,6 +102,65 @@ export class GrafanaConnectorService {
     }
   }
 
+  async rotateCredential(
+    resource: Resource,
+    current: SensitiveCredential,
+    replacement: SensitiveCredential,
+  ): Promise<void> {
+    const currentSession = await this.createSession(resource, current);
+    let cookie = currentSession.cookie.toString('utf8');
+    let response: GrafanaProxyResponse;
+
+    try {
+      response = await current.withPlaintext(async (username, oldPassword) =>
+        replacement.withPlaintext(async (replacementUsername, newPassword) => {
+          if (replacementUsername !== username) {
+            throw new BadGatewayException(
+              'Credential rotation cannot change the Grafana username',
+            );
+          }
+
+          let serialized = JSON.stringify({
+            oldPassword,
+            newPassword,
+            confirmNew: newPassword,
+          });
+          const requestBody = Buffer.from(serialized, 'utf8');
+          serialized = '';
+
+          try {
+            return await this.requestWithCookie(resource, cookie, {
+              method: 'PUT',
+              path: 'api/user/password',
+              query: '',
+              headers: {
+                accept: 'application/json',
+                'content-type': 'application/json',
+              },
+              body: requestBody,
+            });
+          } finally {
+            requestBody.fill(0);
+          }
+        }),
+      );
+    } finally {
+      currentSession.cookie.fill(0);
+      cookie = '';
+    }
+
+    if (response.status < 200 || response.status >= 300) {
+      response.body.fill(0);
+      throw new BadGatewayException(
+        `Grafana rejected credential rotation (HTTP ${response.status})`,
+      );
+    }
+    response.body.fill(0);
+
+    const verification = await this.createSession(resource, replacement);
+    verification.cookie.fill(0);
+  }
+
   async proxy(
     resource: Resource,
     session: GrafanaCookieSessionState,

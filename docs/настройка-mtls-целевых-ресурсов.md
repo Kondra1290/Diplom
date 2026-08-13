@@ -47,7 +47,7 @@ CA private key учебного стенда находится в общей п
 Сначала остановить ранее запущенный демонстрационный Python-процесс на порту 8080 и запустить его только на loopback. Команда запуска должна быть одной строкой:
 
 ```bash
-cd /media/sf_Diplom && python3 ./demo-resource/server.py --host 127.0.0.1 --port 8080 --test-user demo-test --admin-user demo-admin
+mkdir -p "$HOME/.local/state/password-manager-demo" && chmod 700 "$HOME/.local/state/password-manager-demo" && cd /media/sf_Diplom && python3 ./demo-resource/server.py --host 127.0.0.1 --port 8080 --test-user demo-test --admin-user demo-admin --credential-state-file "$HOME/.local/state/password-manager-demo/credentials.json"
 ```
 
 Установить конфигурацию mTLS-шлюза:
@@ -73,6 +73,18 @@ sudo ss -lntp | grep -E ':8443|:3000|:8080'
 - Nginx слушает `0.0.0.0:8443`;
 - Grafana слушает `127.0.0.1:3000`;
 - Python demo resource слушает `127.0.0.1:8080`.
+
+При первом запуске демонстрационный ресурс запрашивает действующие пароли из
+Vault и сохраняет только их соли и PBKDF2-хэши. После успешной PAM-ротации файл
+обновляется атомарно, поэтому новый пароль продолжает работать после перезапуска
+Ubuntu. Значения паролей в файл не записываются.
+
+После обновления исходного кода повторно установите конфигурацию Nginx и
+перезапустите демонстрационный процесс. Команды должны выполняться в Ubuntu:
+
+```bash
+sudo bash /media/sf_Diplom/resource-gateway/install-ubuntu.sh
+```
 
 Nginx не включается в автозапуск подготовленным скриптом. После включения Ubuntu его можно запустить вручную:
 

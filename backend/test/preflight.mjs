@@ -97,6 +97,7 @@ const checks = await Promise.all([
     'Brokered demo resource',
     new URL('https://192.168.56.11:8443/health/demo'),
     targetMtls,
+    { 'x-credential-rotation': 'supported' },
   ),
   checkHttp(
     'Grafana',

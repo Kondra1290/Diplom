@@ -17,12 +17,14 @@ import { LdapService, LdapUserIdentity } from '../ldap/ldap.service';
 import { CreateResourceDto } from './dto/create-resource.dto';
 import { UpdateResourceDto } from './dto/update-resource.dto';
 import { ResourceAdministrationService } from './resource-administration.service';
+import { CredentialRotationService } from './credential-rotation.service';
 
 @Controller('admin/resources')
 @UseGuards(ClientCertificateGuard)
 export class ResourceAdministrationController {
   constructor(
     private readonly administrationService: ResourceAdministrationService,
+    private readonly credentialRotationService: CredentialRotationService,
     private readonly ldapService: LdapService,
   ) {}
 
@@ -38,6 +40,28 @@ export class ResourceAdministrationController {
     await this.requireAdministrator(clientIdentity);
 
     return this.administrationService.listCredentialReferences();
+  }
+
+  @Get('rotations')
+  async listRotations(@ClientIdentity() clientIdentity: string) {
+    await this.requireAdministrator(clientIdentity);
+
+    return this.credentialRotationService.list();
+  }
+
+  @Post(':code/rotate')
+  async rotateCredential(
+    @ClientIdentity() clientIdentity: string,
+    @Ip() ipAddress: string,
+    @Param('code') code: string,
+  ) {
+    if (!/^[a-z0-9][a-z0-9._-]{1,127}$/.test(code)) {
+      throw new BadRequestException('Некорректный код ресурса');
+    }
+
+    const actor = await this.requireAdministrator(clientIdentity);
+
+    return this.credentialRotationService.rotate(code, { actor, ipAddress });
   }
 
   @Post()

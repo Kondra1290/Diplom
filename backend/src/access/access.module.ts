@@ -45,6 +45,11 @@ import { WebResourceConnectorService } from './web-resource-connector.service';
     PostgresResourceConnectorService,
     WebResourceConnectorService,
   ],
-  exports: [AccessSessionService],
+  exports: [
+    AccessSessionService,
+    DemoResourceConnectorService,
+    GrafanaConnectorService,
+    PostgresResourceConnectorService,
+  ],
 })
 export class AccessModule {}

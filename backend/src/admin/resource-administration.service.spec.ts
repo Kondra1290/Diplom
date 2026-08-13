@@ -7,6 +7,7 @@ import { AuditService } from '../audit/audit.service';
 import { AccessSessionService } from '../access/access-session.service';
 import { CredentialReference } from '../resources/credential-reference.entity';
 import { ResourceAdministrationService } from './resource-administration.service';
+import { CredentialRotationJob } from './credential-rotation.entity';
 
 describe('ResourceAdministrationService', () => {
   const credentialReferenceId = '11111111-1111-4111-8111-111111111111';
@@ -20,14 +21,25 @@ describe('ResourceAdministrationService', () => {
     find: jest.fn(),
     findOneBy: jest.fn(),
   };
+  const rotationRepository = {
+    findOneBy: jest.fn(),
+  };
   const entityManager = {
     getRepository: jest.fn((entity: unknown) =>
-      entity === CredentialReference ? credentialRepository : repository,
+      entity === CredentialReference
+        ? credentialRepository
+        : entity === CredentialRotationJob
+          ? rotationRepository
+          : repository,
     ),
   };
   const dataSource = {
     getRepository: jest.fn((entity: unknown) =>
-      entity === CredentialReference ? credentialRepository : repository,
+      entity === CredentialReference
+        ? credentialRepository
+        : entity === CredentialRotationJob
+          ? rotationRepository
+          : repository,
     ),
     transaction: jest.fn(
       (operation: (manager: typeof entityManager) => unknown) =>
@@ -45,6 +57,7 @@ describe('ResourceAdministrationService', () => {
   beforeEach(async () => {
     jest.clearAllMocks();
     accessSessionService.closeResourceSessions.mockResolvedValue(0);
+    rotationRepository.findOneBy.mockResolvedValue(null);
     credentialRepository.findOneBy.mockResolvedValue({
       id: credentialReferenceId,
       label: 'Reports account',

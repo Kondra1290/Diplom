@@ -55,7 +55,10 @@ export type AuditEventTypeCode =
   | 'LDAP_USER_DELETED'
   | 'LDAP_USER_DELETE_FAILED'
   | 'LDAP_USER_ACCESS_UPDATED'
-  | 'ACCESS_REQUEST_RECOVERED';
+  | 'ACCESS_REQUEST_RECOVERED'
+  | 'CREDENTIAL_ROTATION_STARTED'
+  | 'CREDENTIAL_ROTATION_SUCCEEDED'
+  | 'CREDENTIAL_ROTATION_FAILED';
 
 export type AuditResultCode = 'SUCCESS' | 'ALLOW' | 'DENY' | 'ERROR';
 export type AuditSeverityCode = 'INFO' | 'WARN' | 'ERROR';
@@ -76,7 +79,8 @@ export type AuditActionCode =
   | 'create_ldap_user'
   | 'delete_ldap_user'
   | 'update_ldap_user_access'
-  | 'recover_request';
+  | 'recover_request'
+  | 'rotate_credential';
 
 export type AuditObjectTypeCode =
   'SECRET_RESOURCE' | 'CLIENT_CERTIFICATE' | 'LDAP_USER';
@@ -152,6 +156,9 @@ const EVENT_TYPES: Record<AuditEventTypeCode, string> = {
   LDAP_USER_DELETE_FAILED: 'Ошибка удаления пользователя LDAP',
   LDAP_USER_ACCESS_UPDATED: 'Права доступа пользователя LDAP изменены',
   ACCESS_REQUEST_RECOVERED: 'Зависший запрос доступа завершён',
+  CREDENTIAL_ROTATION_STARTED: 'Начата ротация учётных данных',
+  CREDENTIAL_ROTATION_SUCCEEDED: 'Ротация учётных данных завершена',
+  CREDENTIAL_ROTATION_FAILED: 'Ошибка ротации учётных данных',
 };
 
 const RESULTS: Record<AuditResultCode, string> = {
@@ -185,6 +192,7 @@ const ACTIONS: Record<AuditActionCode, string> = {
   delete_ldap_user: 'Удаление пользователя LDAP',
   update_ldap_user_access: 'Изменение прав доступа пользователя LDAP',
   recover_request: 'Восстановление состояния запроса',
+  rotate_credential: 'Ротация учётных данных ресурса',
 };
 
 @Injectable()

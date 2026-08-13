@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { TypeOrmModule } from '@nestjs/typeorm';
 
 import { AccessModule } from '../access/access.module';
 import { AuditModule } from '../audit/audit.module';
@@ -12,9 +13,12 @@ import { ResourceAdministrationController } from './resource-administration.cont
 import { ResourceAdministrationService } from './resource-administration.service';
 import { UserAdministrationController } from './user-administration.controller';
 import { UserAdministrationService } from './user-administration.service';
+import { CredentialRotationJob } from './credential-rotation.entity';
+import { CredentialRotationService } from './credential-rotation.service';
 
 @Module({
   imports: [
+    TypeOrmModule.forFeature([CredentialRotationJob]),
     AuthModule,
     LdapModule,
     AuditModule,
@@ -31,6 +35,7 @@ import { UserAdministrationService } from './user-administration.service';
     CertificateAdministrationService,
     ResourceAdministrationService,
     UserAdministrationService,
+    CredentialRotationService,
   ],
 })
 export class AdminModule {}

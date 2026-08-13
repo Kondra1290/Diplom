@@ -100,6 +100,73 @@ export class DemoResourceConnectorService {
     }
   }
 
+  async rotateCredential(
+    resource: Resource,
+    current: SensitiveCredential,
+    replacement: SensitiveCredential,
+  ): Promise<void> {
+    const rotationUrl = this.createTargetUrl(resource, 'api/password', '');
+    const response = await current.withPlaintext(
+      async (username, currentPassword) =>
+        replacement.withPlaintext(async (replacementUsername, newPassword) => {
+          if (replacementUsername !== username) {
+            throw new BadGatewayException(
+              'Credential rotation cannot change the target username',
+            );
+          }
+
+          let serialized = JSON.stringify({
+            username,
+            currentPassword,
+            newPassword,
+          });
+          const requestBody = Buffer.from(serialized, 'utf8');
+          serialized = '';
+
+          try {
+            return await this.targetHttpService.request<ArrayBuffer>(
+              rotationUrl,
+              {
+                method: 'POST',
+                headers: {
+                  Accept: 'application/json',
+                  'Content-Type': 'application/json',
+                  'Content-Length': String(requestBody.length),
+                },
+                data: requestBody,
+                responseType: 'arraybuffer',
+                timeout: 5000,
+                maxContentLength: 64 * 1024,
+                maxBodyLength: 64 * 1024,
+                validateStatus: () => true,
+              },
+            );
+          } finally {
+            requestBody.fill(0);
+          }
+        }),
+    );
+
+    if (response.status < 200 || response.status >= 300) {
+      if (response.status === 404) {
+        throw new BadGatewayException(
+          'Demo resource does not support credential rotation; restart the updated Ubuntu demo-resource process',
+        );
+      }
+
+      throw new BadGatewayException(
+        `Demo resource rejected credential rotation (HTTP ${response.status})`,
+      );
+    }
+
+    const verification = await this.createSession(resource, replacement);
+    try {
+      await this.closeSession(resource, verification);
+    } finally {
+      verification.cookie.fill(0);
+    }
+  }
+
   async proxy(
     resource: Resource,
     session: DemoCookieSessionState,

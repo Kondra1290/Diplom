@@ -138,4 +138,52 @@ describe('GrafanaConnectorService', () => {
     ).rejects.toBeInstanceOf(BadGatewayException);
     credentials.dispose();
   });
+
+  it('rotates the password through an authenticated server-side session', async () => {
+    const requestedMethods: string[] = [];
+    const requestedUrls: string[] = [];
+    let requestNumber = 0;
+    targetHttpService.request.mockImplementation(
+      (target: URL, configuration: AxiosRequestConfig) => {
+        requestNumber += 1;
+        requestedMethods.push(String(configuration.method));
+        requestedUrls.push(target.toString());
+
+        if (requestNumber === 1 || requestNumber === 4) {
+          return Promise.resolve({
+            status: 200,
+            headers: { 'set-cookie': ['grafana_session=opaque; Path=/grafana'] },
+            data: Buffer.from('{"message":"Logged in"}'),
+          });
+        }
+
+        return Promise.resolve({
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+          data: Buffer.from('{}'),
+        });
+      },
+    );
+    const current = createCredentials();
+    const replacement = SensitiveCredential.consume({
+      username: 'pm-broker-viewer',
+      password: 'replacement-secret',
+    });
+
+    await createService().rotateCredential(resource, current, replacement);
+    current.dispose();
+    replacement.dispose();
+
+    expect(requestedUrls[2]).toBe(
+      'https://192.168.56.11:8443/grafana/api/user/password',
+    );
+    expect(requestedMethods[2]).toBe('PUT');
+    const rotationHeaders = targetHttpService.request.mock.calls[2][1]
+      .headers as Record<string, string>;
+    expect(rotationHeaders.Cookie).toBe('grafana_session=opaque');
+    expect(rotationHeaders.Authorization).toBeUndefined();
+    expect(requestedUrls[4]).toBe(
+      'https://192.168.56.11:8443/grafana/api/user',
+    );
+  });
 });

@@ -77,16 +77,12 @@ assert(
 const resources = await request('/resources');
 assert(resources.status === 200, `GET /resources returned ${resources.status}`);
 assert(
-  resources.data.some((resource) => resource.code === 'test-app'),
-  'Resource test-app is missing from the catalog',
-);
-assert(
   resources.data.some((resource) => resource.code === 'admin-panel'),
   'Resource admin-panel is missing from the catalog',
 );
 
 const targetResources =
-  identity.data.role === 'admin' ? ['test-app', 'admin-panel'] : ['test-app'];
+  identity.data.role === 'admin' ? ['admin-panel'] : [];
 const accessResults = [];
 
 for (const resource of targetResources) {

@@ -5,9 +5,12 @@ from __future__ import annotations
 
 import argparse
 import getpass
+import hashlib
 import hmac
 import html
 import json
+import os
+import pathlib
 import secrets
 import threading
 import time
@@ -19,6 +22,7 @@ from urllib.parse import urlsplit
 
 SESSION_COOKIE = "demo_session"
 MAX_REQUEST_BODY = 16 * 1024
+PASSWORD_HASH_ITERATIONS = 310_000
 
 
 @dataclass
@@ -29,24 +33,84 @@ class DemoSession:
     action_count: int = 0
 
 
+@dataclass
+class CredentialRecord:
+    username: str
+    salt: bytes
+    password_hash: bytes
+
+    @classmethod
+    def create(cls, username: str, password: str) -> CredentialRecord:
+        salt = secrets.token_bytes(32)
+        return cls(
+            username=username,
+            salt=salt,
+            password_hash=hashlib.pbkdf2_hmac(
+                "sha256",
+                password.encode("utf-8"),
+                salt,
+                PASSWORD_HASH_ITERATIONS,
+            ),
+        )
+
+    def verify(self, username: str, password: str) -> bool:
+        candidate = hashlib.pbkdf2_hmac(
+            "sha256",
+            password.encode("utf-8"),
+            self.salt,
+            PASSWORD_HASH_ITERATIONS,
+        )
+        return hmac.compare_digest(username, self.username) and hmac.compare_digest(
+            candidate,
+            self.password_hash,
+        )
+
+
 class DemoApplicationState:
     def __init__(
         self,
         credentials: dict[str, tuple[str, str]],
         session_ttl_seconds: int,
+        credential_state_file: pathlib.Path | None = None,
     ) -> None:
-        self.credentials = credentials
+        self.credentials = {
+            resource: CredentialRecord.create(username, password)
+            for resource, (username, password) in credentials.items()
+        }
         self.session_ttl_seconds = session_ttl_seconds
+        self.credential_state_file = credential_state_file
         self.sessions: dict[str, DemoSession] = {}
         self.lock = threading.Lock()
+
+        if self.credential_state_file is not None:
+            self._save_credentials_locked()
+
+    @classmethod
+    def load(
+        cls,
+        credential_state_file: pathlib.Path,
+        session_ttl_seconds: int,
+    ) -> DemoApplicationState:
+        payload = json.loads(credential_state_file.read_text(encoding="utf-8"))
+        state = cls.__new__(cls)
+        state.credentials = {
+            resource: CredentialRecord(
+                username=record["username"],
+                salt=bytes.fromhex(record["salt"]),
+                password_hash=bytes.fromhex(record["passwordHash"]),
+            )
+            for resource, record in payload["credentials"].items()
+        }
+        state.session_ttl_seconds = session_ttl_seconds
+        state.credential_state_file = credential_state_file
+        state.sessions = {}
+        state.lock = threading.Lock()
+        return state
 
     def authenticate(self, resource: str, username: str, password: str) -> str | None:
         expected = self.credentials.get(resource)
 
-        if expected is None or not (
-            hmac.compare_digest(username, expected[0])
-            and hmac.compare_digest(password, expected[1])
-        ):
+        if expected is None or not expected.verify(username, password):
             return None
 
         token = secrets.token_urlsafe(48)
@@ -60,6 +124,38 @@ class DemoApplicationState:
             )
 
         return token
+
+    def rotate_password(
+        self,
+        resource: str,
+        username: str,
+        current_password: str,
+        new_password: str,
+    ) -> bool:
+        if not new_password or len(new_password) < 20:
+            return False
+
+        with self.lock:
+            expected = self.credentials.get(resource)
+
+            if (
+                expected is None
+                or not expected.verify(username, current_password)
+            ):
+                return False
+
+            self.credentials[resource] = CredentialRecord.create(username, new_password)
+            self._save_credentials_locked()
+            expired_tokens = [
+                token
+                for token, session in self.sessions.items()
+                if session.resource == resource
+            ]
+
+            for token in expired_tokens:
+                del self.sessions[token]
+
+        return True
 
     def get_session(self, token: str | None, resource: str) -> DemoSession | None:
         if not token:
@@ -100,9 +196,35 @@ class DemoApplicationState:
             self.sessions.clear()
 
         for resource, credential in list(self.credentials.items()):
-            self.credentials[resource] = ("", "")
+            credential.salt = b""
+            credential.password_hash = b""
 
         self.credentials.clear()
+
+    def _save_credentials_locked(self) -> None:
+        if self.credential_state_file is None:
+            return
+
+        path = self.credential_state_file
+        path.parent.mkdir(mode=0o750, parents=True, exist_ok=True)
+        temporary = path.with_name(f".{path.name}.{secrets.token_hex(8)}.tmp")
+        payload = {
+            "version": 1,
+            "credentials": {
+                resource: {
+                    "username": record.username,
+                    "salt": record.salt.hex(),
+                    "passwordHash": record.password_hash.hex(),
+                }
+                for resource, record in self.credentials.items()
+            },
+        }
+        temporary.write_text(
+            json.dumps(payload, separators=(",", ":")),
+            encoding="utf-8",
+        )
+        os.chmod(temporary, 0o600)
+        os.replace(temporary, path)
 
     def _remove_expired_locked(self) -> None:
         now = time.time()
@@ -197,7 +319,15 @@ def create_handler(state: DemoApplicationState):
             route = urlsplit(self.path).path
 
             if route == "/health":
-                self._send_json(200, {"status": "ok", "sessionMode": "cookie"})
+                self._send_json(
+                    200,
+                    {
+                        "status": "ok",
+                        "sessionMode": "cookie",
+                        "credentialRotation": True,
+                    },
+                    headers={"X-Credential-Rotation": "supported"},
+                )
                 return
 
             resource, relative_path = self._parse_resource_path(route)
@@ -260,6 +390,39 @@ def create_handler(state: DemoApplicationState):
                         f"Path=/{resource}/; Max-Age={state.session_ttl_seconds}"
                     ),
                 )
+                return
+
+            if relative_path == "api/password":
+                payload = self._read_json_body()
+
+                if payload is None:
+                    return
+
+                username = payload.get("username")
+                current_password = payload.get("currentPassword")
+                new_password = payload.get("newPassword")
+
+                if not all(
+                    isinstance(value, str)
+                    for value in (username, current_password, new_password)
+                ):
+                    self._send_json(400, {"error": "invalid_rotation_request"})
+                    return
+
+                rotated = state.rotate_password(
+                    resource,
+                    username,
+                    current_password,
+                    new_password,
+                )
+                current_password = ""
+                new_password = ""
+
+                if not rotated:
+                    self._send_json(401, {"error": "rotation_rejected"})
+                    return
+
+                self._send_json(200, {"status": "password_rotated"})
                 return
 
             token = self._read_session_token()
@@ -346,6 +509,7 @@ def create_handler(state: DemoApplicationState):
             status: int,
             payload: dict[str, object],
             cookie: str | None = None,
+            headers: dict[str, str] | None = None,
         ) -> None:
             body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
             self.send_response(status)
@@ -355,6 +519,9 @@ def create_handler(state: DemoApplicationState):
 
             if cookie:
                 self.send_header("Set-Cookie", cookie)
+
+            for name, value in (headers or {}).items():
+                self.send_header(name, value)
 
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
@@ -382,31 +549,47 @@ def main() -> None:
     parser.add_argument("--test-user", default="demo-test")
     parser.add_argument("--admin-user", default="demo-admin")
     parser.add_argument("--session-ttl-seconds", type=int, default=300)
+    parser.add_argument(
+        "--credential-state-file",
+        type=pathlib.Path,
+        default=None,
+        help="File containing only salted password hashes for restart persistence",
+    )
     args = parser.parse_args()
 
     if args.session_ttl_seconds < 60 or args.session_ttl_seconds > 3600:
         raise SystemExit("Session TTL must be between 60 and 3600 seconds")
 
-    test_password = getpass.getpass("Пароль test-app (должен совпадать с Vault): ")
-    admin_password = getpass.getpass(
-        "Пароль admin-panel (должен совпадать с Vault): "
-    )
+    if args.credential_state_file and args.credential_state_file.exists():
+        state = DemoApplicationState.load(
+            args.credential_state_file,
+            args.session_ttl_seconds,
+        )
+    else:
+        test_password = getpass.getpass(
+            "Пароль test-app (должен совпадать с Vault): "
+        )
+        admin_password = getpass.getpass(
+            "Пароль admin-panel (должен совпадать с Vault): "
+        )
 
-    if not test_password or not admin_password:
-        raise SystemExit("Пароли не могут быть пустыми")
+        if not test_password or not admin_password:
+            raise SystemExit("Пароли не могут быть пустыми")
 
-    state = DemoApplicationState(
-        {
-            "test-app": (args.test_user, test_password),
-            "admin-panel": (args.admin_user, admin_password),
-        },
-        args.session_ttl_seconds,
-    )
-    test_password = ""
-    admin_password = ""
+        state = DemoApplicationState(
+            {
+                "test-app": (args.test_user, test_password),
+                "admin-panel": (args.admin_user, admin_password),
+            },
+            args.session_ttl_seconds,
+            args.credential_state_file,
+        )
+        test_password = ""
+        admin_password = ""
     server = ThreadingHTTPServer((args.host, args.port), create_handler(state))
     print(f"Demo resource is listening on http://{args.host}:{args.port}")
-    print("Credentials and sessions are kept only in process memory. Press Ctrl+C to stop.")
+    print("Only salted password hashes are persisted; plaintext passwords are not stored.")
+    print("Press Ctrl+C to stop.")
 
     try:
         server.serve_forever()

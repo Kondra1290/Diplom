@@ -60,10 +60,7 @@
 }
 
 .admin-navigation {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 24px;
+  display: block;
   margin-bottom: 22px;
   padding: 22px 24px;
   border: 1px solid #b7e4cb;
@@ -87,9 +84,21 @@
 }
 
 .admin-navigation nav {
+  position: fixed;
+  z-index: 20;
+  top: 24px;
+  left: 24px;
   display: grid;
-  grid-template-columns: repeat(2, minmax(150px, 1fr));
+  grid-template-columns: 1fr;
   gap: 9px;
+  width: 220px;
+  max-height: calc(100vh - 48px);
+  padding: 14px;
+  overflow-y: auto;
+  border: 1px solid #b7e4cb;
+  border-radius: 16px;
+  background: #f1fff7;
+  box-shadow: 0 12px 36px rgb(18 27 45 / 12%);
 }
 
 .admin-navigation a {
@@ -109,6 +118,17 @@
   border-color: #76bc94;
   outline: none;
   background: #e6faef;
+}
+
+.admin-shell {
+  width: min(1160px, calc(100% - 294px));
+  margin-right: 24px;
+  margin-left: 270px;
+}
+
+.admin-panel,
+.audit-panel {
+  scroll-margin-top: 18px;
 }
 
 .content-grid {
@@ -777,12 +797,27 @@ th {
     grid-template-columns: 1fr;
   }
 
-  .admin-navigation {
-    grid-template-columns: 1fr;
+  .admin-shell {
+    width: calc(100% - 156px);
+    margin-right: 12px;
+    margin-left: 144px;
   }
 
   .admin-navigation nav {
+    top: 12px;
+    left: 12px;
     grid-template-columns: 1fr;
+    width: 112px;
+    max-height: calc(100vh - 24px);
+    padding: 8px;
+    gap: 7px;
+    border-radius: 12px;
+  }
+
+  .admin-navigation a {
+    padding: 9px 7px;
+    font-size: 10px;
+    line-height: 1.25;
   }
 
   .panel {

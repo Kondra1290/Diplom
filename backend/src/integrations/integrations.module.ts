@@ -4,6 +4,7 @@ import { Module } from '@nestjs/common';
 import { AuthModule } from '../auth/auth.module';
 import { OpaService } from './opa.service';
 import { VaultService } from './vault.service';
+import { VaultRotationService } from './vault-rotation.service';
 
 @Module({
   imports: [
@@ -13,7 +14,7 @@ import { VaultService } from './vault.service';
       maxRedirects: 0,
     }),
   ],
-  providers: [OpaService, VaultService],
-  exports: [OpaService, VaultService],
+  providers: [OpaService, VaultService, VaultRotationService],
+  exports: [OpaService, VaultService, VaultRotationService],
 })
 export class IntegrationsModule {}

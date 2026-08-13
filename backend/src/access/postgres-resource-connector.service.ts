@@ -30,6 +30,78 @@ export interface PostgresTableContent {
 
 @Injectable()
 export class PostgresResourceConnectorService {
+  async rotateCredential(
+    resource: Resource,
+    current: SensitiveCredential,
+    replacement: SensitiveCredential,
+  ): Promise<void> {
+    if (resource.connectorType !== 'postgres_broker' || !resource.targetUrl) {
+      throw new ServiceUnavailableException(
+        'PostgreSQL resource connector is not configured',
+      );
+    }
+
+    const target = this.parseTarget(resource.targetUrl);
+
+    await current.withPlaintext(async (username, currentPassword) =>
+      replacement.withPlaintext(async (replacementUsername, newPassword) => {
+        if (
+          replacementUsername !== username ||
+          !['pm_demo_editor', 'pm_demo_reader'].includes(username)
+        ) {
+          throw new ServiceUnavailableException(
+            'Unexpected PostgreSQL rotation role',
+          );
+        }
+
+        const client = this.createRotationClient(
+          target,
+          username,
+          currentPassword,
+        );
+
+        try {
+          await client.connect();
+          this.clearClientPassword(client);
+          // The read-only demo role has this setting as a role default. A
+          // password change is a control-plane operation and must run outside
+          // that read-only session default.
+          await client.query('SET default_transaction_read_only = off');
+          const quotedRole = `"${username.replaceAll('"', '""')}"`;
+          const quotedPassword = `'${newPassword.replaceAll("'", "''")}'`;
+          await client.query(
+            `ALTER ROLE ${quotedRole} PASSWORD ${quotedPassword}`,
+          );
+        } finally {
+          this.clearClientPassword(client);
+          await client.end().catch(() => undefined);
+        }
+      }),
+    );
+
+    await replacement.withPlaintext(async (username, password) => {
+      const verification = this.createRotationClient(
+        target,
+        username,
+        password,
+      );
+
+      try {
+        await verification.connect();
+        this.clearClientPassword(verification);
+        const result = await verification.query<{ current_user: string }>(
+          'SELECT current_user',
+        );
+        if (result.rows[0]?.current_user !== username) {
+          throw new Error('PostgreSQL returned an unexpected role');
+        }
+      } finally {
+        this.clearClientPassword(verification);
+        await verification.end().catch(() => undefined);
+      }
+    });
+  }
+
   async createSession(
     resource: Resource,
     identityUsername: string,
@@ -257,6 +329,25 @@ export class PostgresResourceConnectorService {
       port: Number(target.port || 5432),
       database,
     };
+  }
+
+  private createRotationClient(
+    target: { hostname: string; port: number; database: string },
+    username: string,
+    password: string,
+  ): Client {
+    return new Client({
+      host: target.hostname,
+      port: target.port,
+      database: target.database,
+      user: username,
+      password,
+      application_name: 'password-manager-credential-rotation',
+      connectionTimeoutMillis: 5_000,
+      statement_timeout: 5_000,
+      query_timeout: 7_000,
+      ssl: false,
+    });
   }
 
   private async readColumns(

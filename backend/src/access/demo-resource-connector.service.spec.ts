@@ -140,4 +140,62 @@ describe('DemoResourceConnectorService', () => {
     ).toBe('demo_session=opaque');
     session.cookie.fill(0);
   });
+
+  it('keeps the rotation body intact until the asynchronous request completes', async () => {
+    let requestNumber = 0;
+    let rotationPayload: Record<string, string> | undefined;
+    let rotationBuffer: Buffer | undefined;
+    targetHttpService.request.mockImplementation(
+      (_target: URL, configuration: AxiosRequestConfig) => {
+        requestNumber += 1;
+
+        if (requestNumber === 1) {
+          rotationBuffer = configuration.data as Buffer;
+          return new Promise((resolve) => {
+            queueMicrotask(() => {
+              rotationPayload = JSON.parse(
+                (configuration.data as Buffer).toString('utf8'),
+              ) as Record<string, string>;
+              resolve({ status: 200, headers: {}, data: Buffer.from('{}') });
+            });
+          });
+        }
+
+        if (requestNumber === 2) {
+          return Promise.resolve({
+            status: 201,
+            headers: {
+              'set-cookie': ['demo_session=opaque; Path=/test-app/'],
+            },
+            data: Buffer.from('{}'),
+          });
+        }
+
+        return Promise.resolve({
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+          data: Buffer.from('{}'),
+        });
+      },
+    );
+    const current = SensitiveCredential.consume({
+      username: 'demo-test',
+      password: 'current-secret',
+    });
+    const replacement = SensitiveCredential.consume({
+      username: 'demo-test',
+      password: 'replacement-secret-value',
+    });
+
+    await createService().rotateCredential(resource, current, replacement);
+    current.dispose();
+    replacement.dispose();
+
+    expect(rotationPayload).toEqual({
+      username: 'demo-test',
+      currentPassword: 'current-secret',
+      newPassword: 'replacement-secret-value',
+    });
+    expect(rotationBuffer?.every((value) => value === 0)).toBe(true);
+  });
 });

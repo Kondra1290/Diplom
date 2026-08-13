@@ -1,0 +1,218 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { Agent } from 'node:https';
+
+import { HttpService } from '@nestjs/axios';
+import { Injectable, ServiceUnavailableException } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { AxiosResponse } from 'axios';
+import { firstValueFrom } from 'rxjs';
+
+import { CredentialSecret } from './vault.service';
+
+interface VaultLoginResponse {
+  auth: { client_token: string; lease_duration: number };
+}
+
+interface VaultReadResponse {
+  data: {
+    data: CredentialSecret;
+    metadata: { version: number };
+  };
+}
+
+interface VaultWriteResponse {
+  data: { version: number };
+}
+
+interface CachedToken {
+  value: string;
+  expiresAt: number;
+}
+
+export interface VersionedCredentialSecret {
+  secret: CredentialSecret;
+  version: number;
+}
+
+/** Uses a dedicated AppRole that can only read and update managed credentials. */
+@Injectable()
+export class VaultRotationService {
+  private readonly vaultAddress: string;
+  private readonly roleId?: string;
+  private readonly secretId?: string;
+  private readonly httpsAgent?: Agent;
+  private cachedToken?: CachedToken;
+
+  constructor(
+    private readonly httpService: HttpService,
+    configService: ConfigService,
+  ) {
+    this.vaultAddress = configService
+      .getOrThrow<string>('VAULT_ADDR')
+      .replace(/\/+$/, '');
+    this.roleId = configService.get<string>('VAULT_ROTATION_ROLE_ID');
+    this.secretId = configService.get<string>('VAULT_ROTATION_SECRET_ID');
+
+    if (this.vaultAddress.startsWith('https://')) {
+      const caPath = configService.getOrThrow<string>('VAULT_CA_PATH');
+
+      if (!existsSync(caPath)) {
+        throw new Error(`Vault CA certificate not found: ${caPath}`);
+      }
+
+      this.httpsAgent = new Agent({
+        ca: readFileSync(caPath),
+        rejectUnauthorized: true,
+        minVersion: 'TLSv1.2',
+      });
+    }
+  }
+
+  isConfigured(): boolean {
+    return Boolean(this.roleId && this.secretId);
+  }
+
+  async readCredential(
+    mount: string,
+    path: string,
+  ): Promise<VersionedCredentialSecret> {
+    const response = await this.requestWithRetry<VaultReadResponse>(
+      'get',
+      `${this.vaultAddress}/v1/${this.encodePath(mount)}/data/${this.encodePath(path)}`,
+    );
+    const secret = response.data.data.data;
+    const version = response.data.data.metadata?.version;
+
+    if (
+      !secret ||
+      typeof secret.username !== 'string' ||
+      !secret.username ||
+      typeof secret.password !== 'string' ||
+      !secret.password ||
+      !Number.isSafeInteger(version) ||
+      version <= 0
+    ) {
+      throw new ServiceUnavailableException(
+        'Vault returned invalid managed credentials',
+      );
+    }
+
+    return { secret, version };
+  }
+
+  async writeCredential(
+    mount: string,
+    path: string,
+    secret: CredentialSecret,
+    expectedVersion: number,
+  ): Promise<number> {
+    const response = await this.requestWithRetry<VaultWriteResponse>(
+      'post',
+      `${this.vaultAddress}/v1/${this.encodePath(mount)}/data/${this.encodePath(path)}`,
+      {
+        data: secret,
+        options: { cas: expectedVersion },
+      },
+    );
+    const version = response.data.data?.version;
+
+    if (!Number.isSafeInteger(version) || version <= expectedVersion) {
+      throw new ServiceUnavailableException(
+        'Vault did not confirm the new credential version',
+      );
+    }
+
+    return version;
+  }
+
+  private async requestWithRetry<T>(
+    method: 'get' | 'post',
+    url: string,
+    body?: unknown,
+  ): Promise<AxiosResponse<T>> {
+    this.requireConfigured();
+
+    try {
+      return await this.request<T>(method, url, body, await this.getToken());
+    } catch (error: unknown) {
+      if (this.getHttpStatus(error) === 403) {
+        this.cachedToken = undefined;
+        return this.request<T>(method, url, body, await this.getToken());
+      }
+
+      throw new ServiceUnavailableException(
+        'Credential rotation could not access Vault',
+      );
+    }
+  }
+
+  private async request<T>(
+    method: 'get' | 'post',
+    url: string,
+    body: unknown,
+    token: string,
+  ): Promise<AxiosResponse<T>> {
+    const configuration = {
+      headers: { 'X-Vault-Token': token },
+      httpsAgent: this.httpsAgent,
+    };
+
+    return method === 'get'
+      ? firstValueFrom(this.httpService.get<T>(url, configuration))
+      : firstValueFrom(this.httpService.post<T>(url, body, configuration));
+  }
+
+  private async getToken(): Promise<string> {
+    if (this.cachedToken && Date.now() < this.cachedToken.expiresAt) {
+      return this.cachedToken.value;
+    }
+
+    const response = await firstValueFrom(
+      this.httpService.post<VaultLoginResponse>(
+        `${this.vaultAddress}/v1/auth/approle/login`,
+        { role_id: this.roleId, secret_id: this.secretId },
+        { httpsAgent: this.httpsAgent },
+      ),
+    );
+    const token = response.data.auth?.client_token;
+    const leaseDuration = response.data.auth?.lease_duration;
+
+    if (!token || !Number.isFinite(leaseDuration) || leaseDuration <= 0) {
+      throw new ServiceUnavailableException(
+        'Vault rotation AppRole login failed',
+      );
+    }
+
+    const lifetime = leaseDuration * 1000;
+    this.cachedToken = {
+      value: token,
+      expiresAt: Date.now() + lifetime - Math.min(30_000, lifetime / 2),
+    };
+
+    return token;
+  }
+
+  private requireConfigured(): void {
+    if (!this.isConfigured()) {
+      throw new ServiceUnavailableException(
+        'Vault credential rotation AppRole is not configured',
+      );
+    }
+  }
+
+  private encodePath(value: string): string {
+    return value
+      .split('/')
+      .filter(Boolean)
+      .map((part) => encodeURIComponent(part))
+      .join('/');
+  }
+
+  private getHttpStatus(error: unknown): number | undefined {
+    if (error && typeof error === 'object' && 'response' in error) {
+      return (error as { response?: { status?: number } }).response?.status;
+    }
+
+    return undefined;
+  }
+}

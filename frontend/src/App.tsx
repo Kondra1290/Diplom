@@ -96,6 +96,32 @@ interface CredentialReferenceSummary {
   label: string;
 }
 
+interface CredentialRotationSummary {
+  id: string;
+  resourceCode: string;
+  supported: boolean;
+  configured: boolean;
+  status: "NEVER" | "RUNNING" | "SUCCEEDED" | "FAILED" | "RECOVERY_REQUIRED";
+  actorUsername: string | null;
+  startedAt: string | null;
+  completedAt: string | null;
+  message: string | null;
+}
+
+function credentialRotationStatusLabel(
+  status: CredentialRotationSummary["status"] | undefined,
+): string {
+  return (
+    {
+      NEVER: "Не выполнялась",
+      RUNNING: "Выполняется",
+      SUCCEEDED: "Успешно",
+      FAILED: "Ошибка с откатом",
+      RECOVERY_REQUIRED: "Требуется восстановление",
+    }[status ?? "NEVER"] ?? "Не выполнялась"
+  );
+}
+
 interface LdapUserAdministrationSummary {
   username: string;
   displayName: string;
@@ -376,6 +402,9 @@ function App() {
   const [credentialReferences, setCredentialReferences] = useState<
     CredentialReferenceSummary[]
   >([]);
+  const [credentialRotations, setCredentialRotations] = useState<
+    CredentialRotationSummary[]
+  >([]);
   const [adminUsers, setAdminUsers] = useState<LdapUserAdministrationSummary[]>(
     [],
   );
@@ -430,6 +459,7 @@ function App() {
   const [isCertificateActionLoading, setIsCertificateActionLoading] =
     useState(false);
   const [isResourceActionLoading, setIsResourceActionLoading] = useState(false);
+  const [rotatingResourceCode, setRotatingResourceCode] = useState<string>();
   const [isUserActionLoading, setIsUserActionLoading] = useState(false);
   const accessDetailsUser = adminUsers.find(
     (user) => user.username === accessDetailsUsername,
@@ -528,16 +558,20 @@ function App() {
           }
 
           try {
-            const [catalog, references] = await Promise.all([
+            const [catalog, references, rotations] = await Promise.all([
               getJson<ResourceAdministrationSummary[]>("/admin/resources"),
               getJson<CredentialReferenceSummary[]>(
                 "/admin/resources/credential-references",
+              ),
+              getJson<CredentialRotationSummary[]>(
+                "/admin/resources/rotations",
               ),
             ]);
 
             if (!cancelled) {
               setAdminResources(catalog);
               setCredentialReferences(references);
+              setCredentialRotations(rotations);
               setNewResourceCredentialReferenceId(
                 (current) => current || references[0]?.id || "",
               );
@@ -741,14 +775,16 @@ function App() {
     }
 
     try {
-      const [catalog, references] = await Promise.all([
+      const [catalog, references, rotations] = await Promise.all([
         getJson<ResourceAdministrationSummary[]>("/admin/resources"),
         getJson<CredentialReferenceSummary[]>(
           "/admin/resources/credential-references",
         ),
+        getJson<CredentialRotationSummary[]>("/admin/resources/rotations"),
       ]);
       setAdminResources(catalog);
       setCredentialReferences(references);
+      setCredentialRotations(rotations);
       setNewResourceCredentialReferenceId(
         (current) => current || references[0]?.id || "",
       );
@@ -1041,6 +1077,34 @@ function App() {
     }
   }
 
+  async function rotateResourceCredential(code: string) {
+    setRotatingResourceCode(code);
+    setResourceAdminError(undefined);
+    setResourceAdminMessage(undefined);
+
+    try {
+      const rotation = await postJson<CredentialRotationSummary>(
+        `/admin/resources/${encodeURIComponent(code)}/rotate`,
+        {},
+      );
+      setResourceAdminMessage(
+        rotation.status === "SUCCEEDED"
+          ? `Учётные данные ресурса ${code} успешно изменены.`
+          : rotation.message || "Ротация завершена.",
+      );
+      await Promise.all([refreshAdminResources(), refreshAudit()]);
+    } catch (requestError: unknown) {
+      setResourceAdminError(
+        requestError instanceof Error
+          ? requestError.message
+          : "Не удалось изменить учётные данные ресурса.",
+      );
+      await refreshAdminResources();
+    } finally {
+      setRotatingResourceCode(undefined);
+    }
+  }
+
   async function issueCertificate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setCertificateError(undefined);
@@ -1316,7 +1380,7 @@ function App() {
   }
 
   return (
-    <main className="shell">
+    <main className={`shell${isAdminConsole ? " admin-shell" : ""}`}>
       <header className="header">
         <div className="brand-mark" aria-hidden="true">
           PM
@@ -1949,11 +2013,17 @@ function App() {
                   <th>Учётные данные</th>
                   <th>Целевой URL</th>
                   <th>Статус</th>
+                  <th>Ротация</th>
                   <th>Действие</th>
                 </tr>
               </thead>
               <tbody>
-                {adminResources.map((item) => (
+                {adminResources.map((item) => {
+                  const rotation = credentialRotations.find(
+                    (entry) => entry.resourceCode === item.code,
+                  );
+
+                  return (
                   <tr key={item.code}>
                     <td>
                       <code className="serial-number">{item.code}</code>
@@ -1975,22 +2045,55 @@ function App() {
                       </span>
                     </td>
                     <td>
-                      <button
-                        className="secondary table-action"
-                        type="button"
-                        disabled={isResourceActionLoading}
-                        onClick={() =>
-                          void setResourceActive(item.code, !item.active)
-                        }
+                      <span
+                        className={`result-tag ${
+                          rotation?.status === "SUCCEEDED"
+                            ? "result-SUCCESS"
+                            : rotation?.status === "FAILED" ||
+                                rotation?.status === "RECOVERY_REQUIRED"
+                              ? "result-DENY"
+                              : ""
+                        }`}
                       >
-                        {item.active ? "Отключить" : "Включить"}
-                      </button>
+                        {credentialRotationStatusLabel(rotation?.status)}
+                      </span>
+                    </td>
+                    <td>
+                      <div className="table-action-group">
+                        <button
+                          className="secondary table-action"
+                          type="button"
+                          disabled={isResourceActionLoading || Boolean(rotatingResourceCode)}
+                          onClick={() =>
+                            void setResourceActive(item.code, !item.active)
+                          }
+                        >
+                          {item.active ? "Отключить" : "Включить"}
+                        </button>
+                        <button
+                          data-testid={`rotate-${item.code}`}
+                          className="secondary table-action"
+                          type="button"
+                          disabled={
+                            Boolean(rotatingResourceCode) ||
+                            !rotation?.supported ||
+                            !rotation?.configured ||
+                            rotation?.status === "RUNNING"
+                          }
+                          onClick={() => void rotateResourceCredential(item.code)}
+                        >
+                          {rotatingResourceCode === item.code
+                            ? "Ротация…"
+                            : "Сменить пароль"}
+                        </button>
+                      </div>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
                 {adminResources.length === 0 && (
                   <tr>
-                    <td colSpan={6}>Каталог ресурсов пуст.</td>
+                    <td colSpan={7}>Каталог ресурсов пуст.</td>
                   </tr>
                 )}
               </tbody>
@@ -2257,6 +2360,15 @@ function App() {
                 </option>
                 <option value="CLIENT_CERTIFICATE_RESTORED">
                   CLIENT_CERTIFICATE_RESTORED
+                </option>
+                <option value="CREDENTIAL_ROTATION_STARTED">
+                  CREDENTIAL_ROTATION_STARTED
+                </option>
+                <option value="CREDENTIAL_ROTATION_SUCCEEDED">
+                  CREDENTIAL_ROTATION_SUCCEEDED
+                </option>
+                <option value="CREDENTIAL_ROTATION_FAILED">
+                  CREDENTIAL_ROTATION_FAILED
                 </option>
               </select>
             </label>

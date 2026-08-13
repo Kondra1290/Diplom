@@ -16,6 +16,7 @@ import { Resource } from '../resources/resource.entity';
 import { CredentialReference } from '../resources/credential-reference.entity';
 import { CreateResourceDto } from './dto/create-resource.dto';
 import { UpdateResourceDto } from './dto/update-resource.dto';
+import { CredentialRotationJob } from './credential-rotation.entity';
 
 interface AdministrationContext {
   actor: LdapUserIdentity;
@@ -163,6 +164,16 @@ export class ResourceAdministrationService {
 
       if (!resource) {
         throw new NotFoundException('Ресурс не найден');
+      }
+
+      const runningRotation = await entityManager
+        .getRepository(CredentialRotationJob)
+        .findOneBy({ resourceId: resource.id, status: 'RUNNING' });
+
+      if (runningRotation) {
+        throw new ConflictException(
+          'Параметры ресурса нельзя менять во время ротации',
+        );
       }
 
       if (input.name !== undefined) {

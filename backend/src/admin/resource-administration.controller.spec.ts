@@ -5,6 +5,7 @@ import { CertificateRevocationService } from '../auth/certificate-revocation.ser
 import { LdapService } from '../ldap/ldap.service';
 import { ResourceAdministrationController } from './resource-administration.controller';
 import { ResourceAdministrationService } from './resource-administration.service';
+import { CredentialRotationService } from './credential-rotation.service';
 
 describe('ResourceAdministrationController', () => {
   const administrationService = {
@@ -14,6 +15,10 @@ describe('ResourceAdministrationController', () => {
   };
   const ldapService = {
     findIdentity: jest.fn(),
+  };
+  const credentialRotationService = {
+    list: jest.fn(),
+    rotate: jest.fn(),
   };
   let controller: ResourceAdministrationController;
 
@@ -26,6 +31,10 @@ describe('ResourceAdministrationController', () => {
         {
           provide: ResourceAdministrationService,
           useValue: administrationService,
+        },
+        {
+          provide: CredentialRotationService,
+          useValue: credentialRotationService,
         },
         {
           provide: LdapService,

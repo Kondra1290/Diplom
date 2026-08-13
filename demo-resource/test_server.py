@@ -1,6 +1,7 @@
 import importlib.util
 import pathlib
 import sys
+import tempfile
 import unittest
 
 
@@ -55,6 +56,62 @@ class DemoApplicationStateTest(unittest.TestCase):
         self.assertIn("Доступ предоставлен", page)
         self.assertNotIn("test-password", page)
         self.assertNotIn("admin-password", page)
+
+    def test_password_rotation_invalidates_old_password_and_sessions(self) -> None:
+        token = self.state.authenticate("test-app", "demo-test", "test-password")
+        rotated = self.state.rotate_password(
+            "test-app",
+            "demo-test",
+            "test-password",
+            "replacement-password-123!",
+        )
+
+        self.assertTrue(rotated)
+        self.assertIsNone(self.state.get_session(token, "test-app"))
+        self.assertIsNone(
+            self.state.authenticate("test-app", "demo-test", "test-password")
+        )
+        self.assertIsNotNone(
+            self.state.authenticate(
+                "test-app",
+                "demo-test",
+                "replacement-password-123!",
+            )
+        )
+
+    def test_rotated_password_survives_restart_without_plaintext_storage(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            state_file = pathlib.Path(directory) / "credentials.json"
+            state = demo_server.DemoApplicationState(
+                {"test-app": ("demo-test", "test-password")},
+                300,
+                state_file,
+            )
+            self.assertTrue(
+                state.rotate_password(
+                    "test-app",
+                    "demo-test",
+                    "test-password",
+                    "replacement-password-123!",
+                )
+            )
+            state.close()
+
+            serialized = state_file.read_text(encoding="utf-8")
+            self.assertNotIn("test-password", serialized)
+            self.assertNotIn("replacement-password-123!", serialized)
+
+            restored = demo_server.DemoApplicationState.load(state_file, 300)
+            try:
+                self.assertIsNotNone(
+                    restored.authenticate(
+                        "test-app",
+                        "demo-test",
+                        "replacement-password-123!",
+                    )
+                )
+            finally:
+                restored.close()
 
 
 if __name__ == "__main__":
