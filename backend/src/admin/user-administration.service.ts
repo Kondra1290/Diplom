@@ -17,19 +17,14 @@ import {
   AuditEventTypeCode,
   AuditService,
 } from '../audit/audit.service';
-import { VaultService } from '../integrations/vault.service';
-import { LdapService, LdapUserIdentity } from '../ldap/ldap.service';
+import { LdapUserIdentity } from '../ldap/ldap.service';
 import {
   ResourceService,
   ResourceSummary,
 } from '../resources/resource.service';
 import { CreateLdapUserDto } from './dto/create-ldap-user.dto';
+import { LdapManagementCredentialService } from './ldap-management-credential.service';
 import { UpdateLdapUserAccessDto } from './dto/update-ldap-user-access.dto';
-
-interface LdapManagementSecret {
-  bindDn: string;
-  password: string;
-}
 
 interface AdministrationContext {
   actor: LdapUserIdentity;
@@ -72,8 +67,7 @@ export class UserAdministrationService {
 
   constructor(
     private readonly configService: ConfigService,
-    private readonly ldapService: LdapService,
-    private readonly vaultService: VaultService,
+    private readonly ldapManagementCredentialService: LdapManagementCredentialService,
     private readonly auditService: AuditService,
     private readonly accessSessionService: AccessSessionService,
     private readonly resourceService: ResourceService,
@@ -883,41 +877,7 @@ export class UserAdministrationService {
   private async withManagementClient<T>(
     operation: (client: Client) => Promise<T>,
   ): Promise<T> {
-    const mount = this.configService.get<string>(
-      'LDAP_MANAGEMENT_VAULT_MOUNT',
-      'secret',
-    );
-    const path = this.configService.get<string>(
-      'LDAP_MANAGEMENT_VAULT_PATH',
-      'ldap-management',
-    );
-    const secret = await this.vaultService.readSecret<LdapManagementSecret>(
-      path,
-      mount,
-    );
-
-    if (
-      typeof secret.bindDn !== 'string' ||
-      secret.bindDn.trim().length === 0 ||
-      typeof secret.password !== 'string' ||
-      secret.password.length === 0
-    ) {
-      secret.password = '';
-      throw new ServiceUnavailableException(
-        'Секрет управления LDAP имеет неверный формат',
-      );
-    }
-
-    const client = this.ldapService.createClient();
-
-    try {
-      await client.bind(secret.bindDn, secret.password);
-      return await operation(client);
-    } finally {
-      secret.bindDn = '';
-      secret.password = '';
-      await client.unbind().catch(() => undefined);
-    }
+    return this.ldapManagementCredentialService.withClient(operation);
   }
 
   private readFirst(entry: Entry, attribute: string): string | undefined {

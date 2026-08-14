@@ -17,3 +17,7 @@ path "secret/data/postgres-demo/*" {
 path "secret/data/resources/*" {
   capabilities = ["read", "update"]
 }
+
+path "secret/data/ldap-service-account" {
+  capabilities = ["read", "update"]
+}

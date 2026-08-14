@@ -37,6 +37,12 @@ foreach ($name in @(
   'LDAP_URL',
   'LDAP_CA_PATH',
   'LDAP_TLS_SERVER_NAME',
+  'LDAP_MANAGEMENT_BIND_DN',
+  'LDAP_MANAGEMENT_VAULT_MOUNT',
+  'LDAP_MANAGEMENT_VAULT_PATH',
+  'LDAP_MANAGEMENT_ROTATION_ENABLED',
+  'LDAP_MANAGEMENT_ROTATE_ON_STARTUP',
+  'LDAP_MANAGEMENT_ROTATION_INTERVAL_SECONDS',
   'OPA_URL',
   'OPA_CA_PATH',
   'OPA_CLIENT_CERT_PATH',
@@ -44,6 +50,8 @@ foreach ($name in @(
   'VAULT_ADDR',
   'VAULT_ROLE_ID',
   'VAULT_SECRET_ID',
+  'VAULT_ROTATION_ROLE_ID',
+  'VAULT_ROTATION_SECRET_ID',
   'VAULT_CA_PATH',
   'PGHOST',
   'PGPORT',
@@ -69,6 +77,18 @@ if ($settings.DB_SYNCHRONIZE -ne 'false') {
 
 if ($settings.LDAP_URL -notmatch '^ldaps://') {
   Add-ReadinessIssue 'LDAP_URL must use ldaps:// in production.'
+}
+
+if ($settings.LDAP_MANAGEMENT_BIND_DN -match '^\s*cn=admin(?:,|$)') {
+  Add-ReadinessIssue 'LDAP_MANAGEMENT_BIND_DN must not use cn=admin.'
+}
+
+if ($settings.LDAP_MANAGEMENT_VAULT_PATH -eq 'ldap-management') {
+  Add-ReadinessIssue 'The legacy LDAP RootDN Vault path must not be used.'
+}
+
+if ($settings.LDAP_MANAGEMENT_ROTATION_ENABLED -ne 'true') {
+  Add-ReadinessIssue 'LDAP management credential rotation must be enabled.'
 }
 
 if ($settings.VAULT_ADDR -notmatch '^https://') {

@@ -15,6 +15,7 @@ import { UserAdministrationController } from './user-administration.controller';
 import { UserAdministrationService } from './user-administration.service';
 import { CredentialRotationJob } from './credential-rotation.entity';
 import { CredentialRotationService } from './credential-rotation.service';
+import { LdapManagementCredentialService } from './ldap-management-credential.service';
 
 @Module({
   imports: [
@@ -36,6 +37,7 @@ import { CredentialRotationService } from './credential-rotation.service';
     ResourceAdministrationService,
     UserAdministrationService,
     CredentialRotationService,
+    LdapManagementCredentialService,
   ],
 })
 export class AdminModule {}

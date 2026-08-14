@@ -10,7 +10,7 @@ path "secret/data/grafana" {
   capabilities = ["read"]
 }
 
-path "secret/data/ldap-management" {
+path "secret/data/ldap-service-account" {
   capabilities = ["read"]
 }
 

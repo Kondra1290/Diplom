@@ -25,6 +25,7 @@
     "test:origin": "node ./test/live-browser-origin.mjs",
     "test:admin-certificates": "node ./test/live-admin-certificates.mjs",
     "test:admin-users": "node ./test/live-admin-users.mjs",
+    "test:admin-users-read": "node ./test/live-admin-users-read.mjs",
     "test:preflight": "node ./test/preflight.mjs",
     "test:unknown": "node ./test/live-unknown-user.mjs",
     "test:revocation": "node ./test/live-revocation.mjs",

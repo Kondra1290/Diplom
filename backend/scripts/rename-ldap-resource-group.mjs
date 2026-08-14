@@ -26,6 +26,10 @@ function requireSetting(name) {
   return value;
 }
 
+function normalizeDn(value) {
+  return value.trim().replace(/\s*,\s*/g, ',').toLowerCase();
+}
+
 function resolveBackendPath(value) {
   return isAbsolute(value) ? value : resolve(backendRoot, value);
 }
@@ -109,15 +113,16 @@ async function readLdapManagementSecret() {
   }
 
   try {
-    const mount = process.env.LDAP_MANAGEMENT_VAULT_MOUNT?.trim() || 'secret';
-    const path =
-      process.env.LDAP_MANAGEMENT_VAULT_PATH?.trim() || 'ldap-management';
+    const mount = requireSetting('LDAP_MANAGEMENT_VAULT_MOUNT');
+    const path = requireSetting('LDAP_MANAGEMENT_VAULT_PATH');
+    const expectedBindDn = requireSetting('LDAP_MANAGEMENT_BIND_DN');
     const response = await requestVault(`/v1/${mount}/data/${path}`, { token });
     const secret = response?.data?.data;
 
     if (
-      typeof secret?.bindDn !== 'string' ||
-      secret.bindDn.trim().length === 0 ||
+      typeof secret?.username !== 'string' ||
+      normalizeDn(secret.username) !== normalizeDn(expectedBindDn) ||
+      /^cn=admin(?:,|$)/i.test(normalizeDn(secret.username)) ||
       typeof secret?.password !== 'string' ||
       secret.password.length === 0
     ) {
@@ -125,7 +130,7 @@ async function readLdapManagementSecret() {
     }
 
     return {
-      bindDn: secret.bindDn,
+      bindDn: secret.username,
       password: secret.password,
     };
   } finally {

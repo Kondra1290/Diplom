@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+echo 'This legacy direct RootDN test is disabled. Use backend npm run test:admin-users.' >&2
+exit 1
+
 LDAP_URI=${LDAP_URI:-ldaps://192.168.56.11:636}
 LDAP_ADMIN_DN=${LDAP_ADMIN_DN:-cn=admin,dc=corp,dc=test}
 LDAP_USERS_DN=${LDAP_USERS_DN:-ou=People,dc=corp,dc=test}

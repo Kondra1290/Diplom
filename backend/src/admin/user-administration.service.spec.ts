@@ -3,9 +3,8 @@ import { Test } from '@nestjs/testing';
 
 import { AccessSessionService } from '../access/access-session.service';
 import { AuditService } from '../audit/audit.service';
-import { VaultService } from '../integrations/vault.service';
-import { LdapService } from '../ldap/ldap.service';
 import { ResourceService } from '../resources/resource.service';
+import { LdapManagementCredentialService } from './ldap-management-credential.service';
 import { UserAdministrationService } from './user-administration.service';
 
 describe('UserAdministrationService', () => {
@@ -16,8 +15,6 @@ describe('UserAdministrationService', () => {
     LDAP_MANAGEMENT_GROUP: 'admins',
     LDAP_EMPLOYEE_GROUP: 'employees',
     LDAP_GRAFANA_GROUP: 'grafana-users',
-    LDAP_MANAGEMENT_VAULT_MOUNT: 'secret',
-    LDAP_MANAGEMENT_VAULT_PATH: 'ldap-management',
   };
   const client = {
     bind: jest.fn(),
@@ -27,11 +24,10 @@ describe('UserAdministrationService', () => {
     modify: jest.fn(),
     del: jest.fn(),
   };
-  const ldapService = {
-    createClient: jest.fn(() => client),
-  };
-  const vaultService = {
-    readSecret: jest.fn(),
+  const ldapManagementCredentialService = {
+    withClient: jest.fn((operation: (value: typeof client) => unknown) =>
+      operation(client),
+    ),
   };
   const auditService = {
     record: jest.fn(),
@@ -64,10 +60,6 @@ describe('UserAdministrationService', () => {
     client.add.mockResolvedValue(undefined);
     client.modify.mockResolvedValue(undefined);
     client.del.mockResolvedValue(undefined);
-    vaultService.readSecret.mockResolvedValue({
-      bindDn: 'cn=admin,dc=corp,dc=test',
-      password: 'not-logged',
-    });
     auditService.record.mockResolvedValue(undefined);
     accessSessionService.closeUserSessions.mockResolvedValue(2);
     resourceService.listAll.mockResolvedValue([
@@ -94,8 +86,10 @@ describe('UserAdministrationService', () => {
             getOrThrow: jest.fn((name: string) => settings[name]),
           },
         },
-        { provide: LdapService, useValue: ldapService },
-        { provide: VaultService, useValue: vaultService },
+        {
+          provide: LdapManagementCredentialService,
+          useValue: ldapManagementCredentialService,
+        },
         { provide: AuditService, useValue: auditService },
         { provide: AccessSessionService, useValue: accessSessionService },
         { provide: ResourceService, useValue: resourceService },
