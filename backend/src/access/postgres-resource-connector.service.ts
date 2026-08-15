@@ -5,7 +5,9 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { Client } from 'pg';
+import { ConfigService } from '@nestjs/config';
 
+import { createPostgresTlsOptions } from '../config/postgres-tls';
 import { Resource } from '../resources/resource.entity';
 import { SensitiveCredential } from './sensitive-credential';
 import { PostgresSessionState } from './target-session-state';
@@ -30,6 +32,8 @@ export interface PostgresTableContent {
 
 @Injectable()
 export class PostgresResourceConnectorService {
+  constructor(private readonly configService: ConfigService) {}
+
   async rotateCredential(
     resource: Resource,
     current: SensitiveCredential,
@@ -128,7 +132,7 @@ export class PostgresResourceConnectorService {
         connectionTimeoutMillis: 5_000,
         statement_timeout: 5_000,
         query_timeout: 7_000,
-        ssl: false,
+        ssl: this.createTlsOptions(target.hostname),
       });
 
       try {
@@ -346,7 +350,7 @@ export class PostgresResourceConnectorService {
       connectionTimeoutMillis: 5_000,
       statement_timeout: 5_000,
       query_timeout: 7_000,
-      ssl: false,
+      ssl: this.createTlsOptions(target.hostname),
     });
   }
 
@@ -399,7 +403,9 @@ export class PostgresResourceConnectorService {
     );
     const normalized: Record<string, string | number | boolean | null> = {};
 
-    for (const [name, value] of Object.entries(values)) {
+    for (const [name, value] of Object.entries(
+      values as Record<string, unknown>,
+    )) {
       if (!allowedColumns.has(name)) {
         throw new BadRequestException(`Column is not writable: ${name}`);
       }
@@ -447,9 +453,21 @@ export class PostgresResourceConnectorService {
   }
 
   private clearClientPassword(client: Client): void {
-    const parameters = client.connectionParameters as {
-      password?: string | null;
-    };
+    const parameters = (
+      client as Client & {
+        connectionParameters: { password?: string | null };
+      }
+    ).connectionParameters;
     parameters.password = null;
+  }
+
+  private createTlsOptions(host: string) {
+    return createPostgresTlsOptions(this.configService, host, {
+      mode: 'POSTGRES_RESOURCE_SSL_MODE',
+      caPath: 'POSTGRES_RESOURCE_SSL_CA_PATH',
+      certPath: 'POSTGRES_RESOURCE_SSL_CERT_PATH',
+      keyPath: 'POSTGRES_RESOURCE_SSL_KEY_PATH',
+      serverName: 'POSTGRES_RESOURCE_SSL_SERVER_NAME',
+    });
   }
 }

@@ -59,12 +59,14 @@ export class AccessController {
     @ClientIdentity() clientIdentity: string,
     @ClientCertificateSerialNumber() certificateSerialNumber: string,
     @Param('sessionId', new ParseUUIDPipe()) sessionId: string,
+    @Ip() ipAddress: string,
     @Res() response: Response,
   ): Promise<void> {
     const upstream = await this.accessService.getSessionContent(
       clientIdentity,
       certificateSerialNumber,
       sessionId,
+      ipAddress,
     );
 
     response.setHeader('Content-Type', upstream.contentType);
@@ -79,10 +81,12 @@ export class AccessController {
   listActiveSessions(
     @ClientIdentity() clientIdentity: string,
     @ClientCertificateSerialNumber() certificateSerialNumber: string,
+    @Ip() ipAddress: string,
   ) {
     return this.accessService.listActiveSessions(
       clientIdentity,
       certificateSerialNumber,
+      ipAddress,
     );
   }
 

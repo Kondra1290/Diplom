@@ -3,6 +3,7 @@ import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
 import process from 'node:process';
+import tls from 'node:tls';
 
 import pg from 'pg';
 
@@ -20,6 +21,30 @@ function checkTcp(name, host, port) {
     socket.once('connect', () => finish(true));
     socket.once('timeout', () => finish(false, 'ETIMEDOUT'));
     socket.once('error', (error) => finish(false, error.code));
+  });
+}
+
+function checkTls(name, url, options = {}) {
+  return new Promise((resolve) => {
+    const socket = tls.connect({
+      host: url.hostname,
+      port: Number(url.port || 636),
+      servername: options.servername ?? url.hostname,
+      ca: options.ca,
+      rejectUnauthorized: true,
+      minVersion: 'TLSv1.2',
+      timeout: 5000,
+    });
+    const finish = (available, errorCode) => {
+      socket.destroy();
+      resolve({ name, available, ...(errorCode ? { errorCode } : {}) });
+    };
+
+    socket.once('secureConnect', () =>
+      finish(socket.authorized, socket.authorizationError),
+    );
+    socket.once('timeout', () => finish(false, 'ETIMEDOUT'));
+    socket.once('error', (error) => finish(false, error.code ?? error.message));
   });
 }
 
@@ -86,7 +111,10 @@ const opaMtls = {
   minVersion: 'TLSv1.2',
 };
 const checks = await Promise.all([
-  checkTcp('OpenLDAP', ldapUrl.hostname, Number(ldapUrl.port || 636)),
+  checkTls('OpenLDAP', ldapUrl, {
+    ca: readFileSync(process.env.LDAP_CA_PATH),
+    servername: process.env.LDAP_TLS_SERVER_NAME,
+  }),
   checkTcp('Backend', 'localhost', backendPort),
   checkHttp('OPA', new URL('/health', process.env.OPA_URL), opaMtls),
   checkHttp('Vault', vaultUrl, {

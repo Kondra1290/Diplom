@@ -152,7 +152,9 @@ describe('GrafanaConnectorService', () => {
         if (requestNumber === 1 || requestNumber === 4) {
           return Promise.resolve({
             status: 200,
-            headers: { 'set-cookie': ['grafana_session=opaque; Path=/grafana'] },
+            headers: {
+              'set-cookie': ['grafana_session=opaque; Path=/grafana'],
+            },
             data: Buffer.from('{"message":"Logged in"}'),
           });
         }
@@ -178,8 +180,12 @@ describe('GrafanaConnectorService', () => {
       'https://192.168.56.11:8443/grafana/api/user/password',
     );
     expect(requestedMethods[2]).toBe('PUT');
-    const rotationHeaders = targetHttpService.request.mock.calls[2][1]
-      .headers as Record<string, string>;
+    const requestCalls = targetHttpService.request.mock
+      .calls as unknown as Array<[URL, AxiosRequestConfig]>;
+    const rotationHeaders = requestCalls[2][1].headers as Record<
+      string,
+      string
+    >;
     expect(rotationHeaders.Cookie).toBe('grafana_session=opaque');
     expect(rotationHeaders.Authorization).toBeUndefined();
     expect(requestedUrls[4]).toBe(

@@ -4,7 +4,7 @@ set -euo pipefail
 echo 'This legacy direct RootDN provisioning script is disabled. Create users in the administrative console.' >&2
 exit 1
 
-LDAP_URI=${LDAP_URI:-ldaps://192.168.56.11:636}
+LDAP_URI=${LDAP_URI:-ldaps://ldap.corp.test:636}
 LDAP_CA_PATH=${LDAPTLS_CACERT:-/etc/ldap/tls/ca.crt}
 LDAP_ADMIN_DN=${LDAP_ADMIN_DN:-cn=admin,dc=corp,dc=test}
 LDAP_USERS_DN=${LDAP_USERS_DN:-ou=People,dc=corp,dc=test}

@@ -40,6 +40,8 @@ describe('AccessSessionService', () => {
     );
     expect(active).not.toHaveProperty('credentials');
     expect(active).not.toHaveProperty('password');
+    expect(active.authorizationValidUntil).toBe(0);
+    expect(active.authorizationIp).toBeNull();
 
     await service.closeOwned(summary.sessionId, 'petrov:serial-a1');
 
@@ -48,7 +50,7 @@ describe('AccessSessionService', () => {
       'correlation-id',
       'SESSION_CLOSED',
     );
-    service.onModuleDestroy();
+    await service.onModuleDestroy();
   });
 
   it('logs out and wipes an upstream demo cookie when closing', async () => {
@@ -78,7 +80,7 @@ describe('AccessSessionService', () => {
       targetSession,
     );
     expect(cookie.every((value) => value === 0)).toBe(true);
-    service.onModuleDestroy();
+    await service.onModuleDestroy();
   });
 
   it('creates a certificate-bound launch URL for a PostgreSQL session', async () => {
@@ -170,7 +172,7 @@ describe('AccessSessionService', () => {
       'ivanov-correlation',
       expect.anything(),
     );
-    service.onModuleDestroy();
+    await service.onModuleDestroy();
   });
 
   it('closes every active session for a disabled resource', async () => {
@@ -213,6 +215,6 @@ describe('AccessSessionService', () => {
       'demo-correlation',
       expect.anything(),
     );
-    service.onModuleDestroy();
+    await service.onModuleDestroy();
   });
 });

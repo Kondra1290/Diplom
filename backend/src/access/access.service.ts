@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import { ForbiddenException, Injectable } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 
 import { AuditEventInput, AuditService } from '../audit/audit.service';
 import { createCertificateBoundSessionOwner } from '../auth/certificate-bound-session-owner';
@@ -65,7 +66,10 @@ export interface RestorableAccessSession {
 
 @Injectable()
 export class AccessService {
+  private readonly sessionAuthorizationCacheMs: number;
+
   constructor(
+    configService: ConfigService,
     private readonly opaService: OpaService,
     private readonly vaultService: VaultService,
     private readonly ldapService: LdapService,
@@ -77,7 +81,26 @@ export class AccessService {
     private readonly grafanaConnectorService: GrafanaConnectorService,
     private readonly demoResourceConnectorService: DemoResourceConnectorService,
     private readonly postgresResourceConnectorService: PostgresResourceConnectorService,
-  ) {}
+  ) {
+    const configuredCacheMs = Number(
+      configService.get<string>(
+        'ACCESS_SESSION_AUTHORIZATION_CACHE_MS',
+        '5000',
+      ),
+    );
+
+    if (
+      !Number.isSafeInteger(configuredCacheMs) ||
+      configuredCacheMs < 0 ||
+      configuredCacheMs > 5_000
+    ) {
+      throw new Error(
+        'ACCESS_SESSION_AUTHORIZATION_CACHE_MS must be an integer between 0 and 5000',
+      );
+    }
+
+    this.sessionAuthorizationCacheMs = configuredCacheMs;
+  }
 
   async requestAccess(
     clientIdentity: string,
@@ -375,6 +398,7 @@ export class AccessService {
     clientIdentity: string,
     certificateSerialNumber: string,
     sessionId: string,
+    ipAddress?: string,
   ): Promise<ProxiedResourceResponse> {
     const sessionOwner = createCertificateBoundSessionOwner(
       clientIdentity,
@@ -384,7 +408,12 @@ export class AccessService {
       sessionId,
       sessionOwner,
     );
-    await this.requireActiveSessionResource(session, sessionOwner);
+    await this.requireActiveSessionAuthorization(
+      session,
+      sessionOwner,
+      clientIdentity,
+      ipAddress,
+    );
 
     if (session.targetSession.kind !== 'static-content') {
       throw new ForbiddenException(
@@ -410,6 +439,7 @@ export class AccessService {
   async listActiveSessions(
     clientIdentity: string,
     certificateSerialNumber: string,
+    ipAddress?: string,
   ): Promise<RestorableAccessSession[]> {
     const sessionOwner = createCertificateBoundSessionOwner(
       clientIdentity,
@@ -420,7 +450,12 @@ export class AccessService {
 
     for (const session of sessions) {
       try {
-        await this.requireActiveSessionResource(session, sessionOwner);
+        await this.requireActiveSessionAuthorization(
+          session,
+          sessionOwner,
+          clientIdentity,
+          ipAddress,
+        );
       } catch (error: unknown) {
         if (error instanceof ForbiddenException) {
           continue;
@@ -447,6 +482,7 @@ export class AccessService {
     clientIdentity: string,
     certificateSerialNumber: string,
     request: GrafanaProxyRequest,
+    ipAddress?: string,
   ): Promise<GrafanaProxyResponse> {
     const sessionOwner = createCertificateBoundSessionOwner(
       clientIdentity,
@@ -456,7 +492,12 @@ export class AccessService {
       sessionOwner,
       'grafana',
     );
-    await this.requireActiveSessionResource(session, sessionOwner);
+    await this.requireActiveSessionAuthorization(
+      session,
+      sessionOwner,
+      clientIdentity,
+      ipAddress,
+    );
 
     if (session.targetSession.kind !== 'grafana-cookie') {
       throw new ForbiddenException(
@@ -476,6 +517,7 @@ export class AccessService {
     certificateSerialNumber: string,
     sessionId: string,
     request: DemoProxyRequest,
+    ipAddress?: string,
   ): Promise<DemoProxyResponse> {
     const sessionOwner = createCertificateBoundSessionOwner(
       clientIdentity,
@@ -485,7 +527,12 @@ export class AccessService {
       sessionId,
       sessionOwner,
     );
-    await this.requireActiveSessionResource(session, sessionOwner);
+    await this.requireActiveSessionAuthorization(
+      session,
+      sessionOwner,
+      clientIdentity,
+      ipAddress,
+    );
 
     if (session.targetSession.kind !== 'demo-cookie') {
       throw new ForbiddenException(
@@ -504,11 +551,13 @@ export class AccessService {
     clientIdentity: string,
     certificateSerialNumber: string,
     sessionId: string,
+    ipAddress?: string,
   ): Promise<void> {
     await this.getPostgresSession(
       clientIdentity,
       certificateSerialNumber,
       sessionId,
+      ipAddress,
     );
   }
 
@@ -516,11 +565,13 @@ export class AccessService {
     clientIdentity: string,
     certificateSerialNumber: string,
     sessionId: string,
+    ipAddress?: string,
   ): Promise<PostgresTableSummary[]> {
     const session = await this.getPostgresSession(
       clientIdentity,
       certificateSerialNumber,
       sessionId,
+      ipAddress,
     );
     return this.postgresResourceConnectorService.listTables(
       session.targetSession,
@@ -532,11 +583,13 @@ export class AccessService {
     certificateSerialNumber: string,
     sessionId: string,
     table: string,
+    ipAddress?: string,
   ): Promise<PostgresTableContent> {
     const session = await this.getPostgresSession(
       clientIdentity,
       certificateSerialNumber,
       sessionId,
+      ipAddress,
     );
     return this.postgresResourceConnectorService.readTable(
       session.targetSession,
@@ -550,11 +603,13 @@ export class AccessService {
     sessionId: string,
     table: string,
     values: unknown,
+    ipAddress?: string,
   ): Promise<Record<string, unknown>> {
     const session = await this.getPostgresSession(
       clientIdentity,
       certificateSerialNumber,
       sessionId,
+      ipAddress,
     );
     return this.postgresResourceConnectorService.insertRow(
       session.targetSession,
@@ -570,11 +625,13 @@ export class AccessService {
     table: string,
     rowId: number,
     values: unknown,
+    ipAddress?: string,
   ): Promise<Record<string, unknown>> {
     const session = await this.getPostgresSession(
       clientIdentity,
       certificateSerialNumber,
       sessionId,
+      ipAddress,
     );
     return this.postgresResourceConnectorService.updateRow(
       session.targetSession,
@@ -590,11 +647,13 @@ export class AccessService {
     sessionId: string,
     table: string,
     rowId: number,
+    ipAddress?: string,
   ): Promise<void> {
     const session = await this.getPostgresSession(
       clientIdentity,
       certificateSerialNumber,
       sessionId,
+      ipAddress,
     );
     await this.postgresResourceConnectorService.deleteRow(
       session.targetSession,
@@ -607,6 +666,7 @@ export class AccessService {
     clientIdentity: string,
     certificateSerialNumber: string,
     sessionId: string,
+    ipAddress?: string,
   ) {
     const sessionOwner = createCertificateBoundSessionOwner(
       clientIdentity,
@@ -616,7 +676,12 @@ export class AccessService {
       sessionId,
       sessionOwner,
     );
-    await this.requireActiveSessionResource(session, sessionOwner);
+    await this.requireActiveSessionAuthorization(
+      session,
+      sessionOwner,
+      clientIdentity,
+      ipAddress,
+    );
 
     if (session.targetSession.kind !== 'postgres-client') {
       throw new ForbiddenException(
@@ -654,17 +719,76 @@ export class AccessService {
     }
   }
 
-  private async requireActiveSessionResource(
+  private async requireActiveSessionAuthorization(
     session: Awaited<ReturnType<AccessSessionService['getOwned']>>,
     sessionOwner: string,
+    clientIdentity: string,
+    ipAddress?: string,
   ): Promise<void> {
+    let resource: Resource;
+
     try {
-      await this.resourceService.findActiveByCode(session.resource.code);
+      resource = await this.resourceService.findActiveByCode(
+        session.resource.code,
+      );
     } catch {
       await this.accessSessionService
         .closeOwned(session.id, sessionOwner)
         .catch(() => undefined);
       throw new ForbiddenException('Ресурс отключён администратором системы');
+    }
+
+    const requestContext = createPolicyRequestContext(ipAddress);
+    const now = Date.now();
+
+    if (
+      session.authorizationValidUntil > now &&
+      session.authorizationIp === requestContext.ip_address
+    ) {
+      return;
+    }
+
+    try {
+      const identity = await this.ldapService.findIdentity(clientIdentity);
+      const allowed = await this.opaService.isAllowed({
+        user: {
+          username: identity.username,
+          role: identity.role,
+          groups: identity.groups,
+        },
+        resource: resource.code,
+        action: resource.allowedAction,
+        request: requestContext,
+      });
+
+      if (!allowed) {
+        await this.auditService.record({
+          correlationId: session.correlationId,
+          eventTypeCode: 'OPA_DENY',
+          resultCode: 'DENY',
+          severityCode: 'WARN',
+          actionCode: 'check_access',
+          actorUsername: identity.username,
+          actorRole: identity.role,
+          actorGroups: identity.groups,
+          objectName: resource.code,
+          ipAddress,
+          message: 'Active session authorization was denied',
+        });
+        throw new ForbiddenException(
+          'Права доступа для активной сессии изменились',
+        );
+      }
+
+      session.authorizationIp = requestContext.ip_address;
+      session.authorizationValidUntil = now + this.sessionAuthorizationCacheMs;
+    } catch (error: unknown) {
+      session.authorizationValidUntil = 0;
+      session.authorizationIp = null;
+      await this.accessSessionService
+        .closeOwned(session.id, sessionOwner)
+        .catch(() => undefined);
+      throw error;
     }
   }
 }

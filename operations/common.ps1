@@ -23,8 +23,15 @@ function Test-TcpPort {
   }
 
   foreach ($target in $targets) {
-    $address = [System.Net.IPAddress]::Parse($target)
-    $client = [System.Net.Sockets.TcpClient]::new($address.AddressFamily)
+    $address = $null
+    $client = if ([System.Net.IPAddress]::TryParse($target, [ref]$address)) {
+      # Preserve the address family for literal IPv4/IPv6 targets such as
+      # localhost's ::1. A parameterless TcpClient is IPv4-only on Windows.
+      [System.Net.Sockets.TcpClient]::new($address.AddressFamily)
+    } else {
+      # DNS names such as ldap.corp.test are resolved by BeginConnect.
+      [System.Net.Sockets.TcpClient]::new()
+    }
 
     try {
       $connection = $client.BeginConnect($target, $Port, $null, $null)
@@ -41,6 +48,55 @@ function Test-TcpPort {
   }
 
   return $false
+}
+
+function Get-LdapRuntimeSettings {
+  $backendRoot = Join-Path $script:ProjectRoot 'backend'
+  $environmentPath = Join-Path $backendRoot '.env'
+  $settings = Import-EnvironmentSettings -Path $environmentPath
+
+  foreach ($requiredKey in @('LDAP_URL', 'LDAP_CA_PATH', 'LDAP_TLS_SERVER_NAME')) {
+    if (-not $settings.ContainsKey($requiredKey) -or [string]::IsNullOrWhiteSpace($settings[$requiredKey])) {
+      throw "Missing $requiredKey in $environmentPath."
+    }
+  }
+
+  $caPath = $settings.LDAP_CA_PATH
+  if (-not [IO.Path]::IsPathRooted($caPath)) {
+    $caPath = Join-Path $backendRoot $caPath
+  }
+
+  return [pscustomobject]@{
+    Url = $settings.LDAP_URL
+    CaPath = $caPath
+    ServerName = $settings.LDAP_TLS_SERVER_NAME
+  }
+}
+
+function Test-LdapsEndpoint {
+  param(
+    [Parameter(Mandatory)]
+    [string]$Uri,
+
+    [Parameter(Mandatory)]
+    [string]$CaPath,
+
+    [Parameter(Mandatory)]
+    [string]$ServerName
+  )
+
+  $checker = Join-Path $script:ProjectRoot 'operations\check-ldaps.mjs'
+  $previousErrorActionPreference = $ErrorActionPreference
+
+  try {
+    $ErrorActionPreference = 'Continue'
+    & (Get-Command node.exe).Source $checker $Uri $CaPath $ServerName 1>$null 2>$null
+    $exitCode = $LASTEXITCODE
+  } finally {
+    $ErrorActionPreference = $previousErrorActionPreference
+  }
+
+  return $exitCode -eq 0
 }
 
 function Wait-TcpPort {
@@ -112,6 +168,19 @@ function Test-TargetMtlsEndpoint {
 }
 
 function Get-StackServiceStatus {
+  try {
+    $ldapSettings = Get-LdapRuntimeSettings
+    $ldapUri = [Uri]$ldapSettings.Url
+    $ldapEndpoint = "$($ldapUri.Host):$($ldapUri.Port)"
+    $ldapAvailable = Test-LdapsEndpoint `
+      -Uri $ldapSettings.Url `
+      -CaPath $ldapSettings.CaPath `
+      -ServerName $ldapSettings.ServerName
+  } catch {
+    $ldapEndpoint = 'not configured'
+    $ldapAvailable = $false
+  }
+
   $services = @(
     [pscustomobject]@{
       Service = 'PostgreSQL'
@@ -120,8 +189,8 @@ function Get-StackServiceStatus {
     },
     [pscustomobject]@{
       Service = 'OpenLDAP'
-      Endpoint = '192.168.56.11:636'
-      Available = Test-TcpPort -HostName '192.168.56.11' -Port 636
+      Endpoint = $ldapEndpoint
+      Available = $ldapAvailable
     },
     [pscustomobject]@{
       Service = 'Demo resource'

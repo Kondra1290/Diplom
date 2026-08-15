@@ -82,6 +82,7 @@ export class DemoResourceProxyController {
         headers: request.headers,
         body: request.body,
       },
+      request.ip,
     );
 
     response.status(upstream.status);

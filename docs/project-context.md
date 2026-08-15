@@ -41,7 +41,7 @@
 
 ## Локальные адреса
 
-- OpenLDAP: `ldaps://192.168.56.11:636`
+- OpenLDAP: `ldaps://ldap.corp.test:636` (`192.168.56.12`)
 - OPA: `http://127.0.0.1:8181`
 - Vault: `https://localhost:8300`, TLS и постоянное файловое хранилище
 - PostgreSQL: `127.0.0.1:5432`, база `password_manager`

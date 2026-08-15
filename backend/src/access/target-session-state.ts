@@ -47,9 +47,11 @@ export async function disposeTargetSessionState(
   }
 
   if (state.kind === 'postgres-client') {
-    const parameters = state.client.connectionParameters as {
-      password?: string | null;
-    };
+    const parameters = (
+      state.client as Client & {
+        connectionParameters: { password?: string | null };
+      }
+    ).connectionParameters;
     parameters.password = null;
     await state.client.end().catch(() => undefined);
     return;

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-LDAP_URI=${LDAP_URI:-ldaps://192.168.56.11:636}
+LDAP_URI=${LDAP_URI:-ldaps://ldap.corp.test:636}
 LDAP_CA_PATH=${LDAPTLS_CACERT:-/etc/ldap/tls/ca.crt}
 BASE_DN=${LDAP_BASE_DN:-dc=corp,dc=test}
 ADMIN_DN=${LDAP_ADMIN_DN:-cn=admin,dc=corp,dc=test}

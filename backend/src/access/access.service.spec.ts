@@ -1,4 +1,5 @@
 import { Test, TestingModule } from '@nestjs/testing';
+import { ConfigService } from '@nestjs/config';
 import { AuditService } from '../audit/audit.service';
 import { OpaService } from '../integrations/opa.service';
 import { VaultService } from '../integrations/vault.service';
@@ -69,6 +70,12 @@ describe('AccessService', () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         AccessService,
+        {
+          provide: ConfigService,
+          useValue: {
+            get: jest.fn((_name: string, fallback: string) => fallback),
+          },
+        },
         {
           provide: OpaService,
           useValue: opaService,
@@ -426,6 +433,71 @@ describe('AccessService', () => {
     expect(grafanaConnectorService.proxy).not.toHaveBeenCalled();
   });
 
+  it('rechecks LDAP and OPA and closes a session after access is removed', async () => {
+    const session = {
+      id: '59e66f5d-e101-4d35-b80f-3a5357f9bed3',
+      owner: '6:petrov:A300',
+      correlationId: 'grafana-correlation',
+      resource: { code: 'grafana' },
+      targetSession: {
+        kind: 'grafana-cookie',
+        cookie: Buffer.from('grafana_session=opaque'),
+      },
+      expiresAt: new Date('2026-08-14T20:00:00Z'),
+      authorizationValidUntil: 0,
+      authorizationIp: null,
+    };
+    accessSessionService.getOwnedForResource.mockResolvedValue(session);
+    resourceService.findActiveByCode.mockResolvedValue({
+      code: 'grafana',
+      allowedAction: 'open_session',
+    });
+    ldapService.findIdentity.mockResolvedValue({
+      username: 'petrov',
+      displayName: 'Petr Petrov',
+      groups: ['employees'],
+      role: 'user',
+      canManageSystem: false,
+    });
+    opaService.isAllowed.mockResolvedValue(false);
+    accessSessionService.closeOwned.mockResolvedValue(undefined);
+
+    await expect(
+      service.proxyGrafana(
+        'petrov',
+        'A300',
+        {
+          method: 'GET',
+          path: '/',
+          query: '',
+          headers: {},
+          body: undefined,
+        },
+        '::ffff:192.168.56.1',
+      ),
+    ).rejects.toThrow('Права доступа для активной сессии изменились');
+
+    expect(ldapService.findIdentity).toHaveBeenCalledWith('petrov');
+    expect(opaService.isAllowed).toHaveBeenCalledWith({
+      user: {
+        username: 'petrov',
+        role: 'user',
+        groups: ['employees'],
+      },
+      resource: 'grafana',
+      action: 'open_session',
+      request: {
+        ip_address: '192.168.56.1',
+        requested_at: expect.any(String) as string,
+      },
+    });
+    expect(accessSessionService.closeOwned).toHaveBeenCalledWith(
+      session.id,
+      '6:petrov:A300',
+    );
+    expect(grafanaConnectorService.proxy).not.toHaveBeenCalled();
+  });
+
   it('restores only active sessions bound to the same certificate owner', async () => {
     const activeSession = {
       id: '59e66f5d-e101-4d35-b80f-3a5357f9bed3',
@@ -448,7 +520,16 @@ describe('AccessService', () => {
     });
     resourceService.findActiveByCode.mockResolvedValue({
       code: 'postgres-demo',
+      allowedAction: 'open_session',
     });
+    ldapService.findIdentity.mockResolvedValue({
+      username: 'petrov',
+      displayName: 'Petr Petrov',
+      groups: ['postgres-demo-editors'],
+      role: 'user',
+      canManageSystem: false,
+    });
+    opaService.isAllowed.mockResolvedValue(true);
 
     await expect(service.listActiveSessions('petrov', 'A300')).resolves.toEqual(
       [

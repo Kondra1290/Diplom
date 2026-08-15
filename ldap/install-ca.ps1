@@ -56,7 +56,7 @@ for ($index = $lines.Count - 1; $index -ge 0; $index--) {
   }
 }
 
-$lines.Add('LDAP_URL=ldaps://192.168.56.11:636')
+$lines.Add('LDAP_URL=ldaps://ldap.corp.test:636')
 $lines.Add('LDAP_CA_PATH=certs/ldap-ca-cert.pem')
 $lines.Add('LDAP_TLS_SERVER_NAME=ldap.corp.test')
 

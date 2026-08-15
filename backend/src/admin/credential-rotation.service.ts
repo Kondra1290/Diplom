@@ -436,17 +436,19 @@ export class CredentialRotationService implements OnModuleInit {
 
     const response = error.getResponse();
     const responseMessage =
-      typeof response === 'object' &&
-      response !== null &&
-      'message' in response
+      typeof response === 'object' && response !== null && 'message' in response
         ? (response as { message?: unknown }).message
         : undefined;
     const message =
       typeof response === 'string'
         ? response
-        : Array.isArray(responseMessage)
-          ? responseMessage.join('; ')
-          : String(responseMessage ?? error.message);
+        : typeof responseMessage === 'string'
+          ? responseMessage
+          : Array.isArray(responseMessage)
+            ? responseMessage
+                .filter((item): item is string => typeof item === 'string')
+                .join('; ')
+            : error.message;
 
     return message.slice(0, 300);
   }

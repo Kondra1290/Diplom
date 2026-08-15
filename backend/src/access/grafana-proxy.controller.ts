@@ -68,6 +68,7 @@ export class GrafanaProxyController {
         headers: request.headers,
         body: request.body,
       },
+      request.ip,
     );
 
     response.status(upstream.status);

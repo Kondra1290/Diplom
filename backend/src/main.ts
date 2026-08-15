@@ -86,6 +86,7 @@ async function bootstrap(): Promise<void> {
     httpsOptions,
   });
 
+  app.enableShutdownHooks();
   app.disable('x-powered-by');
   app.use(
     browserOriginProtectionMiddleware(

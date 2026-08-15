@@ -10,6 +10,7 @@ import { AuditModule } from './audit/audit.module';
 import { IntegrationsModule } from './integrations/integrations.module';
 import { LdapModule } from './ldap/ldap.module';
 import { ResourceModule } from './resources/resource.module';
+import { createPostgresTlsOptions } from './config/postgres-tls';
 
 @Module({
   imports: [
@@ -20,20 +21,31 @@ import { ResourceModule } from './resources/resource.module';
     }),
     TypeOrmModule.forRootAsync({
       inject: [ConfigService],
-      useFactory: (configService: ConfigService) => ({
-        type: 'postgres' as const,
-        host: configService.getOrThrow<string>('PGHOST'),
-        port: Number(configService.getOrThrow<string>('PGPORT')),
-        username: configService.getOrThrow<string>('PGUSER'),
-        password: configService.getOrThrow<string>('PGPASSWORD'),
-        database: configService.getOrThrow<string>('PGDATABASE'),
-        autoLoadEntities: true,
-        synchronize:
-          configService.get<string>('NODE_ENV') !== 'production' &&
-          configService.get<string>('DB_SYNCHRONIZE', 'true') === 'true',
-        logging: false,
-        retryAttempts: 3,
-      }),
+      useFactory: (configService: ConfigService) => {
+        const host = configService.getOrThrow<string>('PGHOST');
+
+        return {
+          type: 'postgres' as const,
+          host,
+          port: Number(configService.getOrThrow<string>('PGPORT')),
+          username: configService.getOrThrow<string>('PGUSER'),
+          password: configService.getOrThrow<string>('PGPASSWORD'),
+          database: configService.getOrThrow<string>('PGDATABASE'),
+          autoLoadEntities: true,
+          synchronize:
+            configService.get<string>('NODE_ENV') !== 'production' &&
+            configService.get<string>('DB_SYNCHRONIZE', 'true') === 'true',
+          logging: false,
+          retryAttempts: 3,
+          ssl: createPostgresTlsOptions(configService, host, {
+            mode: 'PGSSL_MODE',
+            caPath: 'PGSSL_CA_PATH',
+            certPath: 'PGSSL_CERT_PATH',
+            keyPath: 'PGSSL_KEY_PATH',
+            serverName: 'PGSSL_SERVER_NAME',
+          }),
+        };
+      },
     }),
     IntegrationsModule,
     AdminModule,

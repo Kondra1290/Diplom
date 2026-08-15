@@ -24,9 +24,11 @@ interface ResourceResponse {
 }
 
 interface ResourceAdministrationSummary extends ResourceResponse {
-  vaultMount: string;
-  vaultPath: string;
   active: boolean;
+  credentialReference: {
+    id: string;
+    label: string;
+  };
 }
 
 interface AuditLogResponse {
@@ -68,6 +70,8 @@ const requiredFiles = [
   resolveBackendPath('certs/ivanov-key.pem'),
   resolveBackendPath('certs/petrov-cert.pem'),
   resolveBackendPath('certs/petrov-key.pem'),
+  resolveBackendPath('certs/admin1-cert.pem'),
+  resolveBackendPath('certs/admin1-key.pem'),
 ];
 
 for (const path of requiredFiles) {
@@ -77,7 +81,7 @@ for (const path of requiredFiles) {
 }
 
 const ca = readFileSync(caPath);
-const clients: Record<'ivanov' | 'petrov', ClientMaterial> = {
+const clients: Record<'ivanov' | 'petrov' | 'admin1', ClientMaterial> = {
   ivanov: {
     cert: readFileSync(resolveBackendPath('certs/ivanov-cert.pem')),
     key: readFileSync(resolveBackendPath('certs/ivanov-key.pem')),
@@ -85,6 +89,10 @@ const clients: Record<'ivanov' | 'petrov', ClientMaterial> = {
   petrov: {
     cert: readFileSync(resolveBackendPath('certs/petrov-cert.pem')),
     key: readFileSync(resolveBackendPath('certs/petrov-key.pem')),
+  },
+  admin1: {
+    cert: readFileSync(resolveBackendPath('certs/admin1-cert.pem')),
+    key: readFileSync(resolveBackendPath('certs/admin1-key.pem')),
   },
 };
 
@@ -154,7 +162,7 @@ describe('Password Manager mTLS API (e2e)', () => {
     );
   });
 
-  it('resolves the administrator from the certificate CN', async () => {
+  it('resolves the privileged resource user from the certificate CN', async () => {
     const response = await apiRequest<IdentityResponse>(
       '/ldap/me',
       clients.ivanov,
@@ -177,6 +185,8 @@ describe('Password Manager mTLS API (e2e)', () => {
 
     expect(response.statusCode).toBe(200);
     expect(response.body.map((resource) => resource.code)).toEqual([
+      'grafana',
+      'postgres-demo',
       'test-app',
     ]);
   });
@@ -204,33 +214,35 @@ describe('Password Manager mTLS API (e2e)', () => {
   it('allows only an administrator to inspect resource metadata', async () => {
     const administratorResponse = await apiRequest<
       ResourceAdministrationSummary[]
-    >('/admin/resources', clients.ivanov);
+    >('/admin/resources', clients.admin1);
     const ordinaryUserResponse = await apiRequest(
       '/admin/resources',
       clients.petrov,
     );
 
     expect(administratorResponse.statusCode).toBe(200);
-    expect(administratorResponse.body).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          code: 'test-app',
-          vaultMount: 'secret',
-          vaultPath: 'test-app',
-        }),
-      ]),
+    const testApplication = administratorResponse.body.find(
+      (resource) => resource.code === 'test-app',
     );
+    expect(testApplication).toBeDefined();
+    expect(typeof testApplication?.credentialReference.id).toBe('string');
+    expect(testApplication?.credentialReference.id.length).toBeGreaterThan(0);
+    expect(
+      administratorResponse.body.every(
+        (resource) => !('vaultMount' in resource) && !('vaultPath' in resource),
+      ),
+    ).toBe(true);
     expect(ordinaryUserResponse.statusCode).toBe(403);
   });
 
   it('filters and exports audit data for an administrator', async () => {
     const filtered = await apiRequest<AuditLogResponse[]>(
       '/audit?limit=10&offset=0&actorUsername=ivanov',
-      clients.ivanov,
+      clients.admin1,
     );
     const exported = await apiRequest<string>(
       '/audit/export?actorUsername=ivanov',
-      clients.ivanov,
+      clients.admin1,
     );
 
     expect(filtered.statusCode).toBe(200);

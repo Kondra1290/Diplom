@@ -83,7 +83,7 @@ Set-Location C:\Users\X\Diplom\backend; npm.cmd run test:admin-users
 должна завершиться `Invalid credentials`:
 
 ```bash
-LDAPTLS_CACERT=/etc/ldap/tls/ca.crt ldapwhoami -x -H ldaps://192.168.56.11:636 -D "uid=pm-ldap-manager,ou=ServiceAccounts,dc=corp,dc=test" -W
+LDAPTLS_CACERT=/etc/ldap/tls/ca.crt ldapwhoami -x -H ldaps://ldap.corp.test:636 -D "uid=pm-ldap-manager,ou=ServiceAccounts,dc=corp,dc=test" -W
 ```
 
 ### 5. Отключить удалённый пароль RootDN

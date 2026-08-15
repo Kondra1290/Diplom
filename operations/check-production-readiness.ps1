@@ -58,11 +58,14 @@ foreach ($name in @(
   'PGUSER',
   'PGPASSWORD',
   'PGDATABASE',
+  'PGSSL_MODE',
+  'POSTGRES_RESOURCE_SSL_MODE',
   'DB_SYNCHRONIZE',
   'ACCESS_TARGET_ALLOWLIST',
   'ACCESS_TARGET_CA_PATH',
   'ACCESS_TARGET_CLIENT_CERT_PATH',
   'ACCESS_TARGET_CLIENT_KEY_PATH'
+  'ACCESS_SESSION_AUTHORIZATION_CACHE_MS'
 )) {
   Require-ProductionSetting -Name $name
 }
@@ -73,6 +76,46 @@ if ($settings.NODE_ENV -ne 'production') {
 
 if ($settings.DB_SYNCHRONIZE -ne 'false') {
   Add-ReadinessIssue 'DB_SYNCHRONIZE must be false in production.'
+}
+
+$authorizationCacheMs = 0
+if (
+  -not [int]::TryParse(
+    $settings.ACCESS_SESSION_AUTHORIZATION_CACHE_MS,
+    [ref]$authorizationCacheMs
+  ) -or
+  $authorizationCacheMs -lt 0 -or
+  $authorizationCacheMs -gt 5000
+) {
+  Add-ReadinessIssue 'ACCESS_SESSION_AUTHORIZATION_CACHE_MS must be an integer between 0 and 5000.'
+}
+
+$loopbackHosts = @('127.0.0.1', 'localhost', '::1')
+
+if ($settings.PGSSL_MODE -notin @('disable', 'verify-full')) {
+  Add-ReadinessIssue 'PGSSL_MODE must be disable or verify-full.'
+}
+
+if (
+  $settings.PGSSL_MODE -eq 'disable' -and
+  $settings.PGHOST.Trim().ToLowerInvariant() -notin $loopbackHosts
+) {
+  Add-ReadinessIssue 'PGSSL_MODE=verify-full is required for a non-loopback PostgreSQL host.'
+}
+
+if ($settings.PGSSL_MODE -eq 'verify-full' -and -not $settings.PGSSL_CA_PATH) {
+  Add-ReadinessIssue 'PGSSL_CA_PATH is required when PGSSL_MODE=verify-full.'
+}
+
+if ($settings.POSTGRES_RESOURCE_SSL_MODE -notin @('disable', 'verify-full')) {
+  Add-ReadinessIssue 'POSTGRES_RESOURCE_SSL_MODE must be disable or verify-full.'
+}
+
+if (
+  $settings.POSTGRES_RESOURCE_SSL_MODE -eq 'verify-full' -and
+  -not $settings.POSTGRES_RESOURCE_SSL_CA_PATH
+) {
+  Add-ReadinessIssue 'POSTGRES_RESOURCE_SSL_CA_PATH is required when POSTGRES_RESOURCE_SSL_MODE=verify-full.'
 }
 
 if ($settings.LDAP_URL -notmatch '^ldaps://') {
@@ -150,6 +193,12 @@ foreach ($pathSettingName in @(
   'ACCESS_TARGET_CA_PATH'
   'ACCESS_TARGET_CLIENT_CERT_PATH'
   'ACCESS_TARGET_CLIENT_KEY_PATH'
+  'PGSSL_CA_PATH'
+  'PGSSL_CERT_PATH'
+  'PGSSL_KEY_PATH'
+  'POSTGRES_RESOURCE_SSL_CA_PATH'
+  'POSTGRES_RESOURCE_SSL_CERT_PATH'
+  'POSTGRES_RESOURCE_SSL_KEY_PATH'
 )) {
   if ($settings.ContainsKey($pathSettingName) -and $settings[$pathSettingName]) {
     $configuredPath = $settings[$pathSettingName]
@@ -174,32 +223,98 @@ foreach ($buildArtifact in @(
   }
 }
 
-$resolvedHttpsKeyPath = $null
+$sensitivePaths = [System.Collections.Generic.List[string]]::new()
+$sensitivePaths.Add($resolvedEnvironmentPath)
 
-if ($settings.ContainsKey('HTTPS_KEY_PATH') -and $settings.HTTPS_KEY_PATH) {
-  $resolvedHttpsKeyPath = if ([System.IO.Path]::IsPathRooted($settings.HTTPS_KEY_PATH)) {
-    $settings.HTTPS_KEY_PATH
-  } else {
-    Join-Path $backendRoot $settings.HTTPS_KEY_PATH
+foreach ($sensitiveSetting in @(
+  'HTTPS_KEY_PATH',
+  'OPA_CLIENT_KEY_PATH',
+  'ACCESS_TARGET_CLIENT_KEY_PATH',
+  'PGSSL_KEY_PATH',
+  'POSTGRES_RESOURCE_SSL_KEY_PATH'
+)) {
+  if (-not $settings.ContainsKey($sensitiveSetting) -or -not $settings[$sensitiveSetting]) {
+    continue
   }
+
+  $sensitivePaths.Add($(if ([System.IO.Path]::IsPathRooted($settings[$sensitiveSetting])) {
+    $settings[$sensitiveSetting]
+  } else {
+    Join-Path $backendRoot $settings[$sensitiveSetting]
+  }))
 }
 
-foreach ($sensitivePath in @($resolvedEnvironmentPath, $resolvedHttpsKeyPath)) {
+foreach ($projectSensitivePath in @(
+  (Join-Path $script:ProjectRoot 'backend\certs\ca-key.pem'),
+  (Join-Path $script:ProjectRoot 'vault\runtime\bootstrap.encrypted.json')
+)) {
+  $sensitivePaths.Add($projectSensitivePath)
+}
+
+$approvedSensitiveFileOwner = (Get-Acl -LiteralPath $resolvedEnvironmentPath).Owner
+$approvedSensitiveFileOwnerSid = [System.Security.Principal.NTAccount]::new(
+  $approvedSensitiveFileOwner
+).Translate([System.Security.Principal.SecurityIdentifier]).Value
+
+foreach ($sensitivePath in $sensitivePaths) {
   if (-not $sensitivePath -or -not (Test-Path -LiteralPath $sensitivePath -PathType Leaf)) {
     continue
   }
 
-  $unsafeRules = @(
-    (Get-Acl -LiteralPath $sensitivePath).Access |
-      Where-Object {
-        $_.AccessControlType -eq 'Allow' -and
-        $_.IdentityReference.Value -match '(Everyone|Authenticated Users|BUILTIN\\Users)$' -and
-        ($_.FileSystemRights.ToString() -match '(Write|Modify|FullControl)')
-      }
+  $allowedSensitiveFileSids = [System.Collections.Generic.HashSet[string]]::new(
+    [System.StringComparer]::OrdinalIgnoreCase
   )
+  [void]$allowedSensitiveFileSids.Add('S-1-5-18')
+  [void]$allowedSensitiveFileSids.Add('S-1-5-32-544')
+  [void]$allowedSensitiveFileSids.Add($approvedSensitiveFileOwnerSid)
+  $sensitiveAcl = Get-Acl -LiteralPath $sensitivePath
+
+  try {
+    $actualOwnerSid = [System.Security.Principal.NTAccount]::new(
+      $sensitiveAcl.Owner
+    ).Translate([System.Security.Principal.SecurityIdentifier]).Value
+    if ($actualOwnerSid -ne $approvedSensitiveFileOwnerSid) {
+      Add-ReadinessIssue "Sensitive file owner differs from $approvedSensitiveFileOwner`: $sensitivePath"
+    }
+  } catch {
+    Add-ReadinessIssue "Could not resolve the owner of sensitive file: $sensitivePath"
+  }
+
+  if (
+    $settings.ContainsKey('SENSITIVE_FILE_ALLOWED_SIDS') -and
+    $settings['SENSITIVE_FILE_ALLOWED_SIDS']
+  ) {
+    foreach ($configuredSid in $settings['SENSITIVE_FILE_ALLOWED_SIDS'].Split(',')) {
+      if ($configuredSid.Trim()) {
+        [void]$allowedSensitiveFileSids.Add($configuredSid.Trim())
+      }
+    }
+  }
+
+  $unsafeRules = @($sensitiveAcl.Access | Where-Object {
+    if (
+      $_.AccessControlType -ne 'Allow' -or
+      $_.FileSystemRights.ToString() -notmatch '(Read|Write|Modify|FullControl)'
+    ) {
+      return $false
+    }
+
+    try {
+      $sid = $_.IdentityReference.Translate(
+        [System.Security.Principal.SecurityIdentifier]
+      ).Value
+    } catch {
+      $sid = $_.IdentityReference.Value
+    }
+
+    return -not $allowedSensitiveFileSids.Contains($sid)
+  })
 
   if ($unsafeRules.Count -gt 0) {
-    Add-ReadinessIssue "Sensitive file grants broad write access: $sensitivePath"
+    $unsafeIdentities = ($unsafeRules | ForEach-Object {
+      $_.IdentityReference.Value
+    } | Sort-Object -Unique) -join ', '
+    Add-ReadinessIssue "Sensitive file grants access to an unapproved identity: $sensitivePath ($unsafeIdentities)"
   }
 }
 

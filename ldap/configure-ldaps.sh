@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-TLS_DIR=/etc/ldap/tls
-HOST_NAME=ldap.corp.test
-HOST_IP=192.168.56.11
+TLS_DIR=${TLS_DIR:-/etc/ldap/tls}
+HOST_NAME=${HOST_NAME:-ldap.corp.test}
+HOST_IP=${HOST_IP:-192.168.56.12}
 
 if [[ ${EUID} -ne 0 ]]; then
   echo "Run this script as root." >&2
@@ -76,7 +76,7 @@ systemctl --no-pager --full status slapd
 ss -lntp | grep -E ':636\b'
 LDAPTLS_CACERT="${TLS_DIR}/ca.crt" ldapsearch \
   -x \
-  -H "ldaps://${HOST_IP}:636" \
+  -H "ldaps://${HOST_NAME}:636" \
   -b "dc=corp,dc=test" \
   "(uid=ivanov)" \
   uid cn

@@ -3,6 +3,7 @@ import {
   Controller,
   Delete,
   Get,
+  Ip,
   Param,
   ParseIntPipe,
   ParseUUIDPipe,
@@ -30,12 +31,14 @@ export class PostgresResourceController {
     @ClientIdentity() clientIdentity: string,
     @ClientCertificateSerialNumber() certificateSerialNumber: string,
     @Param('sessionId', new ParseUUIDPipe()) sessionId: string,
+    @Ip() ipAddress: string,
     @Res() response: Response,
   ): Promise<void> {
     await this.accessService.requirePostgresSession(
       clientIdentity,
       certificateSerialNumber,
       sessionId,
+      ipAddress,
     );
     response.type('html').send(this.createPage(sessionId));
   }
@@ -45,11 +48,13 @@ export class PostgresResourceController {
     @ClientIdentity() clientIdentity: string,
     @ClientCertificateSerialNumber() certificateSerialNumber: string,
     @Param('sessionId', new ParseUUIDPipe()) sessionId: string,
+    @Ip() ipAddress: string,
   ) {
     return this.accessService.listPostgresTables(
       clientIdentity,
       certificateSerialNumber,
       sessionId,
+      ipAddress,
     );
   }
 
@@ -59,12 +64,14 @@ export class PostgresResourceController {
     @ClientCertificateSerialNumber() certificateSerialNumber: string,
     @Param('sessionId', new ParseUUIDPipe()) sessionId: string,
     @Param('table') table: string,
+    @Ip() ipAddress: string,
   ) {
     return this.accessService.readPostgresTable(
       clientIdentity,
       certificateSerialNumber,
       sessionId,
       table,
+      ipAddress,
     );
   }
 
@@ -75,6 +82,7 @@ export class PostgresResourceController {
     @Param('sessionId', new ParseUUIDPipe()) sessionId: string,
     @Param('table') table: string,
     @Body() body: { values?: unknown },
+    @Ip() ipAddress: string,
   ) {
     return this.accessService.insertPostgresRow(
       clientIdentity,
@@ -82,6 +90,7 @@ export class PostgresResourceController {
       sessionId,
       table,
       body.values,
+      ipAddress,
     );
   }
 
@@ -93,6 +102,7 @@ export class PostgresResourceController {
     @Param('table') table: string,
     @Param('rowId', ParseIntPipe) rowId: number,
     @Body() body: { values?: unknown },
+    @Ip() ipAddress: string,
   ) {
     return this.accessService.updatePostgresRow(
       clientIdentity,
@@ -101,6 +111,7 @@ export class PostgresResourceController {
       table,
       rowId,
       body.values,
+      ipAddress,
     );
   }
 
@@ -111,6 +122,7 @@ export class PostgresResourceController {
     @Param('sessionId', new ParseUUIDPipe()) sessionId: string,
     @Param('table') table: string,
     @Param('rowId', ParseIntPipe) rowId: number,
+    @Ip() ipAddress: string,
   ) {
     return this.accessService.deletePostgresRow(
       clientIdentity,
@@ -118,6 +130,7 @@ export class PostgresResourceController {
       sessionId,
       table,
       rowId,
+      ipAddress,
     );
   }
 

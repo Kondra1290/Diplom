@@ -108,12 +108,14 @@ if ($postgresqlService.Status -ne 'Running') {
 
 Wait-TcpPort -HostName '127.0.0.1' -Port 5432 -ServiceName 'PostgreSQL'
 
-if (-not (Test-TcpPort -HostName '192.168.56.11' -Port 636)) {
-  throw 'OpenLDAP LDAPS is unavailable. In Ubuntu run: sudo systemctl start slapd && sudo ss -lntp | grep '':636'''
+$ldapSettings = Get-LdapRuntimeSettings
+
+if (-not (Test-LdapsEndpoint -Uri $ldapSettings.Url -CaPath $ldapSettings.CaPath -ServerName $ldapSettings.ServerName)) {
+  throw "OpenLDAP LDAPS is unavailable or its certificate could not be verified at $($ldapSettings.Url). On Ubuntu Server run: sudo systemctl status slapd && sudo ss -lntp | grep ':636'"
 }
 
 if (-not (Test-TargetMtlsEndpoint -Uri 'https://192.168.56.11:8443/health/demo')) {
-  throw 'Brokered demo resource mTLS health check failed. The gateway is reachable, but the Ubuntu demo process may be stopped. In Ubuntu run: cd /media/sf_Diplom && python3 ./demo-resource/server.py --host 127.0.0.1 --port 8080 --test-user demo-test --admin-user demo-admin'
+  throw 'Brokered demo resource mTLS health check failed. On Ubuntu Desktop run: sudo systemctl start password-manager-demo. If the unit is not installed, run: sudo bash /media/sf_Diplom/demo-resource/install-systemd-service.sh'
 }
 
 if (-not (Test-TargetMtlsEndpoint -Uri 'https://192.168.56.11:8443/health/grafana')) {

@@ -22,6 +22,8 @@ export interface ActiveAccessSession {
   resource: Resource;
   targetSession: TargetSessionState;
   expiresAt: Date;
+  authorizationValidUntil: number;
+  authorizationIp: string | null;
 }
 
 export interface AccessSessionSummary {
@@ -66,6 +68,8 @@ export class AccessSessionService implements OnModuleDestroy {
       resource,
       targetSession,
       expiresAt,
+      authorizationValidUntil: 0,
+      authorizationIp: null,
     });
 
     return this.toSummary(this.sessions.get(sessionId)!);
@@ -206,11 +210,18 @@ export class AccessSessionService implements OnModuleDestroy {
   async onModuleDestroy(): Promise<void> {
     clearInterval(this.cleanupTimer);
 
-    await Promise.all(
-      [...this.sessions.values()].map((session) =>
-        disposeTargetSessionState(session.targetSession),
-      ),
-    );
+    for (const session of [...this.sessions.values()]) {
+      try {
+        await this.finalize(session, 'SESSION_CLOSED');
+      } catch (error: unknown) {
+        this.logger.error(
+          `Could not finalize access session during shutdown: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+        await disposeTargetSessionState(session.targetSession);
+      }
+    }
 
     this.sessions.clear();
   }
