@@ -94,6 +94,8 @@ describe('AccessService', () => {
   const postgresResourceConnectorService = {
     createSession: jest.fn(),
     listTables: jest.fn(),
+    listObjects: jest.fn(),
+    executeSql: jest.fn(),
     readTable: jest.fn(),
     insertRow: jest.fn(),
     updateRow: jest.fn(),

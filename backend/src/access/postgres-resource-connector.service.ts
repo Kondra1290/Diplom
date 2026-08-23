@@ -31,8 +31,66 @@ export interface PostgresTableContent {
   rows: Record<string, unknown>[];
 }
 
+export interface PostgresObjectSummary {
+  kind:
+    | 'schema'
+    | 'table'
+    | 'partitioned_table'
+    | 'view'
+    | 'materialized_view'
+    | 'foreign_table'
+    | 'sequence'
+    | 'function'
+    | 'trigger_function'
+    | 'procedure'
+    | 'trigger'
+    | 'index'
+    | 'column'
+    | 'constraint'
+    | 'rule'
+    | 'type'
+    | 'extension';
+  schema: string | null;
+  name: string;
+  parent: string | null;
+  detail: string | null;
+}
+
+export interface PostgresCatalogSummary {
+  server: {
+    host: string;
+    port: number;
+  };
+  database: string;
+  objects: PostgresObjectSummary[];
+}
+
+export interface PostgresSqlField {
+  name: string;
+  dataTypeId: number;
+}
+
+export interface PostgresSqlResultSet {
+  command: string;
+  rowCount: number | null;
+  fields: PostgresSqlField[];
+  rows: Record<string, unknown>[];
+  truncated: boolean;
+}
+
+export interface PostgresSqlExecution {
+  databaseRole: string;
+  accessMode: 'read_only' | 'read_write';
+  commands: string[];
+  mutating: boolean;
+  rowsAffected: number;
+  results: PostgresSqlResultSet[];
+}
+
 @Injectable()
 export class PostgresResourceConnectorService {
+  private readonly queryQueues = new WeakMap<Client, Promise<void>>();
+
   constructor(private readonly configService: ConfigService) {}
 
   async rotateCredential(
@@ -198,6 +256,9 @@ export class PostgresResourceConnectorService {
           client,
           databaseRole: connectedRole,
           accessMode: expected.accessMode,
+          serverHost: target.hostname,
+          serverPort: target.port,
+          databaseName: connectedDatabase,
         };
       } catch (error: unknown) {
         this.clearClientPassword(client);
@@ -288,12 +349,16 @@ export class PostgresResourceConnectorService {
         );
         if (!membership.rows[0]?.member)
           throw new Error('JIT role membership was not applied');
+        await client.query(`SET ROLE ${quotedInheritedRole}`);
         return {
           session: {
             kind: 'postgres-client',
             client,
-            databaseRole: targetUsername,
+            databaseRole: inheritedRole,
             accessMode: expected.accessMode,
+            serverHost: target.hostname,
+            serverPort: target.port,
+            databaseName: target.database,
           },
           inheritedRole,
         };
@@ -364,6 +429,217 @@ export class PostgresResourceConnectorService {
     );
 
     return result.rows.map((row) => ({ name: row.table_name }));
+  }
+
+  async listObjects(
+    session: PostgresSessionState,
+  ): Promise<PostgresCatalogSummary> {
+    const result = await this.runSerialized(session, () =>
+      session.client.query<{
+        kind: PostgresObjectSummary['kind'];
+        schema_name: string | null;
+        object_name: string;
+        parent_name: string | null;
+        detail: string | null;
+      }>(`WITH visible_namespaces AS (
+             SELECT oid, nspname
+               FROM pg_namespace
+              WHERE nspname <> 'information_schema'
+                AND nspname NOT LIKE 'pg_%'
+                AND has_schema_privilege(oid, 'USAGE')
+           ), objects AS (
+             SELECT 'schema'::text AS kind,
+                    NULL::text AS schema_name,
+                    nspname AS object_name,
+                    NULL::text AS parent_name,
+                    NULL::text AS detail
+               FROM visible_namespaces
+             UNION ALL
+             SELECT CASE c.relkind
+                      WHEN 'r' THEN 'table'
+                      WHEN 'p' THEN 'partitioned_table'
+                      WHEN 'v' THEN 'view'
+                      WHEN 'm' THEN 'materialized_view'
+                      WHEN 'f' THEN 'foreign_table'
+                      WHEN 'S' THEN 'sequence'
+                    END,
+                    n.nspname,
+                    c.relname,
+                    NULL::text,
+                    pg_get_userbyid(c.relowner)
+               FROM pg_class c
+               JOIN visible_namespaces n ON n.oid = c.relnamespace
+              WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S')
+                AND (
+                  c.relkind = 'S'
+                  OR has_any_column_privilege(c.oid, 'SELECT,INSERT,UPDATE,REFERENCES')
+                  OR has_table_privilege(c.oid, 'DELETE,TRUNCATE,TRIGGER')
+                  OR pg_has_role(c.relowner, 'USAGE')
+                )
+             UNION ALL
+             SELECT CASE
+                      WHEN p.prokind = 'p' THEN 'procedure'
+                      WHEN p.prorettype = 'pg_catalog.trigger'::regtype THEN 'trigger_function'
+                      ELSE 'function'
+                    END,
+                    n.nspname,
+                    p.proname,
+                    NULL::text,
+                    pg_get_function_identity_arguments(p.oid)
+               FROM pg_proc p
+               JOIN visible_namespaces n ON n.oid = p.pronamespace
+              WHERE has_function_privilege(p.oid, 'EXECUTE')
+                 OR pg_has_role(p.proowner, 'USAGE')
+             UNION ALL
+             SELECT 'trigger', n.nspname, t.tgname, c.relname,
+                    pg_get_triggerdef(t.oid, true)
+               FROM pg_trigger t
+               JOIN pg_class c ON c.oid = t.tgrelid
+               JOIN visible_namespaces n ON n.oid = c.relnamespace
+              WHERE NOT t.tgisinternal
+                AND (has_table_privilege(c.oid, 'TRIGGER') OR pg_has_role(c.relowner, 'USAGE'))
+             UNION ALL
+             SELECT 'index', n.nspname, i.relname, c.relname,
+                    pg_get_indexdef(i.oid)
+               FROM pg_index x
+               JOIN pg_class i ON i.oid = x.indexrelid
+               JOIN pg_class c ON c.oid = x.indrelid
+               JOIN visible_namespaces n ON n.oid = c.relnamespace
+              WHERE has_any_column_privilege(c.oid, 'SELECT,INSERT,UPDATE,REFERENCES')
+                 OR pg_has_role(c.relowner, 'USAGE')
+             UNION ALL
+             SELECT 'column', n.nspname, a.attname, c.relname,
+                    format_type(a.atttypid, a.atttypmod) ||
+                    CASE WHEN a.attnotnull THEN ' NOT NULL' ELSE '' END
+               FROM pg_attribute a
+               JOIN pg_class c ON c.oid = a.attrelid
+               JOIN visible_namespaces n ON n.oid = c.relnamespace
+              WHERE a.attnum > 0
+                AND NOT a.attisdropped
+                AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
+                AND (
+                  has_column_privilege(c.oid, a.attnum, 'SELECT,INSERT,UPDATE,REFERENCES')
+                  OR pg_has_role(c.relowner, 'USAGE')
+                )
+             UNION ALL
+             SELECT 'constraint', n.nspname, x.conname, c.relname,
+                    pg_get_constraintdef(x.oid, true)
+               FROM pg_constraint x
+               JOIN pg_class c ON c.oid = x.conrelid
+               JOIN visible_namespaces n ON n.oid = c.relnamespace
+              WHERE has_any_column_privilege(c.oid, 'SELECT,INSERT,UPDATE,REFERENCES')
+                 OR pg_has_role(c.relowner, 'USAGE')
+             UNION ALL
+             SELECT 'rule', n.nspname, r.rulename, c.relname,
+                    pg_get_ruledef(r.oid, true)
+               FROM pg_rewrite r
+               JOIN pg_class c ON c.oid = r.ev_class
+               JOIN visible_namespaces n ON n.oid = c.relnamespace
+              WHERE r.rulename <> '_RETURN'
+                AND (
+                  has_any_column_privilege(c.oid, 'SELECT,INSERT,UPDATE,REFERENCES')
+                  OR pg_has_role(c.relowner, 'USAGE')
+                )
+             UNION ALL
+             SELECT 'type', n.nspname, t.typname, NULL::text,
+                    CASE t.typtype WHEN 'e' THEN 'enum' WHEN 'd' THEN 'domain' ELSE 'type' END
+               FROM pg_type t
+               JOIN visible_namespaces n ON n.oid = t.typnamespace
+              WHERE t.typtype IN ('c', 'd', 'e', 'r', 'm')
+                AND t.typname NOT LIKE '\\_%'
+             UNION ALL
+             SELECT 'extension', NULL::text, extname, NULL::text, extversion
+               FROM pg_extension
+           )
+           SELECT kind, schema_name, object_name, parent_name, detail
+             FROM objects
+            WHERE kind IS NOT NULL
+            ORDER BY COALESCE(schema_name, ''), kind, object_name`),
+    );
+
+    return {
+      server: {
+        host: session.serverHost ?? 'PostgreSQL',
+        port: session.serverPort ?? 5432,
+      },
+      database: session.databaseName ?? 'Текущая база данных',
+      objects: result.rows.map((row) => ({
+        kind: row.kind,
+        schema: row.schema_name,
+        name: row.object_name,
+        parent: row.parent_name,
+        detail: row.detail,
+      })),
+    };
+  }
+
+  async executeSql(
+    session: PostgresSessionState,
+    sql: string,
+  ): Promise<PostgresSqlExecution> {
+    const statement = sql.trim();
+    if (!statement) {
+      throw new BadRequestException('SQL query cannot be empty');
+    }
+    if (statement.length > 100_000) {
+      throw new BadRequestException(
+        'SQL query exceeds the 100000 character limit',
+      );
+    }
+
+    let raw: unknown;
+    try {
+      raw = await this.runSerialized(session, () =>
+        session.client.query(statement),
+      );
+    } catch (error: unknown) {
+      this.throwSqlError(error);
+    }
+    const queryResults = (Array.isArray(raw) ? raw : [raw]) as Array<{
+      command?: string;
+      rowCount?: number | null;
+      fields?: Array<{ name: string; dataTypeID: number }>;
+      rows?: Record<string, unknown>[];
+    }>;
+    const resultSets = queryResults.map((queryResult) => {
+      const allRows = Array.isArray(queryResult.rows) ? queryResult.rows : [];
+      return {
+        command: String(queryResult.command || 'UNKNOWN').toUpperCase(),
+        rowCount:
+          typeof queryResult.rowCount === 'number'
+            ? queryResult.rowCount
+            : null,
+        fields: (queryResult.fields || []).map((field) => ({
+          name: field.name,
+          dataTypeId: field.dataTypeID,
+        })),
+        rows: allRows
+          .slice(0, 1_000)
+          .map((row) => this.normalizeResultRow(row)),
+        truncated: allRows.length > 1_000,
+      } satisfies PostgresSqlResultSet;
+    });
+    const commands = resultSets.map((result) => result.command);
+    const readOnlyCommands = new Set([
+      'SELECT',
+      'SHOW',
+      'FETCH',
+      'MOVE',
+      'VALUES',
+      'TABLE',
+    ]);
+
+    return {
+      databaseRole: session.databaseRole,
+      accessMode: session.accessMode,
+      commands,
+      mutating: commands.some((command) => !readOnlyCommands.has(command)),
+      rowsAffected: resultSets.reduce(
+        (total, result) => total + (result.rowCount ?? result.rows.length),
+        0,
+      ),
+      results: resultSets,
+    };
   }
 
   async readTable(
@@ -651,6 +927,91 @@ export class PostgresResourceConnectorService {
     }
 
     return normalized;
+  }
+
+  private async runSerialized<T>(
+    session: PostgresSessionState,
+    execute: () => Promise<T>,
+  ): Promise<T> {
+    const previous = this.queryQueues.get(session.client) ?? Promise.resolve();
+    let release: () => void = () => undefined;
+    const current = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const queued = previous.then(() => current);
+    this.queryQueues.set(session.client, queued);
+
+    await previous;
+    try {
+      return await execute();
+    } finally {
+      release();
+      if (this.queryQueues.get(session.client) === queued) {
+        this.queryQueues.delete(session.client);
+      }
+    }
+  }
+
+  private normalizeResultRow(
+    row: Record<string, unknown>,
+  ): Record<string, unknown> {
+    return Object.fromEntries(
+      Object.entries(row).map(([name, value]) => [
+        name,
+        this.normalizeResultValue(value, 0),
+      ]),
+    );
+  }
+
+  private normalizeResultValue(value: unknown, depth: number): unknown {
+    if (value === null || value === undefined) return value ?? null;
+    if (typeof value === 'bigint') return value.toString();
+    if (value instanceof Date) return value.toISOString();
+    if (Buffer.isBuffer(value)) return `\\x${value.toString('hex')}`;
+    if (typeof value === 'string') {
+      return value.length > 100_000 ? `${value.slice(0, 100_000)}…` : value;
+    }
+    if (depth >= 8) return '[maximum depth reached]';
+    if (Array.isArray(value)) {
+      return value
+        .slice(0, 1_000)
+        .map((item) => this.normalizeResultValue(item, depth + 1));
+    }
+    if (typeof value === 'object') {
+      return Object.fromEntries(
+        Object.entries(value as Record<string, unknown>)
+          .slice(0, 1_000)
+          .map(([name, item]) => [
+            name,
+            this.normalizeResultValue(item, depth + 1),
+          ]),
+      );
+    }
+    return value;
+  }
+
+  private throwSqlError(error: unknown): never {
+    const postgresError = error as {
+      code?: string;
+      message?: string;
+      position?: string;
+    };
+    const code = String(postgresError?.code || 'UNKNOWN').slice(0, 12);
+    const message = String(postgresError?.message || 'PostgreSQL query failed')
+      .replace(/[\r\n]+/gu, ' ')
+      .slice(0, 500);
+    const position = /^\d{1,10}$/.test(String(postgresError?.position || ''))
+      ? ` Position: ${postgresError.position}.`
+      : '';
+    const publicMessage = `${message} [SQLSTATE ${code}].${position}`;
+
+    if (code === '42501' || code === '25006') {
+      throw new ForbiddenException(publicMessage);
+    }
+    if (code.startsWith('08')) {
+      throw new ServiceUnavailableException(publicMessage);
+    }
+    throw new BadRequestException(publicMessage);
   }
 
   private requireWriteAccess(session: PostgresSessionState): void {

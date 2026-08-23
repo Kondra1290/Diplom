@@ -184,7 +184,10 @@ function runVault(args, token, allowFailure = false) {
   return result;
 }
 
-function requestVault(path, { method = "GET", token, body } = {}) {
+function requestVault(
+  path,
+  { method = "GET", token, body, allowedStatuses = [] } = {},
+) {
   return new Promise((resolveRequest, rejectRequest) => {
     const payload = body === undefined ? undefined : JSON.stringify(body);
     const request = https.request(
@@ -211,14 +214,31 @@ function requestVault(path, { method = "GET", token, body } = {}) {
 
           if (
             response.statusCode === undefined ||
-            response.statusCode < 200 ||
-            response.statusCode >= 300
+            ((response.statusCode < 200 || response.statusCode >= 300) &&
+              !allowedStatuses.includes(response.statusCode))
           ) {
+            let vaultErrors = "";
+            try {
+              const parsed = responseBody ? JSON.parse(responseBody) : {};
+              if (Array.isArray(parsed.errors)) {
+                vaultErrors = parsed.errors
+                  .map((value) => String(value))
+                  .join("; ")
+                  .slice(0, 500);
+              }
+            } catch {
+              vaultErrors = "";
+            }
             rejectRequest(
               new Error(
-                `Vault API request failed with status ${response.statusCode}`,
+                `Vault API ${method} ${new URL(path, "https://localhost:8300").pathname} failed with status ${response.statusCode}${vaultErrors ? `: ${vaultErrors}` : ""}`,
               ),
             );
+            return;
+          }
+
+          if (allowedStatuses.includes(response.statusCode)) {
+            resolveRequest({ statusCode: response.statusCode });
             return;
           }
 
@@ -394,36 +414,17 @@ if (!appRoleToken) {
   throw new Error("Vault AppRole login did not return a token");
 }
 
-const vaultDataPath = `${options.mount}/data/${options.path}`;
-const capabilitiesResponse = await requestVault(
-  "/v1/sys/capabilities-self",
+const encodedSecretPath = options.path
+  .split("/")
+  .map((part) => encodeURIComponent(part))
+  .join("/");
+await requestVault(
+  `/v1/${encodeURIComponent(options.mount)}/data/${encodedSecretPath}`,
   {
-    method: "POST",
     token: appRoleToken,
-    body: { paths: [vaultDataPath] },
+    allowedStatuses: options.policyOnly ? [404] : [],
   },
 );
-const capabilities =
-  capabilitiesResponse[vaultDataPath] ??
-  capabilitiesResponse.data?.[vaultDataPath] ??
-  capabilitiesResponse.capabilities ??
-  capabilitiesResponse.data?.capabilities ??
-  [];
-
-if (!capabilities.includes("read")) {
-  throw new Error("Backend AppRole did not receive read capability");
-}
-
-if (!options.policyOnly) {
-  const encodedSecretPath = options.path
-    .split("/")
-    .map((part) => encodeURIComponent(part))
-    .join("/");
-  await requestVault(
-    `/v1/${encodeURIComponent(options.mount)}/data/${encodedSecretPath}`,
-    { token: appRoleToken },
-  );
-}
 
 process.stdout.write(
   [

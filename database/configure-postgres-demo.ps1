@@ -161,10 +161,12 @@ try {
   }
 
   $editorCheck = Invoke-PsqlInput -Arguments @('-X', '-h', $settings['PGHOST'], '-p', $settings['PGPORT'], '-U', 'pm_demo_editor', '-d', 'protected_resource_demo', '-tAc', 'BEGIN; INSERT INTO demo.assets(name, description, status) VALUES (''Permission check'', ''Rolled back by setup'', ''test''); ROLLBACK; SELECT current_user;') -InputText '' -Password $editorPassword
+  $editorDdlCheck = Invoke-PsqlInput -Arguments @('-X', '-v', 'ON_ERROR_STOP=1', '-h', $settings['PGHOST'], '-p', $settings['PGPORT'], '-U', 'pm_demo_editor', '-d', 'protected_resource_demo', '-tAc', 'BEGIN; CREATE TABLE demo.pm_console_permission_check(id integer); CREATE VIEW demo.pm_console_permission_check_view AS SELECT id FROM demo.pm_console_permission_check; DROP VIEW demo.pm_console_permission_check_view; DROP TABLE demo.pm_console_permission_check; ROLLBACK;') -InputText '' -Password $editorPassword
   $readerCheck = Invoke-PsqlInput -Arguments @('-X', '-h', $settings['PGHOST'], '-p', $settings['PGPORT'], '-U', 'pm_demo_reader', '-d', 'protected_resource_demo', '-tAc', 'SELECT count(*) FROM demo.assets;') -InputText '' -Password $readerPassword
   $readerWriteCheck = Invoke-PsqlInput -Arguments @('-X', '-v', 'ON_ERROR_STOP=1', '-h', $settings['PGHOST'], '-p', $settings['PGPORT'], '-U', 'pm_demo_reader', '-d', 'protected_resource_demo', '-c', "INSERT INTO demo.assets(name, description, status) VALUES ('Denied check', 'Must fail', 'test');") -InputText '' -Password $readerPassword -AllowFailure
+  $readerDdlCheck = Invoke-PsqlInput -Arguments @('-X', '-v', 'ON_ERROR_STOP=1', '-h', $settings['PGHOST'], '-p', $settings['PGPORT'], '-U', 'pm_demo_reader', '-d', 'protected_resource_demo', '-c', 'CREATE TABLE demo.reader_must_not_create(id integer);') -InputText '' -Password $readerPassword -AllowFailure
 
-  if ($editorCheck.ExitCode -ne 0 -or $readerCheck.ExitCode -ne 0 -or $readerWriteCheck.ExitCode -eq 0) {
+  if ($editorCheck.ExitCode -ne 0 -or $editorDdlCheck.ExitCode -ne 0 -or $readerCheck.ExitCode -ne 0 -or $readerWriteCheck.ExitCode -eq 0 -or $readerDdlCheck.ExitCode -eq 0) {
     throw 'PostgreSQL role verification failed.'
   }
 
@@ -179,7 +181,7 @@ try {
   [void](Invoke-PsqlInput -Arguments $activateArguments -InputText '' -Password $settings['PGPASSWORD'])
 
   Write-Output 'PostgreSQL demonstration database is ready.'
-  Write-Output 'Petrov: read and write. Ivanov: read only.'
+  Write-Output 'Petrov: DML and schema-scoped DDL. Ivanov: read only.'
   Write-Output 'Role passwords were generated automatically, stored only in Vault, and were not printed.'
   Write-Output 'Restart backend and refresh the user page to see the PostgreSQL resource.'
 } finally {

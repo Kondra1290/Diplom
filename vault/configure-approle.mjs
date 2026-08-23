@@ -153,8 +153,8 @@ function configureAppRole(rootToken) {
     "token_no_default_policy=true",
     "secret_id_ttl=168h",
     "secret_id_num_uses=1000",
-    "secret_id_bound_cidrs=127.0.0.1/32",
-    "token_bound_cidrs=127.0.0.1/32",
+    "secret_id_bound_cidrs=127.0.0.1/32,::1/128",
+    "token_bound_cidrs=127.0.0.1/32,::1/128",
   ];
 
   if (!roleExists) roleArguments.push("local_secret_ids=true");
@@ -288,7 +288,7 @@ process.stdout.write(
   [
     "Vault AppRole password-manager-backend configured.",
     "Short-lived batch token TTL: 15 minutes.",
-    "SecretID TTL: 7 days, maximum 1000 logins; login and issued tokens are bound to 127.0.0.1.",
+    "SecretID TTL: 7 days, maximum 1000 logins; login and issued tokens are bound to IPv4/IPv6 loopback.",
     "Previous AppRole SecretIDs revoked.",
     `Audit checkpoint public key exported: ${auditPublicKeyPath}`,
     `Environment backup created: ${backupPath}`,

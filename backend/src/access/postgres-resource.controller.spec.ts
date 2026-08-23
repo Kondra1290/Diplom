@@ -37,6 +37,47 @@ describe('PostgresResourceController', () => {
     expect(policy).toContain("connect-src 'self'");
     expect(body).toContain(`<script nonce="${nonce}">`);
     expect(body).toContain(`<style nonce="${nonce}">`);
+    expect(body).toContain('PostgreSQL · SQL-консоль');
+    expect(body).toContain('id="editor-card"');
+    expect(body).toContain('id="splitter"');
+    expect(body).toContain('id="result-card"');
+    expect(body).toContain('selectionStart!==editor.selectionEnd');
+    expect(body).toContain('Обозреватель');
+    expect(body).toContain('id="refresh-objects"');
+    expect(body).toContain('id="sidebar-splitter"');
+    expect(body).toContain("treeBranch('Servers (1)'");
+    expect(body).toContain("label:'Trigger Functions'");
+    expect(body).toContain("await api('/objects')");
+    expect(body).not.toContain('data-command=');
+    expect(body).toContain('Ctrl + Enter');
     expect(headers.get('Cache-Control')).toBe('no-store');
+  });
+
+  it('routes SQL execution through the certificate-bound access service', async () => {
+    const accessService = {
+      executePostgresSql: jest.fn().mockResolvedValue({
+        commands: ['SELECT'],
+        results: [],
+      }),
+    };
+    const controller = new PostgresResourceController(
+      accessService as unknown as AccessService,
+    );
+
+    await controller.executeSql(
+      'petrov',
+      'AA11',
+      '11111111-1111-4111-8111-111111111111',
+      { sql: 'SELECT 1' },
+      '127.0.0.1',
+    );
+
+    expect(accessService.executePostgresSql).toHaveBeenCalledWith(
+      'petrov',
+      'AA11',
+      '11111111-1111-4111-8111-111111111111',
+      'SELECT 1',
+      '127.0.0.1',
+    );
   });
 });

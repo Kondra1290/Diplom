@@ -79,6 +79,12 @@ async function openSession(identity) {
 
 const sessions = [];
 let insertedRowId;
+let petrovSqlBase;
+let ivanovResult = {
+  skipped: true,
+  reason: 'postgres-demo is not assigned to Ivanov in LDAP',
+};
+const sqlObjectPrefix = 'pm_console_smoke';
 const database = new pg.Client({
   host: process.env.PGHOST,
   port: Number(process.env.PGPORT),
@@ -134,12 +140,82 @@ try {
   const petrovSession = await openSession('petrov');
   sessions.push(['petrov', petrovSession]);
   const petrovBase = `/postgres/${petrovSession}/api`;
+  petrovSqlBase = petrovBase;
   const tables = await request('petrov', `${petrovBase}/tables`);
   assert(tables.status === 200, `Petrov table list returned ${tables.status}`);
   assert(
     tables.data.some((table) => table.name === 'assets'),
     'assets table is missing',
   );
+
+  const initialObjects = await request('petrov', `${petrovBase}/objects`);
+  assert(
+    initialObjects.status === 200,
+    `Petrov object catalog returned ${initialObjects.status}`,
+  );
+  assert(
+    initialObjects.data.some(
+      (object) => object.kind === 'table' && object.name === 'assets',
+    ),
+    'assets is missing from the PostgreSQL object catalog',
+  );
+
+  await request('petrov', `${petrovBase}/sql`, 'POST', {
+    sql: `DROP VIEW IF EXISTS demo.${sqlObjectPrefix}_view;
+          DROP TABLE IF EXISTS demo.${sqlObjectPrefix} CASCADE;
+          DROP FUNCTION IF EXISTS demo.${sqlObjectPrefix}_touch();`,
+  });
+  const ddl = await request('petrov', `${petrovBase}/sql`, 'POST', {
+    sql: `CREATE TABLE demo.${sqlObjectPrefix} (
+            id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+            note text NOT NULL,
+            touched_at timestamptz
+          );
+          CREATE FUNCTION demo.${sqlObjectPrefix}_touch() RETURNS trigger
+          LANGUAGE plpgsql AS $$ BEGIN NEW.touched_at = now(); RETURN NEW; END $$;
+          CREATE TRIGGER ${sqlObjectPrefix}_trigger
+          BEFORE INSERT OR UPDATE ON demo.${sqlObjectPrefix}
+          FOR EACH ROW EXECUTE FUNCTION demo.${sqlObjectPrefix}_touch();
+          CREATE VIEW demo.${sqlObjectPrefix}_view AS
+          SELECT id, note, touched_at FROM demo.${sqlObjectPrefix};`,
+  });
+  assert(ddl.status === 201, `Petrov DDL returned ${ddl.status}`);
+  assert(
+    ddl.data.commands.includes('CREATE'),
+    'PostgreSQL DDL command tags were not returned',
+  );
+
+  const dcl = await request('petrov', `${petrovBase}/sql`, 'POST', {
+    sql: `GRANT SELECT ON demo.${sqlObjectPrefix} TO pm_demo_reader;
+          REVOKE SELECT ON demo.${sqlObjectPrefix} FROM pm_demo_reader;`,
+  });
+  assert(dcl.status === 201, `Petrov DCL returned ${dcl.status}`);
+
+  const transaction = await request('petrov', `${petrovBase}/sql`, 'POST', {
+    sql: `BEGIN;
+          INSERT INTO demo.${sqlObjectPrefix}(note) VALUES ('rolled back');
+          ROLLBACK;
+          SELECT count(*) AS remaining FROM demo.${sqlObjectPrefix};`,
+  });
+  assert(transaction.status === 201, `Petrov TCL returned ${transaction.status}`);
+  const finalTransactionResult = transaction.data.results.at(-1);
+  assert(
+    String(finalTransactionResult?.rows?.[0]?.remaining) === '0',
+    'ROLLBACK did not remove the test row',
+  );
+
+  const expandedObjects = await request('petrov', `${petrovBase}/objects`);
+  for (const expectedKind of ['table', 'view', 'function', 'trigger']) {
+    assert(
+      expandedObjects.data.some(
+        (object) =>
+          object.kind === expectedKind &&
+          (object.name === sqlObjectPrefix ||
+            object.name.startsWith(`${sqlObjectPrefix}_`)),
+      ),
+      `${expectedKind} is missing from the PostgreSQL object catalog`,
+    );
+  }
 
   const inserted = await request(
     'petrov',
@@ -163,40 +239,70 @@ try {
   );
   assert(updated.status === 200, `Petrov update returned ${updated.status}`);
 
-  const ivanovSession = await openSession('ivanov');
-  sessions.push(['ivanov', ivanovSession]);
-  const ivanovBase = `/postgres/${ivanovSession}/api`;
-  const visibleRows = await request(
-    'ivanov',
-    `${ivanovBase}/tables/assets/rows`,
-  );
-  assert(
-    visibleRows.status === 200,
-    `Ivanov select returned ${visibleRows.status}`,
-  );
-  assert(
-    visibleRows.data.accessMode === 'read_only',
-    'Ivanov session is not read-only',
-  );
-  assert(
-    visibleRows.data.rows.some(
-      (row) => String(row.id) === String(insertedRowId),
-    ),
-    'Ivanov cannot see the row created by Petrov',
-  );
+  const ivanovCatalog = await request('ivanov', '/resources');
+  if (
+    ivanovCatalog.status === 200 &&
+    ivanovCatalog.data.some((resource) => resource.code === 'postgres-demo')
+  ) {
+    const ivanovSession = await openSession('ivanov');
+    sessions.push(['ivanov', ivanovSession]);
+    const ivanovBase = `/postgres/${ivanovSession}/api`;
+    const ivanovSql = await request('ivanov', `${ivanovBase}/sql`, 'POST', {
+      sql: 'SELECT current_user, count(*) AS asset_count FROM demo.assets GROUP BY current_user;',
+    });
+    assert(
+      ivanovSql.status === 201,
+      `Ivanov SQL SELECT returned ${ivanovSql.status}`,
+    );
+    assert(
+      ivanovSql.data.mutating === false,
+      'Ivanov SELECT was incorrectly classified as a mutation',
+    );
+    const deniedDdl = await request('ivanov', `${ivanovBase}/sql`, 'POST', {
+      sql: 'CREATE TABLE demo.reader_must_not_create(id integer);',
+    });
+    assert(
+      deniedDdl.status === 403,
+      `Ivanov DDL returned ${deniedDdl.status}, expected 403`,
+    );
+    const visibleRows = await request(
+      'ivanov',
+      `${ivanovBase}/tables/assets/rows`,
+    );
+    assert(
+      visibleRows.status === 200,
+      `Ivanov select returned ${visibleRows.status}`,
+    );
+    assert(
+      visibleRows.data.accessMode === 'read_only',
+      'Ivanov session is not read-only',
+    );
+    assert(
+      visibleRows.data.rows.some(
+        (row) => String(row.id) === String(insertedRowId),
+      ),
+      'Ivanov cannot see the row created by Petrov',
+    );
 
-  const deniedWrite = await request(
-    'ivanov',
-    `${ivanovBase}/tables/assets/rows`,
-    'POST',
-    {
-      values: { name: 'Denied row', description: 'Must not be inserted' },
-    },
-  );
-  assert(
-    deniedWrite.status === 403,
-    `Ivanov write returned ${deniedWrite.status}, expected 403`,
-  );
+    const deniedWrite = await request(
+      'ivanov',
+      `${ivanovBase}/tables/assets/rows`,
+      'POST',
+      {
+        values: { name: 'Denied row', description: 'Must not be inserted' },
+      },
+    );
+    assert(
+      deniedWrite.status === 403,
+      `Ivanov write returned ${deniedWrite.status}, expected 403`,
+    );
+    ivanovResult = {
+      databaseRole: 'pm_demo_reader',
+      read: true,
+      writeDenied: true,
+      ddlDenied: true,
+    };
+  }
 
   const removed = await request(
     'petrov',
@@ -206,22 +312,51 @@ try {
   assert(removed.status === 200, `Petrov delete returned ${removed.status}`);
   insertedRowId = undefined;
 
+  const auditedSql = await database.query(
+    `SELECT target_operation, message
+       FROM audit_logs
+      WHERE session_id = $1
+        AND target_operation LIKE 'postgres.sql.%'`,
+    [petrovSession],
+  );
+  assert(auditedSql.rows.length >= 3, 'SQL console activity was not audited');
+  assert(
+    auditedSql.rows.every(
+      (row) =>
+        !String(row.target_operation).includes(sqlObjectPrefix) &&
+        !String(row.message).includes(sqlObjectPrefix),
+    ),
+    'Raw SQL text was exposed in the audit log',
+  );
+
   console.log(
     JSON.stringify(
       {
         petrov: { databaseRole: 'pm_demo_editor', read: true, write: true },
-        ivanov: {
-          databaseRole: 'pm_demo_reader',
-          read: true,
-          writeDenied: true,
-        },
+        ivanov: ivanovResult,
         credentialsExposed: false,
+        sqlConsole: {
+          dml: true,
+          ddl: true,
+          dcl: true,
+          tcl: true,
+          objectCatalog: true,
+          rawSqlStoredInAudit: false,
+        },
       },
       null,
       2,
     ),
   );
 } finally {
+  if (petrovSqlBase) {
+    await request('petrov', `${petrovSqlBase}/sql`, 'POST', {
+      sql: `ROLLBACK;
+            DROP VIEW IF EXISTS demo.${sqlObjectPrefix}_view;
+            DROP TABLE IF EXISTS demo.${sqlObjectPrefix} CASCADE;
+            DROP FUNCTION IF EXISTS demo.${sqlObjectPrefix}_touch();`,
+    }).catch(() => undefined);
+  }
   if (insertedRowId && sessions[0]) {
     const [identity, sessionId] = sessions[0];
     await request(

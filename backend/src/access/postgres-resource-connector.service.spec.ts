@@ -1,0 +1,180 @@
+import { ConfigService } from '@nestjs/config';
+import { Client } from 'pg';
+
+import { PostgresResourceConnectorService } from './postgres-resource-connector.service';
+import { PostgresSessionState } from './target-session-state';
+
+describe('PostgresResourceConnectorService SQL console', () => {
+  let service: PostgresResourceConnectorService;
+
+  beforeEach(() => {
+    service = new PostgresResourceConnectorService({} as ConfigService);
+  });
+
+  it('returns every command result, caps displayed rows, and normalizes values', async () => {
+    const query = jest.fn().mockResolvedValue([
+      {
+        command: 'SELECT',
+        rowCount: 1_001,
+        fields: [
+          { name: 'id', dataTypeID: 20 },
+          { name: 'payload', dataTypeID: 17 },
+        ],
+        rows: Array.from({ length: 1_001 }, (_value, index) => ({
+          id: BigInt(index + 1),
+          payload: Buffer.from([index % 255]),
+        })),
+      },
+      {
+        command: 'UPDATE',
+        rowCount: 2,
+        fields: [],
+        rows: [],
+      },
+    ]);
+    const session = {
+      kind: 'postgres-client',
+      client: { query } as unknown as Client,
+      databaseRole: 'pm_demo_editor',
+      accessMode: 'read_write',
+    } satisfies PostgresSessionState;
+
+    const result = await service.executeSql(
+      session,
+      'SELECT * FROM demo.assets; UPDATE demo.assets SET status = status;',
+    );
+
+    expect(query).toHaveBeenCalledTimes(1);
+    expect(result.commands).toEqual(['SELECT', 'UPDATE']);
+    expect(result.mutating).toBe(true);
+    expect(result.rowsAffected).toBe(1_003);
+    expect(result.results[0].rows).toHaveLength(1_000);
+    expect(result.results[0].truncated).toBe(true);
+    expect(result.results[0].rows[0]).toEqual({ id: '1', payload: '\\x00' });
+  });
+
+  it('serializes requests that share one PostgreSQL session', async () => {
+    let releaseFirst: (value: unknown) => void = () => undefined;
+    const first = new Promise((resolve) => {
+      releaseFirst = resolve;
+    });
+    const query = jest
+      .fn()
+      .mockImplementationOnce(() => first)
+      .mockResolvedValueOnce({
+        command: 'COMMIT',
+        rowCount: null,
+        fields: [],
+        rows: [],
+      });
+    const session = {
+      kind: 'postgres-client',
+      client: { query } as unknown as Client,
+      databaseRole: 'pm_demo_editor',
+      accessMode: 'read_write',
+    } satisfies PostgresSessionState;
+
+    const firstExecution = service.executeSql(session, 'BEGIN');
+    const secondExecution = service.executeSql(session, 'COMMIT');
+    await Promise.resolve();
+    expect(query).toHaveBeenCalledTimes(1);
+
+    releaseFirst({
+      command: 'BEGIN',
+      rowCount: null,
+      fields: [],
+      rows: [],
+    });
+    await Promise.all([firstExecution, secondExecution]);
+    expect(query).toHaveBeenCalledTimes(2);
+  });
+
+  it('rejects empty and oversized SQL before contacting PostgreSQL', async () => {
+    const query = jest.fn();
+    const session = {
+      kind: 'postgres-client',
+      client: { query } as unknown as Client,
+      databaseRole: 'pm_demo_reader',
+      accessMode: 'read_only',
+    } satisfies PostgresSessionState;
+
+    await expect(service.executeSql(session, '   ')).rejects.toThrow(
+      'SQL query cannot be empty',
+    );
+    await expect(
+      service.executeSql(session, 'x'.repeat(100_001)),
+    ).rejects.toThrow('SQL query exceeds');
+    expect(query).not.toHaveBeenCalled();
+  });
+
+  it('maps PostgreSQL permission errors to a safe forbidden response', async () => {
+    const query = jest.fn().mockRejectedValue({
+      code: '42501',
+      message: 'permission denied for schema demo',
+    });
+    const session = {
+      kind: 'postgres-client',
+      client: { query } as unknown as Client,
+      databaseRole: 'pm_demo_reader',
+      accessMode: 'read_only',
+    } satisfies PostgresSessionState;
+
+    await expect(
+      service.executeSql(session, 'CREATE TABLE demo.denied(id int)'),
+    ).rejects.toMatchObject({ status: 403 });
+  });
+
+  it('returns connection metadata and objects for the pgAdmin-style tree', async () => {
+    const query = jest.fn().mockResolvedValue({
+      rows: [
+        {
+          kind: 'schema',
+          schema_name: null,
+          object_name: 'demo',
+          parent_name: null,
+          detail: null,
+        },
+        {
+          kind: 'trigger_function',
+          schema_name: 'demo',
+          object_name: 'audit_asset',
+          parent_name: null,
+          detail: '',
+        },
+      ],
+    });
+    const session = {
+      kind: 'postgres-client',
+      client: { query } as unknown as Client,
+      databaseRole: 'pm_demo_editor',
+      accessMode: 'read_write',
+      serverHost: '127.0.0.1',
+      serverPort: 5432,
+      databaseName: 'protected_resource_demo',
+    } satisfies PostgresSessionState;
+
+    await expect(service.listObjects(session)).resolves.toEqual({
+      server: { host: '127.0.0.1', port: 5432 },
+      database: 'protected_resource_demo',
+      objects: [
+        {
+          kind: 'schema',
+          schema: null,
+          name: 'demo',
+          parent: null,
+          detail: null,
+        },
+        {
+          kind: 'trigger_function',
+          schema: 'demo',
+          name: 'audit_asset',
+          parent: null,
+          detail: '',
+        },
+      ],
+    });
+    expect(query).toHaveBeenCalledWith(
+      expect.stringContaining("THEN 'trigger_function'"),
+    );
+  });
+});

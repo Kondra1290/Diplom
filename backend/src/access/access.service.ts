@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 
 import { ForbiddenException, HttpException, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -43,6 +43,8 @@ import {
 } from './grafana-connector.service';
 import {
   PostgresResourceConnectorService,
+  PostgresCatalogSummary,
+  PostgresSqlExecution,
   PostgresTableContent,
   PostgresTableSummary,
 } from './postgres-resource-connector.service';
@@ -705,6 +707,107 @@ export class AccessService {
     );
   }
 
+  async listPostgresObjects(
+    clientIdentity: string,
+    certificateSerialNumber: string,
+    sessionId: string,
+    ipAddress?: string,
+  ): Promise<PostgresCatalogSummary> {
+    const session = await this.getPostgresSession(
+      clientIdentity,
+      certificateSerialNumber,
+      sessionId,
+      ipAddress,
+    );
+    return this.runResourceOperation(
+      session.correlationId,
+      session.id,
+      clientIdentity,
+      session.resource.code,
+      'GET',
+      'postgres.objects',
+      ipAddress,
+      () =>
+        this.postgresResourceConnectorService.listObjects(
+          session.targetSession,
+        ),
+    );
+  }
+
+  async executePostgresSql(
+    clientIdentity: string,
+    certificateSerialNumber: string,
+    sessionId: string,
+    sql: string,
+    ipAddress?: string,
+  ): Promise<PostgresSqlExecution> {
+    const session = await this.getPostgresSession(
+      clientIdentity,
+      certificateSerialNumber,
+      sessionId,
+      ipAddress,
+    );
+    const queryHash = createHash('sha256').update(sql, 'utf8').digest('hex');
+    const startedAt = Date.now();
+    const inferredCommand = this.inferSqlCommand(sql);
+    const readOnlyCommands = new Set([
+      'SELECT',
+      'SHOW',
+      'FETCH',
+      'MOVE',
+      'VALUES',
+      'TABLE',
+    ]);
+
+    try {
+      const result = await this.postgresResourceConnectorService.executeSql(
+        session.targetSession,
+        sql,
+      );
+      const commandSummary = (
+        result.commands.join('+') || inferredCommand
+      ).slice(0, 80);
+      await this.recordResourceActivity(
+        session.correlationId,
+        session.id,
+        clientIdentity,
+        session.resource.code,
+        'POST',
+        `postgres.sql.${commandSummary}.sha256:${queryHash.slice(0, 32)}`,
+        ipAddress,
+        'SUCCESS',
+        Date.now() - startedAt,
+        undefined,
+        result.rowsAffected,
+        result.mutating,
+      );
+      await this.accessRequestService.recordSessionActivity(
+        session.correlationId,
+        false,
+      );
+      return result;
+    } catch (error: unknown) {
+      await this.recordResourceActivity(
+        session.correlationId,
+        session.id,
+        clientIdentity,
+        session.resource.code,
+        'POST',
+        `postgres.sql.${inferredCommand}.sha256:${queryHash.slice(0, 32)}`,
+        ipAddress,
+        'ERROR',
+        Date.now() - startedAt,
+        this.readErrorStatus(error),
+        undefined,
+        !readOnlyCommands.has(inferredCommand),
+      ).catch(() => undefined);
+      await this.accessRequestService
+        .recordSessionActivity(session.correlationId, true)
+        .catch(() => undefined);
+      throw error;
+    }
+  }
+
   async readPostgresTable(
     clientIdentity: string,
     certificateSerialNumber: string,
@@ -892,15 +995,17 @@ export class AccessService {
     durationMs?: number,
     targetStatus?: number,
     rowsAffected?: number,
+    changesResourceOverride?: boolean,
   ): Promise<void> {
     const normalizedMethod = method.toUpperCase();
-    const changesResource = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(
-      normalizedMethod,
-    );
+    const changesResource =
+      changesResourceOverride ??
+      ['POST', 'PUT', 'PATCH', 'DELETE'].includes(normalizedMethod);
 
     if (
       !changesResource &&
       operation !== 'postgres.tables' &&
+      operation !== 'postgres.objects' &&
       !operation.startsWith('postgres.table.') &&
       !operation.startsWith('/api/')
     ) {
@@ -926,6 +1031,14 @@ export class AccessService {
       durationMs,
       rowsAffected,
     });
+  }
+
+  private inferSqlCommand(sql: string): string {
+    const withoutLeadingComments = sql
+      .replace(/^\s*(?:--[^\r\n]*(?:\r?\n|$)|\/\*[\s\S]*?\*\/\s*)*/u, '')
+      .trimStart();
+    const match = withoutLeadingComments.match(/^([a-z]+)/iu);
+    return (match?.[1] || 'UNKNOWN').toUpperCase().slice(0, 32);
   }
 
   private readTargetStatus(result: unknown, method: string): number {
