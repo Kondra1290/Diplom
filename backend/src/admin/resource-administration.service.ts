@@ -96,6 +96,8 @@ export interface ResourceTargetAnalysis {
   targetUrl: string;
   connectorType: ConnectorType;
   connectorLabel: string;
+  suggestedConnectorType: ConnectorType;
+  suggestedConnectorLabel: string;
   credentialReferences: CredentialReferenceSummary[];
 }
 
@@ -272,8 +274,12 @@ export class ResourceAdministrationService {
     return summaries.find((reference) => reference.id === id)!;
   }
 
-  async analyzeTarget(target: string): Promise<ResourceTargetAnalysis> {
+  async analyzeTarget(
+    target: string,
+    connectorType: ConnectorType,
+  ): Promise<ResourceTargetAnalysis> {
     const normalizedTarget = this.normalizeTargetUrl(target);
+    this.requireAllowedTarget(normalizedTarget, connectorType);
     const [references, resources] = await Promise.all([
       this.dataSource.getRepository(CredentialReference).find({
         where: { active: true },
@@ -342,7 +348,12 @@ export class ResourceAdministrationService {
     }
 
     const registeredConnector = [...registeredConnectors][0];
-    const connectorType: ConnectorType =
+    if (registeredConnector && registeredConnector !== connectorType) {
+      throw new ConflictException(
+        'Выбранный тип ресурса не соответствует зарегистрированным учётным записям URL',
+      );
+    }
+    const suggestedConnectorType =
       registeredConnector ?? (await this.detectConnector(normalizedTarget));
     const credentialReferences = references
       .filter((reference) =>
@@ -358,6 +369,8 @@ export class ResourceAdministrationService {
       targetUrl: normalizedTarget,
       connectorType,
       connectorLabel: this.connectorLabel(connectorType),
+      suggestedConnectorType,
+      suggestedConnectorLabel: this.connectorLabel(suggestedConnectorType),
       credentialReferences,
     };
   }
@@ -366,16 +379,10 @@ export class ResourceAdministrationService {
     input: CreateResourceDto,
     context: AdministrationContext,
   ): Promise<ResourceAdministrationSummary> {
-    const targetAnalysis = await this.analyzeTarget(input.targetUrl);
-
-    if (
-      input.connectorType !== undefined &&
-      input.connectorType !== targetAnalysis.connectorType
-    ) {
-      throw new BadRequestException(
-        'Тип коннектора не соответствует автоматически определённому URL',
-      );
-    }
+    const targetAnalysis = await this.analyzeTarget(
+      input.targetUrl,
+      input.connectorType,
+    );
 
     if (
       !targetAnalysis.credentialReferences.some(
@@ -492,16 +499,8 @@ export class ResourceAdministrationService {
 
       targetAnalysis = await this.analyzeTarget(
         input.targetUrl ?? current.targetUrl ?? '',
+        (input.connectorType ?? current.connectorType) as ConnectorType,
       );
-
-      if (
-        input.connectorType !== undefined &&
-        input.connectorType !== targetAnalysis.connectorType
-      ) {
-        throw new BadRequestException(
-          'Тип коннектора не соответствует автоматически определённому URL',
-        );
-      }
 
       const selectedReferenceId =
         input.credentialReferenceId ?? current.credentialReferenceId;
@@ -817,7 +816,9 @@ export class ResourceAdministrationService {
     }
 
     if (connectorType === 'postgres_broker') {
-      const database = decodeURIComponent(url.pathname.replace(/^\/+/, ''));
+      const database = decodeURIComponent(
+        url.pathname.replace(/^\/+|\/+$/g, ''),
+      );
 
       if (
         url.protocol !== 'postgresql:' ||

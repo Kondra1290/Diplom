@@ -805,6 +805,7 @@ export class CredentialRotationService
         role: 'admin',
         groups: ['system'],
         canManageSystem: true,
+        canApproveAccess: false,
       };
 
       for (const resource of resources) {

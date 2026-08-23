@@ -88,6 +88,7 @@ function verifyRole(
   roleName,
   token,
   maximumTokenTtlSeconds,
+  maximumSecretIdTtlSeconds,
   maximumSecretIdUses,
 ) {
   const response = JSON.parse(
@@ -99,6 +100,11 @@ function verifyRole(
 
   requireCondition(role.bind_secret_id === true, `${roleName}: SecretID is not required`);
   requireCondition(role.token_type === 'batch', `${roleName}: token is not batch`);
+  requireCondition(
+    Number(role.secret_id_ttl) > 0 &&
+      Number(role.secret_id_ttl) <= maximumSecretIdTtlSeconds,
+    `${roleName}: SecretID TTL is missing or too long`,
+  );
   requireCondition(
     role.token_no_default_policy === true,
     `${roleName}: default policy is still attached`,
@@ -138,6 +144,7 @@ function verifyRole(
     tokenType: role.token_type,
     tokenTtlSeconds: Number(role.token_ttl),
     secretIdMaximumUses: Number(role.secret_id_num_uses),
+    secretIdTtlSeconds: Number(role.secret_id_ttl),
     activeSecretIds: accessors.length,
     loopbackBound: true,
   };
@@ -160,8 +167,8 @@ try {
   requireCondition(statSync(auditLogPath).size > 0, 'Vault audit log is empty');
 
   const roles = [
-    verifyRole('password-manager-backend', rootToken, 15 * 60, 5000),
-    verifyRole('password-manager-rotator', rootToken, 5 * 60, 500),
+    verifyRole('password-manager-backend', rootToken, 15 * 60, 7 * 24 * 60 * 60, 1000),
+    verifyRole('password-manager-rotator', rootToken, 5 * 60, 7 * 24 * 60 * 60, 100),
   ];
 
   process.stdout.write(

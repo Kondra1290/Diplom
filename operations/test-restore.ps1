@@ -318,6 +318,28 @@ try {
     Write-Warning 'Backup predates the schema_migrations registry. Apply current migrations after a real restore.'
   }
 
+  $hashVersion = & $psqlPath `
+    -h $settings.PGHOST `
+    -p $settings.PGPORT `
+    -U $databaseUser `
+    -d $testDatabase `
+    -X `
+    --tuples-only `
+    --no-align `
+    --command "SELECT CASE WHEN EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'audit_log_calculate_hash_v3') THEN 3 WHEN EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'audit_log_calculate_hash_v2') THEN 2 ELSE 1 END;"
+
+  if ($LASTEXITCODE -ne 0) {
+    throw 'Could not determine the restored audit hash format.'
+  }
+
+  $auditHashPredicate = if ([int]$hashVersion.Trim() -ge 3) {
+    "CASE hash_schema_version WHEN 1 THEN audit_log_calculate_hash(previous_hash, id, created_at, correlation_id, event_type_id, source_id, result_id, severity_id, action_id, object_type_id, actor_username, actor_role, actor_groups, object_name, ip_address, message) WHEN 2 THEN audit_log_calculate_hash_v2(previous_hash, id, created_at, correlation_id, session_id, event_type_id, source_id, result_id, severity_id, action_id, object_type_id, actor_username, actor_role, actor_groups, object_name, ip_address, message) WHEN 3 THEN audit_log_calculate_hash_v3(previous_hash, id, created_at, correlation_id, session_id, event_type_id, source_id, result_id, severity_id, action_id, object_type_id, actor_username, actor_role, actor_groups, object_name, ip_address, message, target_operation, target_status, duration_ms, rows_affected) END"
+  } elseif ([int]$hashVersion.Trim() -eq 2) {
+    "CASE hash_schema_version WHEN 1 THEN audit_log_calculate_hash(previous_hash, id, created_at, correlation_id, event_type_id, source_id, result_id, severity_id, action_id, object_type_id, actor_username, actor_role, actor_groups, object_name, ip_address, message) WHEN 2 THEN audit_log_calculate_hash_v2(previous_hash, id, created_at, correlation_id, session_id, event_type_id, source_id, result_id, severity_id, action_id, object_type_id, actor_username, actor_role, actor_groups, object_name, ip_address, message) END"
+  } else {
+    "audit_log_calculate_hash(previous_hash, id, created_at, correlation_id, event_type_id, source_id, result_id, severity_id, action_id, object_type_id, actor_username, actor_role, actor_groups, object_name, ip_address, message)"
+  }
+
   $invalidAuditChainRows = & $psqlPath `
     -h $settings.PGHOST `
     -p $settings.PGPORT `
@@ -326,7 +348,7 @@ try {
     -X `
     --tuples-only `
     --no-align `
-    --command "WITH ordered AS (SELECT log.*, lag(entry_hash) OVER (ORDER BY id) AS expected_previous_hash, row_number() OVER (ORDER BY id) AS chain_position FROM audit_logs log) SELECT count(*) FROM ordered WHERE entry_hash IS DISTINCT FROM audit_log_calculate_hash(previous_hash, id, created_at, correlation_id, event_type_id, source_id, result_id, severity_id, action_id, object_type_id, actor_username, actor_role, actor_groups, object_name, ip_address, message) OR (chain_position = 1 AND previous_hash IS NOT NULL) OR (chain_position > 1 AND previous_hash IS DISTINCT FROM expected_previous_hash);"
+    --command "WITH ordered AS (SELECT log.*, lag(entry_hash) OVER (ORDER BY id) AS expected_previous_hash, row_number() OVER (ORDER BY id) AS chain_position FROM audit_logs log) SELECT count(*) FROM ordered WHERE entry_hash IS DISTINCT FROM $auditHashPredicate OR (chain_position = 1 AND previous_hash IS NOT NULL) OR (chain_position > 1 AND previous_hash IS DISTINCT FROM expected_previous_hash);"
 
   if ($LASTEXITCODE -ne 0) {
     throw 'Could not verify the restored audit hash chain.'

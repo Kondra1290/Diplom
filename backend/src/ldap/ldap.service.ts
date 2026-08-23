@@ -15,6 +15,7 @@ export interface LdapUserIdentity {
   groups: string[];
   role: 'admin' | 'user';
   canManageSystem: boolean;
+  canApproveAccess: boolean;
 }
 
 @Injectable()
@@ -72,6 +73,10 @@ export class LdapService {
         'LDAP_MANAGEMENT_GROUP',
         'admins',
       );
+      const approvalGroup = this.configService.get<string>(
+        'LDAP_APPROVER_GROUP',
+        'access-approvers',
+      );
 
       return {
         username,
@@ -82,6 +87,7 @@ export class LdapService {
         groups,
         role: groups.includes(privilegedResourceGroup) ? 'admin' : 'user',
         canManageSystem: groups.includes(managementGroup),
+        canApproveAccess: groups.includes(approvalGroup),
       };
     } catch (error: unknown) {
       if (error instanceof UnauthorizedException) {

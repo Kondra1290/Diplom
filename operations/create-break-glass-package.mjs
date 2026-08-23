@@ -4,6 +4,7 @@ import {
   createPublicKey,
   publicEncrypt,
   randomBytes,
+  randomUUID,
 } from "node:crypto";
 import { constants } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
@@ -62,6 +63,11 @@ const target = required("--target");
 const username = required("--username");
 const recipientPath = resolve(required("--recipient-cert"));
 const outputPath = resolve(required("--out"));
+const validDays = Number(args.get("--valid-days") ?? "90");
+if (!Number.isInteger(validDays) || validDays < 1 || validDays > 365) {
+  throw new Error("--valid-days must be an integer from 1 to 365");
+}
+const credentialVersion = args.get("--credential-version")?.trim() || "current";
 const password = await readHidden("Emergency account password: ");
 const confirmation = await readHidden("Emergency account password again: ");
 
@@ -70,6 +76,8 @@ if (!password || password !== confirmation) {
 }
 
 const createdAt = new Date().toISOString();
+const expiresAt = new Date(Date.now() + validDays * 86_400_000).toISOString();
+const packageId = randomUUID();
 const recipientCertificate = await readFile(recipientPath);
 const recipientKey = createPublicKey(recipientCertificate);
 const encryptionKey = randomBytes(32);
@@ -80,7 +88,15 @@ const cipher = createCipheriv(
   initializationVector,
 );
 const plaintext = Buffer.from(
-  JSON.stringify({ target, username, password, createdAt }),
+  JSON.stringify({
+    packageId,
+    target,
+    username,
+    password,
+    credentialVersion,
+    createdAt,
+    expiresAt,
+  }),
   "utf8",
 );
 const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()]);
@@ -97,10 +113,13 @@ const recipientFingerprint = createHash("sha256")
   .update(recipientKey.export({ type: "spki", format: "der" }))
   .digest("hex");
 const envelope = {
-  version: 1,
+  version: 2,
   algorithm: "aes-256-gcm+rsa-oaep-sha256",
   target,
+  packageId,
   createdAt,
+  expiresAt,
+  credentialVersion,
   recipientFingerprint,
   wrappedKey: wrappedKey.toString("base64"),
   initializationVector: initializationVector.toString("base64"),
@@ -118,6 +137,8 @@ try {
     .update(JSON.stringify(envelope))
     .digest("hex");
   process.stdout.write(`Encrypted break-glass package created: ${outputPath}\n`);
+  process.stdout.write(`Package ID: ${packageId}\n`);
+  process.stdout.write(`Package expires: ${expiresAt}\n`);
   process.stdout.write(`Package SHA-256: ${digest}\n`);
 } finally {
   encryptionKey.fill(0);

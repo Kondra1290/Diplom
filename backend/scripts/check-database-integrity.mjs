@@ -375,6 +375,29 @@ try {
                 ip_address,
                 message
               )
+              WHEN 3 THEN audit_log_calculate_hash_v3(
+                previous_hash,
+                id,
+                created_at,
+                correlation_id,
+                session_id,
+                event_type_id,
+                source_id,
+                result_id,
+                severity_id,
+                action_id,
+                object_type_id,
+                actor_username,
+                actor_role,
+                actor_groups,
+                object_name,
+                ip_address,
+                message,
+                target_operation,
+                target_status,
+                duration_ms,
+                rows_affected
+              )
             END
          OR (chain_position = 1 AND previous_hash IS NOT NULL)
          OR (chain_position > 1 AND previous_hash IS DISTINCT FROM expected_previous_hash)`,
@@ -392,7 +415,7 @@ try {
          ON event_type.id = log.event_type_id
        LEFT JOIN access_requests request
          ON request.correlation_id = log.correlation_id
-      WHERE log.hash_schema_version = 2
+      WHERE log.hash_schema_version >= 2
         AND event_type.code IN (
           'SESSION_OPENED', 'SESSION_ACTIVITY', 'SESSION_CLOSED',
           'SESSION_EXPIRED', 'RESOURCE_DISABLED_SESSION_CLOSED'

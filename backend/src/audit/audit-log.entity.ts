@@ -92,6 +92,23 @@ export class AuditLog {
   message!: string | null;
 
   @Column({
+    name: 'target_operation',
+    type: 'varchar',
+    length: 255,
+    nullable: true,
+  })
+  targetOperation!: string | null;
+
+  @Column({ name: 'target_status', type: 'integer', nullable: true })
+  targetStatus!: number | null;
+
+  @Column({ name: 'duration_ms', type: 'integer', nullable: true })
+  durationMs!: number | null;
+
+  @Column({ name: 'rows_affected', type: 'integer', nullable: true })
+  rowsAffected!: number | null;
+
+  @Column({
     name: 'previous_hash',
     type: 'bytea',
     nullable: true,

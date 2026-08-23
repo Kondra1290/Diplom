@@ -53,7 +53,10 @@ export class ResourceAdministrationController {
   ) {
     await this.requireAdministrator(clientIdentity);
 
-    return this.administrationService.analyzeTarget(input.targetUrl);
+    return this.administrationService.analyzeTarget(
+      input.targetUrl,
+      input.connectorType,
+    );
   }
 
   @Get('rotations')

@@ -79,18 +79,19 @@ function configure(token) {
     token,
     true,
   );
+  let roleExists = existingRoleResult.status === 0;
 
-  if (existingRoleResult.status === 0) {
+  if (roleExists) {
     const existingRole = JSON.parse(existingRoleResult.stdout).data ?? {};
 
     if (existingRole.local_secret_ids !== true) {
       runVault(['delete', `auth/approle/role/${roleName}`], token);
       previousAccessors = [];
+      roleExists = false;
     }
   }
   runVault(['policy', 'write', 'backend-rotate', policyPath], token);
-  runVault(
-    [
+  const roleArguments = [
       'write',
       `auth/approle/role/${roleName}`,
       'bind_secret_id=true',
@@ -99,14 +100,13 @@ function configure(token) {
       'token_ttl=5m',
       'token_max_ttl=5m',
       'token_no_default_policy=true',
-      'secret_id_ttl=720h',
-      'secret_id_num_uses=500',
+      'secret_id_ttl=168h',
+      'secret_id_num_uses=100',
       'secret_id_bound_cidrs=127.0.0.1/32,::1/128',
       'token_bound_cidrs=127.0.0.1/32,::1/128',
-      'local_secret_ids=true',
-    ],
-    token,
-  );
+    ];
+  if (!roleExists) roleArguments.push('local_secret_ids=true');
+  runVault(roleArguments, token);
 
   const roleId = runVault(
     ['read', '-field=role_id', `auth/approle/role/${roleName}/role-id`],

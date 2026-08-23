@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-import { ForbiddenException, Injectable } from '@nestjs/common';
+import { ForbiddenException, HttpException, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
 import { AuditEventInput, AuditService } from '../audit/audit.service';
@@ -839,6 +839,7 @@ export class AccessService {
     ipAddress: string | undefined,
     execute: () => Promise<T>,
   ): Promise<T> {
+    const startedAt = Date.now();
     try {
       const result = await execute();
       await this.recordResourceActivity(
@@ -850,6 +851,9 @@ export class AccessService {
         operation,
         ipAddress,
         'SUCCESS',
+        Date.now() - startedAt,
+        this.readTargetStatus(result, method),
+        this.readRowsAffected(result, method),
       );
       await this.accessRequestService.recordSessionActivity(
         correlationId,
@@ -866,6 +870,8 @@ export class AccessService {
         operation,
         ipAddress,
         'ERROR',
+        Date.now() - startedAt,
+        this.readErrorStatus(error),
       ).catch(() => undefined);
       await this.accessRequestService
         .recordSessionActivity(correlationId, true)
@@ -883,6 +889,9 @@ export class AccessService {
     operation: string,
     ipAddress?: string,
     resultCode: 'SUCCESS' | 'ERROR' = 'SUCCESS',
+    durationMs?: number,
+    targetStatus?: number,
+    rowsAffected?: number,
   ): Promise<void> {
     const normalizedMethod = method.toUpperCase();
     const changesResource = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(
@@ -912,7 +921,50 @@ export class AccessService {
       objectName: resourceCode,
       ipAddress,
       message: `${normalizedMethod} ${operation} ${resultCode}`.slice(0, 500),
+      targetOperation: operation.slice(0, 255),
+      targetStatus,
+      durationMs,
+      rowsAffected,
     });
+  }
+
+  private readTargetStatus(result: unknown, method: string): number {
+    if (typeof result === 'object' && result !== null && 'status' in result) {
+      const status = (result as { status?: unknown }).status;
+      if (typeof status === 'number' && Number.isInteger(status)) return status;
+    }
+
+    return method.toUpperCase() === 'POST'
+      ? 201
+      : method.toUpperCase() === 'DELETE'
+        ? 204
+        : 200;
+  }
+
+  private readRowsAffected(
+    result: unknown,
+    method: string,
+  ): number | undefined {
+    if (Array.isArray(result)) return result.length;
+    if (typeof result === 'object' && result !== null) {
+      const rows = (result as { rows?: unknown }).rows;
+      if (Array.isArray(rows)) return rows.length;
+      const rowCount = (result as { rowCount?: unknown }).rowCount;
+      if (typeof rowCount === 'number' && rowCount >= 0) return rowCount;
+    }
+
+    return ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method.toUpperCase())
+      ? 1
+      : undefined;
+  }
+
+  private readErrorStatus(error: unknown): number | undefined {
+    if (error instanceof HttpException) return error.getStatus();
+    if (typeof error === 'object' && error !== null && 'response' in error) {
+      const response = (error as { response?: { status?: unknown } }).response;
+      if (typeof response?.status === 'number') return response.status;
+    }
+    return undefined;
   }
 
   private async getPostgresSession(

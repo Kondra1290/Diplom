@@ -43,6 +43,10 @@ describe('AuditService', () => {
         objectName: 'reports',
         ipAddress: '127.0.0.1',
         message: '=HYPERLINK("https://example.invalid")',
+        targetOperation: null,
+        targetStatus: null,
+        durationMs: null,
+        rowsAffected: null,
       },
     ]);
 

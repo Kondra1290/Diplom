@@ -117,6 +117,10 @@ export interface AuditEventInput {
   objectName?: string;
   ipAddress?: string;
   message?: string;
+  targetOperation?: string;
+  targetStatus?: number;
+  durationMs?: number;
+  rowsAffected?: number;
 }
 
 interface ReferenceMaps {
@@ -143,6 +147,10 @@ export interface AuditLogSummary {
   objectName: string | null;
   ipAddress: string | null;
   message: string | null;
+  targetOperation: string | null;
+  targetStatus: number | null;
+  durationMs: number | null;
+  rowsAffected: number | null;
 }
 
 const EVENT_TYPES: Record<AuditEventTypeCode, string> = {
@@ -296,6 +304,10 @@ export class AuditService implements OnModuleInit {
         objectName: input.objectName ?? null,
         ipAddress: input.ipAddress ?? null,
         message: input.message ?? null,
+        targetOperation: input.targetOperation ?? null,
+        targetStatus: input.targetStatus ?? null,
+        durationMs: input.durationMs ?? null,
+        rowsAffected: input.rowsAffected ?? null,
       });
     } catch {
       throw new ServiceUnavailableException('Журнал аудита недоступен');
@@ -369,6 +381,10 @@ export class AuditService implements OnModuleInit {
       'object_name',
       'ip_address',
       'message',
+      'target_operation',
+      'target_status',
+      'duration_ms',
+      'rows_affected',
     ];
     const rows = logs.map((log) =>
       [
@@ -385,6 +401,10 @@ export class AuditService implements OnModuleInit {
         log.objectName ?? '',
         log.ipAddress ?? '',
         log.message ?? '',
+        log.targetOperation ?? '',
+        log.targetStatus?.toString() ?? '',
+        log.durationMs?.toString() ?? '',
+        log.rowsAffected?.toString() ?? '',
       ]
         .map((value) => this.escapeCsv(value))
         .join(','),
@@ -411,6 +431,10 @@ export class AuditService implements OnModuleInit {
       objectName: log.objectName,
       ipAddress: log.ipAddress,
       message: log.message,
+      targetOperation: log.targetOperation,
+      targetStatus: log.targetStatus,
+      durationMs: log.durationMs,
+      rowsAffected: log.rowsAffected,
     };
   }
 

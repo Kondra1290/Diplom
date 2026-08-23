@@ -2,6 +2,8 @@ import { readFileSync } from 'node:fs';
 import https from 'node:https';
 import process from 'node:process';
 
+import pg from 'pg';
+
 process.loadEnvFile('.env');
 
 const port = Number(process.env.PORT ?? 3000);
@@ -77,8 +79,58 @@ async function openSession(identity) {
 
 const sessions = [];
 let insertedRowId;
+const database = new pg.Client({
+  host: process.env.PGHOST,
+  port: Number(process.env.PGPORT),
+  user: process.env.PGUSER,
+  password: process.env.PGPASSWORD,
+  database: process.env.PGDATABASE,
+});
+
+await database.connect();
+const resourceBefore = await database.query(
+  'SELECT approval_required, access_allowed_cidrs, access_start_hour, access_end_hour, access_allowed_weekdays FROM resources WHERE code = $1',
+  ['postgres-demo'],
+);
+const policiesBefore = await database.query(
+  'SELECT username, allowed_cidrs, timezone, start_hour, end_hour, allowed_weekdays FROM user_resource_access_policies WHERE username = ANY($1::varchar[]) AND resource_code = $2',
+  [['petrov', 'ivanov'], 'postgres-demo'],
+);
 
 try {
+  const allDays = JSON.stringify([
+    'Monday',
+    'Tuesday',
+    'Wednesday',
+    'Thursday',
+    'Friday',
+    'Saturday',
+    'Sunday',
+  ]);
+  const localCidrs = JSON.stringify([
+    '127.0.0.0/8',
+    '::1/128',
+    '192.168.56.0/24',
+  ]);
+  await database.query(
+    'UPDATE resources SET approval_required = false, access_allowed_cidrs = $1::jsonb, access_start_hour = 0, access_end_hour = 24, access_allowed_weekdays = $2::jsonb WHERE code = $3',
+    [localCidrs, allDays, 'postgres-demo'],
+  );
+  for (const username of ['petrov', 'ivanov']) {
+    await database.query(
+      `INSERT INTO user_resource_access_policies (
+         username, resource_code, allowed_cidrs, timezone, start_hour, end_hour, allowed_weekdays
+       ) VALUES ($1, $2, $3::jsonb, 'Europe/Moscow', 0, 24, $4::jsonb)
+       ON CONFLICT (username, resource_code) DO UPDATE SET
+         allowed_cidrs = EXCLUDED.allowed_cidrs,
+         timezone = EXCLUDED.timezone,
+         start_hour = EXCLUDED.start_hour,
+         end_hour = EXCLUDED.end_hour,
+         allowed_weekdays = EXCLUDED.allowed_weekdays`,
+      [username, 'postgres-demo', localCidrs, allDays],
+    );
+  }
+
   const petrovSession = await openSession('petrov');
   sessions.push(['petrov', petrovSession]);
   const petrovBase = `/postgres/${petrovSession}/api`;
@@ -184,4 +236,57 @@ try {
       () => undefined,
     );
   }
+
+  const previousResource = resourceBefore.rows[0];
+  if (previousResource) {
+    await database.query(
+      `UPDATE resources SET
+         approval_required = $1,
+         access_allowed_cidrs = $2::jsonb,
+         access_start_hour = $3,
+         access_end_hour = $4,
+         access_allowed_weekdays = $5::jsonb
+       WHERE code = $6`,
+      [
+        previousResource.approval_required,
+        JSON.stringify(previousResource.access_allowed_cidrs),
+        previousResource.access_start_hour,
+        previousResource.access_end_hour,
+        JSON.stringify(previousResource.access_allowed_weekdays),
+        'postgres-demo',
+      ],
+    );
+  }
+
+  for (const username of ['petrov', 'ivanov']) {
+    const previous = policiesBefore.rows.find(
+      (policy) => policy.username === username,
+    );
+    if (previous) {
+      await database.query(
+        `UPDATE user_resource_access_policies SET
+           allowed_cidrs = $1::jsonb,
+           timezone = $2,
+           start_hour = $3,
+           end_hour = $4,
+           allowed_weekdays = $5::jsonb
+         WHERE username = $6 AND resource_code = $7`,
+        [
+          JSON.stringify(previous.allowed_cidrs),
+          previous.timezone,
+          previous.start_hour,
+          previous.end_hour,
+          JSON.stringify(previous.allowed_weekdays),
+          username,
+          'postgres-demo',
+        ],
+      );
+    } else {
+      await database.query(
+        'DELETE FROM user_resource_access_policies WHERE username = $1 AND resource_code = $2',
+        [username, 'postgres-demo'],
+      );
+    }
+  }
+  await database.end();
 }

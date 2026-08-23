@@ -147,6 +147,7 @@ describe('ResourceAdministrationService', () => {
         code: 'reports',
         name: 'Reports',
         credentialReferenceId,
+        connectorType: 'http_basic',
         targetUrl: 'https://192.168.56.11:8443/reports/',
       },
       {
@@ -200,16 +201,31 @@ describe('ResourceAdministrationService', () => {
 
   it('detects a connector and exposes only accounts registered for the URL', async () => {
     await expect(
-      service.analyzeTarget('https://192.168.56.11:8443/reports'),
+      service.analyzeTarget('https://192.168.56.11:8443/reports', 'http_basic'),
     ).resolves.toEqual({
       targetUrl: 'https://192.168.56.11:8443/reports/',
       connectorType: 'http_basic',
       connectorLabel: 'HTTP Basic',
+      suggestedConnectorType: 'http_basic',
+      suggestedConnectorLabel: 'HTTP Basic',
       credentialReferences: [
         { id: credentialReferenceId, label: 'Reports account' },
       ],
     });
     expect(targetMtlsHttpService.request).not.toHaveBeenCalled();
+  });
+
+  it('accepts a credential-free PostgreSQL target with a trailing slash', async () => {
+    await expect(
+      service.analyzeTarget(
+        'postgresql://127.0.0.1:5432/protected_resource_demo/',
+        'postgres_broker',
+      ),
+    ).resolves.toMatchObject({
+      connectorType: 'postgres_broker',
+      suggestedConnectorType: 'postgres_broker',
+      credentialReferences: [],
+    });
   });
 
   it('detects Grafana from its mTLS health endpoint when no profile exists yet', async () => {
@@ -222,10 +238,15 @@ describe('ResourceAdministrationService', () => {
       });
 
     await expect(
-      service.analyzeTarget('https://192.168.56.11:8443/grafana/'),
+      service.analyzeTarget(
+        'https://192.168.56.11:8443/grafana/',
+        'grafana_basic_proxy',
+      ),
     ).resolves.toMatchObject({
       connectorType: 'grafana_basic_proxy',
       connectorLabel: 'Grafana',
+      suggestedConnectorType: 'grafana_basic_proxy',
+      suggestedConnectorLabel: 'Grafana',
       credentialReferences: [],
     });
     expect(targetMtlsHttpService.request).toHaveBeenCalledTimes(3);
@@ -240,6 +261,7 @@ describe('ResourceAdministrationService', () => {
           code: 'reports',
           name: 'Reports',
           credentialReferenceId,
+          connectorType: 'http_basic',
           targetUrl: 'https://192.168.56.11:8443/reports/',
         },
         {

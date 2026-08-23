@@ -542,7 +542,9 @@ export class PostgresResourceConnectorService {
       );
     }
 
-    const database = decodeURIComponent(target.pathname.replace(/^\/+/, ''));
+    const database = decodeURIComponent(
+      target.pathname.replace(/^\/+|\/+$/g, ''),
+    );
 
     if (database !== 'protected_resource_demo') {
       throw new ServiceUnavailableException(

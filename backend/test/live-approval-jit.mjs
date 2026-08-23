@@ -17,6 +17,10 @@ const clients = {
     cert: readFileSync('certs/admin1-cert.pem'),
     key: readFileSync('certs/admin1-key.pem'),
   },
+  approver1: {
+    cert: readFileSync('certs/approver1-cert.pem'),
+    key: readFileSync('certs/approver1-key.pem'),
+  },
 };
 
 function request(client, path, method = 'GET', body) {
@@ -130,9 +134,20 @@ try {
     'A target account was created before approval',
   );
 
-  const approved = await request(
+  const administratorDecision = await request(
     'admin1',
     `/admin/access-approvals/${encodeURIComponent(approvalId)}/approve`,
+    'POST',
+    {},
+  );
+  assert(
+    administratorDecision.status === 404,
+    `System administrator unexpectedly received a decision endpoint: ${administratorDecision.status}`,
+  );
+
+  const approved = await request(
+    'approver1',
+    `/approver/access-approvals/${encodeURIComponent(approvalId)}/approve`,
     'POST',
     {},
   );

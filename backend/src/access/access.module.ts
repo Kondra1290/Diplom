@@ -11,6 +11,7 @@ import { AccessApproval } from './access-approval.entity';
 import { JitAccountLease } from './jit-account-lease.entity';
 import { AccessApprovalService } from './access-approval.service';
 import { AccessApprovalAdminController } from './access-approval-admin.controller';
+import { AccessApprovalApproverController } from './access-approval-approver.controller';
 import { PostgresJitAccountService } from './postgres-jit-account.service';
 import { AccessRequestService } from './access-request.service';
 import { AccessSessionService } from './access-session.service';
@@ -41,6 +42,7 @@ import { SessionAccountabilityAdminController } from './session-accountability-a
     GrafanaProxyController,
     PostgresResourceController,
     AccessApprovalAdminController,
+    AccessApprovalApproverController,
     SessionAccountabilityAdminController,
   ],
   providers: [

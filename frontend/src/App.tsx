@@ -91,6 +91,7 @@ interface CurrentIdentity {
   groups: string[];
   role: "admin" | "user";
   canManageSystem: boolean;
+  canApproveAccess: boolean;
 }
 
 interface AuditLogSummary {
@@ -149,8 +150,20 @@ interface ResourceTargetAnalysis {
     | "grafana_basic_proxy"
     | "postgres_broker";
   connectorLabel: string;
+  suggestedConnectorType: ResourceTargetAnalysis["connectorType"];
+  suggestedConnectorLabel: string;
   credentialReferences: CredentialReferenceSummary[];
 }
+
+const CONNECTOR_OPTIONS: Array<{
+  value: ResourceTargetAnalysis["connectorType"];
+  label: string;
+}> = [
+  { value: "grafana_basic_proxy", label: "Grafana" },
+  { value: "postgres_broker", label: "PostgreSQL" },
+  { value: "demo_cookie_proxy", label: "Демонстрационное приложение" },
+  { value: "http_basic", label: "Универсальный HTTPS Basic" },
+];
 
 interface CredentialRotationSummary {
   id: string;
@@ -1011,6 +1024,8 @@ async function deleteRequest(path: string): Promise<void> {
 function App() {
   const normalizedPath = window.location.pathname.replace(/\/+$/, "") || "/";
   const isAdminConsole = normalizedPath === "/admin";
+  const isApproverConsole = normalizedPath === "/approver";
+  const isManagementConsole = isAdminConsole || isApproverConsole;
   const [resources, setResources] = useState<ResourceSummary[]>([]);
   const [resource, setResource] = useState("");
   const [action, setAction] = useState("open_session");
@@ -1117,12 +1132,20 @@ function App() {
       try {
         const currentIdentity = await getJson<CurrentIdentity>("/ldap/me");
 
-        if (!isAdminConsole && currentIdentity.canManageSystem) {
+        if (!isManagementConsole && currentIdentity.canManageSystem) {
           window.location.replace("/admin");
           return;
         }
+        if (
+          !isManagementConsole &&
+          currentIdentity.canApproveAccess &&
+          !currentIdentity.canManageSystem
+        ) {
+          window.location.replace("/approver");
+          return;
+        }
 
-        const availableResources = isAdminConsole
+        const availableResources = isManagementConsole
           ? []
           : await getJson<ResourceSummary[]>("/resources");
 
@@ -1130,7 +1153,7 @@ function App() {
           return;
         }
 
-        if (!isAdminConsole) {
+        if (!isManagementConsole) {
           setResources(availableResources);
         }
         setIdentity(currentIdentity);
@@ -1140,7 +1163,7 @@ function App() {
           setAction(availableResources[0].allowedAction);
         }
 
-        if (!isAdminConsole) {
+        if (!isManagementConsole) {
           const activeSessions =
             await getJson<ActiveAccessSessionResponse[]>("/access/sessions");
           const restoredSession = activeSessions.find((session) =>
@@ -1275,6 +1298,27 @@ function App() {
             }
           }
         }
+
+        if (
+          isApproverConsole &&
+          currentIdentity.canApproveAccess &&
+          !currentIdentity.canManageSystem
+        ) {
+          try {
+            const approvals = await getJson<AccessApprovalSummary[]>(
+              "/approver/access-approvals",
+            );
+            if (!cancelled) setAdminApprovals(approvals);
+          } catch (loadApprovalError: unknown) {
+            if (!cancelled) {
+              setResourceAdminError(
+                loadApprovalError instanceof Error
+                  ? loadApprovalError.message
+                  : "Не удалось загрузить заявки на согласование.",
+              );
+            }
+          }
+        }
       } catch (loadError: unknown) {
         if (!cancelled) {
           setCatalogError(
@@ -1297,7 +1341,7 @@ function App() {
     return () => {
       cancelled = true;
     };
-  }, [isAdminConsole]);
+  }, [isAdminConsole, isApproverConsole, isManagementConsole]);
 
   useEffect(() => {
     if (!isResourceModalOpen) {
@@ -1339,7 +1383,7 @@ function App() {
 
     const targetUrl = newResourceTargetUrl.trim();
 
-    if (!targetUrl) {
+    if (!targetUrl || !newResourceConnectorType) {
       return;
     }
 
@@ -1361,6 +1405,7 @@ function App() {
       setIsTargetAnalysisLoading(true);
       void postJson<ResourceTargetAnalysis>("/admin/resources/analyze-target", {
         targetUrl,
+        connectorType: newResourceConnectorType,
       })
         .then((analysis) => {
           if (cancelled) {
@@ -1368,8 +1413,11 @@ function App() {
           }
 
           setNewResourceTargetUrl(analysis.targetUrl);
-          setNewResourceConnectorType(analysis.connectorType);
-          setTargetAnalysisLabel(analysis.connectorLabel);
+          setTargetAnalysisLabel(
+            analysis.suggestedConnectorType === analysis.connectorType
+              ? `Проверено: ${analysis.connectorLabel}`
+              : `Выбрано: ${analysis.connectorLabel}; подсказка проверки: ${analysis.suggestedConnectorLabel}`,
+          );
           setCredentialReferences(analysis.credentialReferences);
           setNewResourceCredentialReferenceId(
             analysis.credentialReferences[0]?.id ?? "",
@@ -1400,7 +1448,11 @@ function App() {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [isResourceModalOpen, newResourceTargetUrl]);
+  }, [
+    isResourceModalOpen,
+    newResourceConnectorType,
+    newResourceTargetUrl,
+  ]);
 
   function changeNewResourceTargetUrl(value: string): void {
     setNewResourceTargetUrl(value);
@@ -1435,10 +1487,17 @@ function App() {
   }
 
   useEffect(() => {
-    if (!isAdminConsole && identity?.canManageSystem) {
+    if (!isManagementConsole && identity?.canManageSystem) {
       window.location.replace("/admin");
     }
-  }, [identity, isAdminConsole]);
+    if (
+      !isManagementConsole &&
+      identity?.canApproveAccess &&
+      !identity.canManageSystem
+    ) {
+      window.location.replace("/approver");
+    }
+  }, [identity, isManagementConsole]);
 
   useEffect(() => {
     if (!result) {
@@ -1792,7 +1851,7 @@ function App() {
   }
 
   useEffect(() => {
-    if (isAdminConsole) {
+    if (isManagementConsole) {
       return;
     }
 
@@ -1822,10 +1881,15 @@ function App() {
       window.removeEventListener("focus", refresh);
       document.removeEventListener("visibilitychange", refreshWhenVisible);
     };
-  }, [isAdminConsole]);
+  }, [isManagementConsole]);
 
   useEffect(() => {
-    if (!isAdminConsole || !identity?.canManageSystem) {
+    if (
+      (!isAdminConsole || !identity?.canManageSystem) &&
+      (!isApproverConsole ||
+        !identity?.canApproveAccess ||
+        identity.canManageSystem)
+    ) {
       return;
     }
 
@@ -1835,7 +1899,10 @@ function App() {
         return;
       }
       refreshInProgress = true;
-      void getJson<AccessApprovalSummary[]>("/admin/access-approvals")
+      const endpoint = isApproverConsole
+        ? "/approver/access-approvals"
+        : "/admin/access-approvals";
+      void getJson<AccessApprovalSummary[]>(endpoint)
         .then(setAdminApprovals)
         .catch(() => undefined)
         .finally(() => {
@@ -1849,11 +1916,16 @@ function App() {
       window.clearInterval(timer);
       window.removeEventListener("focus", refresh);
     };
-  }, [isAdminConsole, identity?.canManageSystem]);
+  }, [
+    isAdminConsole,
+    isApproverConsole,
+    identity?.canManageSystem,
+    identity?.canApproveAccess,
+  ]);
 
   useEffect(() => {
     if (
-      isAdminConsole ||
+      isManagementConsole ||
       !pendingApproval ||
       !["PENDING", "APPROVED"].includes(pendingApproval.status)
     ) {
@@ -1886,7 +1958,7 @@ function App() {
       window.clearInterval(timer);
       window.removeEventListener("focus", refresh);
     };
-  }, [isAdminConsole, pendingApproval]);
+  }, [isManagementConsole, pendingApproval]);
 
   async function createResource(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -2324,7 +2396,7 @@ function App() {
     setResourceAdminError(undefined);
     try {
       await postJson<AccessApprovalSummary>(
-        `/admin/access-approvals/${encodeURIComponent(id)}/${decision}`,
+        `/approver/access-approvals/${encodeURIComponent(id)}/${decision}`,
         {},
       );
       await refreshAdminApprovals();
@@ -2341,8 +2413,11 @@ function App() {
   }
 
   async function refreshAdminApprovals(): Promise<void> {
+    const endpoint = isApproverConsole
+      ? "/approver/access-approvals"
+      : "/admin/access-approvals";
     const approvals = await getJson<AccessApprovalSummary[]>(
-      "/admin/access-approvals",
+      endpoint,
     );
     setAdminApprovals(approvals);
   }
@@ -2418,7 +2493,7 @@ function App() {
   }
 
   return (
-    <main className={`shell${isAdminConsole ? " admin-shell" : ""}`}>
+    <main className={`shell${isManagementConsole ? " admin-shell" : ""}`}>
       <header className="header">
         <div className="brand-mark" aria-hidden="true">
           PM
@@ -2428,7 +2503,9 @@ function App() {
           <h1>
             {isAdminConsole
               ? "Консоль управления"
-              : "Доступ к защищённым ресурсам"}
+              : isApproverConsole
+                ? "Консоль согласования доступа"
+                : "Доступ к защищённым ресурсам"}
           </h1>
         </div>
         <div className="identity-status">
@@ -2438,6 +2515,8 @@ function App() {
               {identity.displayName} ·{" "}
               {identity.canManageSystem
                 ? "system administrator"
+                : identity.canApproveAccess
+                  ? "access approver"
                 : identity.role === "admin"
                   ? "privileged resource user"
                   : "user"}
@@ -2446,7 +2525,7 @@ function App() {
         </div>
       </header>
 
-      {!isAdminConsole && isCatalogLoading && (
+      {!isManagementConsole && isCatalogLoading && (
         <section className="panel console-state" aria-live="polite">
           <p className="eyebrow">Проверка сертификата</p>
           <h2>Определяем доступный интерфейс…</h2>
@@ -2473,7 +2552,10 @@ function App() {
         </section>
       )}
 
-      {isAdminConsole && identity?.canManageSystem && (
+      {((isAdminConsole && identity?.canManageSystem) ||
+        (isApproverConsole &&
+          identity?.canApproveAccess &&
+          !identity.canManageSystem)) && (
         <section className="admin-panel" id="access-approvals">
           <div className="audit-heading">
             <div>
@@ -2510,43 +2592,46 @@ function App() {
               </button>
             </div>
           </div>
-          <div className="approval-resource-settings">
-            <div>
-              <strong>Ресурсы с обязательным согласованием</strong>
-              <p>
-                Нажмите на ресурс, чтобы включить или выключить создание заявок
-                для него. Изменение применяется ко всем последующим запросам.
-              </p>
+          {isAdminConsole && (
+            <div className="approval-resource-settings">
+              <div>
+                <strong>Ресурсы с обязательным согласованием</strong>
+                <p>
+                  Нажмите на ресурс, чтобы включить или выключить создание
+                  заявок для него. Изменение применяется ко всем последующим
+                  запросам.
+                </p>
+              </div>
+              <div className="approval-resource-list">
+                {adminResources
+                  .filter((item) => item.active)
+                  .map((item) => (
+                    <button
+                      type="button"
+                      className={
+                        item.approvalRequired
+                          ? "approval-resource-enabled"
+                          : "secondary"
+                      }
+                      aria-pressed={item.approvalRequired}
+                      disabled={isResourceActionLoading}
+                      key={item.code}
+                      onClick={() =>
+                        void setResourcePamMode(item, {
+                          approvalRequired: !item.approvalRequired,
+                        })
+                      }
+                    >
+                      {item.name}:{" "}
+                      {item.approvalRequired ? "включено" : "выключено"}
+                    </button>
+                  ))}
+                {adminResources.filter((item) => item.active).length === 0 && (
+                  <span>Активных ресурсов нет.</span>
+                )}
+              </div>
             </div>
-            <div className="approval-resource-list">
-              {adminResources
-                .filter((item) => item.active)
-                .map((item) => (
-                  <button
-                    type="button"
-                    className={
-                      item.approvalRequired
-                        ? "approval-resource-enabled"
-                        : "secondary"
-                    }
-                    aria-pressed={item.approvalRequired}
-                    disabled={isResourceActionLoading}
-                    key={item.code}
-                    onClick={() =>
-                      void setResourcePamMode(item, {
-                        approvalRequired: !item.approvalRequired,
-                      })
-                    }
-                  >
-                    {item.name}:{" "}
-                    {item.approvalRequired ? "включено" : "выключено"}
-                  </button>
-                ))}
-              {adminResources.filter((item) => item.active).length === 0 && (
-                <span>Активных ресурсов нет.</span>
-              )}
-            </div>
-          </div>
+          )}
           <div className="audit-table-wrap">
             <table>
               <thead>
@@ -2554,7 +2639,6 @@ function App() {
                   <th>Создана</th>
                   <th>Пользователь</th>
                   <th>Ресурс</th>
-                  <th>Сессия</th>
                   <th>Обоснование</th>
                   <th>Статус</th>
                   <th>Решение</th>
@@ -2614,7 +2698,7 @@ function App() {
                         )}
                       </td>
                       <td>
-                        {approval.status === "PENDING" && (
+                        {isApproverConsole && approval.status === "PENDING" && (
                           <div className="table-action-group">
                             <button
                               type="button"
@@ -2638,7 +2722,7 @@ function App() {
                             </button>
                           </div>
                         )}
-                        {approval.status === "APPROVED" && (
+                        {isApproverConsole && approval.status === "APPROVED" && (
                           <button
                             type="button"
                             className="secondary table-action"
@@ -2650,9 +2734,12 @@ function App() {
                             Отозвать разрешение
                           </button>
                         )}
-                        {["REJECTED", "CONSUMED", "EXPIRED"].includes(
+                        {!isApproverConsole ||
+                        ["REJECTED", "CONSUMED", "EXPIRED"].includes(
                           approval.status,
-                        ) && "—"}
+                        )
+                          ? "—"
+                          : null}
                       </td>
                     </tr>
                   ))}
@@ -2682,6 +2769,13 @@ function App() {
         </section>
       )}
 
+      {isApproverConsole && isCatalogLoading && (
+        <section className="panel console-state" aria-live="polite">
+          <p className="eyebrow">Проверка полномочий</p>
+          <h2>Загрузка консоли согласования…</h2>
+        </section>
+      )}
+
       {isAdminConsole && !isCatalogLoading && !identity?.canManageSystem && (
         <section className="panel console-state">
           <div className="message error-message">
@@ -2695,7 +2789,22 @@ function App() {
         </section>
       )}
 
-      {!isAdminConsole && !isCatalogLoading && !identity?.canManageSystem && (
+      {isApproverConsole &&
+        !isCatalogLoading &&
+        (!identity?.canApproveAccess || identity.canManageSystem) && (
+          <section className="panel console-state">
+            <div className="message error-message">
+              <strong>Доступ к консоли запрещён</strong>
+              <p>Требуется отдельная роль согласующего доступа.</p>
+            </div>
+            {catalogError && <p className="audit-error">{catalogError}</p>}
+          </section>
+        )}
+
+      {!isManagementConsole &&
+        !isCatalogLoading &&
+        !identity?.canManageSystem &&
+        !identity?.canApproveAccess && (
         <div
           className={`content-grid ${hasRequestedAccess ? "" : "result-hidden"}`}
         >
@@ -2866,6 +2975,12 @@ function App() {
                             : "Срок согласования истёк"}
                     </strong>
                     <p>{pendingApproval.justification}</p>
+                    {pendingApproval.status === "APPROVED" && (
+                      <p>
+                        Разрешение выдано. Для создания сессии нажмите
+                        «Получить доступ» до окончания срока согласования.
+                      </p>
+                    )}
                   </div>
                   <div className="session-actions">
                     {pendingApproval.status === "APPROVED" ? (
@@ -2875,7 +2990,7 @@ function App() {
                           void performAccessRequest(pendingApproval.id)
                         }
                       >
-                        Создать доступ
+                        Получить доступ
                       </button>
                     ) : pendingApproval.status === "PENDING" ? (
                       <button
@@ -3554,6 +3669,29 @@ function App() {
                   required
                 />
               </label>
+              <label>
+                Тип ресурса
+                <select
+                  value={newResourceConnectorType}
+                  onChange={(event) => {
+                    setNewResourceConnectorType(
+                      event.target.value as ResourceTargetAnalysis["connectorType"] | "",
+                    );
+                    setCredentialReferences([]);
+                    setNewResourceCredentialReferenceId("");
+                    setTargetAnalysisLabel("");
+                    setTargetAnalysisError(undefined);
+                  }}
+                  required
+                >
+                  <option value="">Выберите тип ресурса</option>
+                  {CONNECTOR_OPTIONS.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
               <label className="resource-modal-wide-field">
                 URL ресурса
                 <input
@@ -3569,10 +3707,12 @@ function App() {
                 />
                 <span className="field-status" aria-live="polite">
                   {isTargetAnalysisLoading
-                    ? "Определение способа подключения…"
+                    ? "Проверка URL и служебных учётных записей…"
                     : targetAnalysisLabel
-                      ? `Определено: ${targetAnalysisLabel}`
-                      : "Введите URL для определения способа подключения"}
+                      ? targetAnalysisLabel
+                      : newResourceConnectorType
+                        ? "Введите URL для проверки выбранного типа"
+                        : "Сначала выберите тип ресурса"}
                 </span>
               </label>
               <label>

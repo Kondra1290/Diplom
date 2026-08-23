@@ -41,14 +41,13 @@ export class CreateResourceDto {
   @IsIn(['open_session'])
   allowedAction?: 'open_session';
 
-  @IsOptional()
   @IsIn([
     'http_basic',
     'demo_cookie_proxy',
     'grafana_basic_proxy',
     'postgres_broker',
   ])
-  connectorType?:
+  connectorType!:
     | 'http_basic'
     | 'demo_cookie_proxy'
     | 'grafana_basic_proxy'

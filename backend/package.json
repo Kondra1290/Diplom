@@ -45,6 +45,7 @@
     "test:approval-jit": "node ./test/live-approval-jit.mjs",
     "test:database-integrity": "node ./scripts/check-database-integrity.mjs",
     "test:audit-immutability": "node ./test/live-audit-immutability.mjs",
+    "test:faults": "jest --runInBand access/access-approval-security.spec.ts admin/credential-rotation.service.spec.ts audit/audit-checkpoint.service.spec.ts",
     "ldap:rename-resource-group": "node ./scripts/rename-ldap-resource-group.mjs",
     "resource:active": "node ./scripts/set-resource-active.mjs",
     "cert:revoke": "node ./scripts/manage-client-certificate.mjs revoke",

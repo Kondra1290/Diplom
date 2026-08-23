@@ -107,6 +107,11 @@ export class AccessApprovalService {
     await this.expirePending();
     const row = await this.repository.findOneBy({ id });
     if (!row) throw new NotFoundException('Заявка на согласование не найдена');
+    if (row.requesterUsername === administrator.username) {
+      throw new ForbiddenException(
+        'Пользователь не может согласовать собственную заявку',
+      );
+    }
     const expectedStatus = decision === 'APPROVED' ? 'PENDING' : row.status;
     const canDecide =
       row.status === 'PENDING' ||

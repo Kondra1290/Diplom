@@ -110,6 +110,7 @@ describe('ResourceAdministrationController', () => {
     await expect(
       controller.analyzeTarget('admin1', {
         targetUrl: 'https://192.168.56.11:8443/grafana/',
+        connectorType: 'grafana_basic_proxy',
       }),
     ).resolves.toMatchObject({ connectorType: 'grafana_basic_proxy' });
   });

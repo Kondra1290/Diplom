@@ -61,10 +61,19 @@ const packageBytes = await readFile(packagePath);
 const envelope = JSON.parse(packageBytes.toString("utf8"));
 
 if (
-  envelope.version !== 1 ||
+  ![1, 2].includes(envelope.version) ||
   envelope.algorithm !== "aes-256-gcm+rsa-oaep-sha256"
 ) {
   throw new Error("Unsupported break-glass package");
+}
+
+if (
+  envelope.version >= 2 &&
+  (!envelope.expiresAt || Date.parse(envelope.expiresAt) <= Date.now())
+) {
+  throw new Error(
+    "Break-glass package has expired and must be replaced before it can be opened",
+  );
 }
 
 const privateKey = createPrivateKey({
@@ -97,6 +106,8 @@ try {
     usedAt: new Date().toISOString(),
     operator: process.env.USERNAME || process.env.USER || "unknown",
     target: credential.target,
+    packageId: credential.packageId ?? null,
+    credentialVersion: credential.credentialVersion ?? null,
     packageDigest,
   };
   const incidentPath = resolve(
@@ -110,6 +121,7 @@ try {
   });
 
   process.stdout.write(`Target: ${credential.target}\n`);
+  process.stdout.write(`Package ID: ${credential.packageId ?? "legacy"}\n`);
   process.stdout.write(`Username: ${credential.username}\n`);
   process.stdout.write(`Password: ${credential.password}\n`);
   process.stdout.write(`Offline incident recorded: ${incidentPath}\n`);
