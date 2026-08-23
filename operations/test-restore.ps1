@@ -33,6 +33,9 @@ if (-not $BackupDirectory) {
 
 $resolvedBackupDirectory = (Resolve-Path -LiteralPath $BackupDirectory).Path
 $manifestPath = Join-Path $resolvedBackupDirectory 'manifest.json'
+$manifestSignaturePath = Join-Path $resolvedBackupDirectory 'manifest.sig'
+$manifestVerifierPath = Join-Path $PSScriptRoot 'backup-manifest-signature.mjs'
+$manifestCertificatePath = Join-Path $script:ProjectRoot 'backend\certs\server-cert.pem'
 
 if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) {
   throw "Backup manifest was not found: $manifestPath"
@@ -47,8 +50,30 @@ $manifestFormatVersion = if (
   1
 }
 
-if ($manifestFormatVersion -notin @(1, 2)) {
+if ($manifestFormatVersion -notin @(1, 2, 3)) {
   throw "Unsupported backup manifest format: $manifestFormatVersion"
+}
+
+if ($manifestFormatVersion -ge 3) {
+  foreach ($signaturePath in @(
+    $manifestSignaturePath,
+    $manifestVerifierPath,
+    $manifestCertificatePath
+  )) {
+    if (-not (Test-Path -LiteralPath $signaturePath -PathType Leaf)) {
+      throw "Backup signature prerequisite was not found: $signaturePath"
+    }
+  }
+
+  & node.exe $manifestVerifierPath verify $manifestPath $manifestCertificatePath $manifestSignaturePath
+
+  if ($LASTEXITCODE -ne 0) {
+    throw 'Backup manifest signature verification failed.'
+  }
+
+  Write-Output 'Backup manifest signature verified.'
+} else {
+  Write-Warning 'Legacy backup has no signed manifest.'
 }
 
 if (-not $manifest.database -or -not $manifest.files) {
@@ -149,6 +174,16 @@ if ([bool]$manifest.vaultIncluded) {
   } finally {
     $archive.Dispose()
   }
+
+  $vaultAuditArchivePath = Join-Path $resolvedBackupDirectory 'vault-audit-log.zip'
+
+  if (Test-Path -LiteralPath $vaultAuditArchivePath -PathType Leaf) {
+    if (-not $verifiedManifestPaths.Contains((Resolve-Path -LiteralPath $vaultAuditArchivePath).Path)) {
+      throw 'Vault audit log archive is not protected by the backup manifest checksum.'
+    }
+
+    Write-Output 'Vault audit archive checksum verified.'
+  }
 }
 
 if ($SkipDatabaseRestore) {
@@ -240,7 +275,11 @@ try {
     'audit_severity_levels',
     'audit_actions',
     'audit_object_types',
-    'revoked_client_certificates'
+    'revoked_client_certificates',
+    'credential_references',
+    'credential_rotation_jobs',
+    'user_resource_access_policies',
+    'schema_migrations'
   )
   $tableList = ($requiredTables | ForEach-Object { "'$_'" }) -join ','
   $restoredTableCount = & $psqlPath `
@@ -278,6 +317,26 @@ try {
   if ($migrationRegistryExists.Trim() -ne 't') {
     Write-Warning 'Backup predates the schema_migrations registry. Apply current migrations after a real restore.'
   }
+
+  $invalidAuditChainRows = & $psqlPath `
+    -h $settings.PGHOST `
+    -p $settings.PGPORT `
+    -U $databaseUser `
+    -d $testDatabase `
+    -X `
+    --tuples-only `
+    --no-align `
+    --command "WITH ordered AS (SELECT log.*, lag(entry_hash) OVER (ORDER BY id) AS expected_previous_hash, row_number() OVER (ORDER BY id) AS chain_position FROM audit_logs log) SELECT count(*) FROM ordered WHERE entry_hash IS DISTINCT FROM audit_log_calculate_hash(previous_hash, id, created_at, correlation_id, event_type_id, source_id, result_id, severity_id, action_id, object_type_id, actor_username, actor_role, actor_groups, object_name, ip_address, message) OR (chain_position = 1 AND previous_hash IS NOT NULL) OR (chain_position > 1 AND previous_hash IS DISTINCT FROM expected_previous_hash);"
+
+  if ($LASTEXITCODE -ne 0) {
+    throw 'Could not verify the restored audit hash chain.'
+  }
+
+  if ([int]$invalidAuditChainRows.Trim() -ne 0) {
+    throw "The restored audit hash chain is invalid: $($invalidAuditChainRows.Trim()) row(s)."
+  }
+
+  Write-Output 'Restored audit hash chain verified.'
 
   Write-Output "PostgreSQL restore verified in temporary database: $testDatabase"
 } finally {

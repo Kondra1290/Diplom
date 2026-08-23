@@ -72,6 +72,7 @@ if (-not $DatabaseOnly) {
   $vaultDataPath = Join-Path $script:ProjectRoot 'vault\data'
   $vaultBootstrapPath = Join-Path $script:ProjectRoot 'vault\runtime\bootstrap.encrypted.json'
   $vaultConfigPath = Join-Path $script:ProjectRoot 'vault\server.hcl'
+  $vaultAuditPath = Join-Path $script:ProjectRoot 'vault\runtime\audit'
 
   foreach ($requiredPath in @($vaultDataPath, $vaultBootstrapPath, $vaultConfigPath)) {
     if (-not (Test-Path -LiteralPath $requiredPath)) {
@@ -99,19 +100,46 @@ if (-not $DatabaseOnly) {
     path = (Split-Path -Leaf $vaultArchivePath)
     sha256 = (Get-FileHash -LiteralPath $vaultArchivePath -Algorithm SHA256).Hash
   }
+
+  if (Test-Path -LiteralPath $vaultAuditPath) {
+    $vaultAuditArchivePath = Join-Path $backupDirectory 'vault-audit-log.zip'
+    Compress-Archive -LiteralPath $vaultAuditPath -DestinationPath $vaultAuditArchivePath -CompressionLevel Optimal
+    $files += [pscustomobject]@{
+      type = 'vault-audit-log'
+      path = (Split-Path -Leaf $vaultAuditArchivePath)
+      sha256 = (Get-FileHash -LiteralPath $vaultAuditArchivePath -Algorithm SHA256).Hash
+    }
+  }
 }
 
 $manifest = @{
-  formatVersion = 2
+  formatVersion = 3
   createdAt = [DateTime]::UtcNow.ToString('o')
   database = $settings.PGDATABASE
   vaultIncluded = -not $DatabaseOnly
   files = $files
   note = 'Vault restore also requires the original backend/certs/server-key.pem kept in a separate secure PKI backup.'
+  manifestSignature = 'RSA-SHA256 using backend/certs/server-key.pem'
 }
 
 $manifestPath = Join-Path $backupDirectory 'manifest.json'
 $manifest | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $manifestPath -Encoding utf8
+$manifestSignaturePath = Join-Path $backupDirectory 'manifest.sig'
+$manifestSignerPath = Join-Path $PSScriptRoot 'backup-manifest-signature.mjs'
+$manifestSigningKeyPath = Join-Path $script:ProjectRoot 'backend\certs\server-key.pem'
+
+foreach ($requiredSignaturePath in @($manifestSignerPath, $manifestSigningKeyPath)) {
+  if (-not (Test-Path -LiteralPath $requiredSignaturePath -PathType Leaf)) {
+    throw "Backup signature prerequisite was not found: $requiredSignaturePath"
+  }
+}
+
+& node.exe $manifestSignerPath sign $manifestPath $manifestSigningKeyPath $manifestSignaturePath
+
+if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $manifestSignaturePath -PathType Leaf)) {
+  throw 'Backup manifest signing failed.'
+}
 
 Write-Output "Backup completed: $backupDirectory"
+Write-Output 'Backup manifest signature created: manifest.sig'
 Get-Content -LiteralPath $manifestPath

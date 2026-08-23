@@ -23,6 +23,56 @@ export interface OpaAccessInput {
     ip_address: string;
     requested_at: string;
   };
+  policy: {
+    allowed_cidrs: string[];
+    timezone: string;
+    start_hour: number;
+    end_hour: number;
+    allowed_weekdays: string[];
+  };
+  user_policy?: {
+    allowed_cidrs: string[];
+    timezone: string;
+    start_hour: number;
+    end_hour: number;
+    allowed_weekdays: string[];
+  };
+}
+
+export interface ResourceAccessPolicySource {
+  accessAllowedCidrs: string[];
+  accessTimezone: string;
+  accessStartHour: number;
+  accessEndHour: number;
+  accessAllowedWeekdays: string[];
+}
+
+export function createOpaResourcePolicy(resource: ResourceAccessPolicySource) {
+  return {
+    allowed_cidrs: resource.accessAllowedCidrs,
+    timezone: resource.accessTimezone,
+    start_hour: resource.accessStartHour,
+    end_hour: resource.accessEndHour,
+    allowed_weekdays: resource.accessAllowedWeekdays,
+  };
+}
+
+export interface UserAccessPolicySource {
+  allowedCidrs: string[];
+  timezone: string;
+  startHour: number;
+  endHour: number;
+  allowedWeekdays: string[];
+}
+
+export function createOpaUserPolicy(policy: UserAccessPolicySource) {
+  return {
+    allowed_cidrs: policy.allowedCidrs,
+    timezone: policy.timezone,
+    start_hour: policy.startHour,
+    end_hour: policy.endHour,
+    allowed_weekdays: policy.allowedWeekdays,
+  };
 }
 
 interface OpaDecisionResponse {

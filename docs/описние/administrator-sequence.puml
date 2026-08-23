@@ -1,0 +1,76 @@
+@startuml
+title Работа системного администратора в консоли управления
+
+skinparam shadowing false
+autonumber
+
+actor "Системный администратор" as Admin
+participant "Браузер / Frontend" as UI
+participant "Backend" as Backend
+participant "OpenLDAP" as LDAP
+database "PostgreSQL" as DB
+participant "Vault" as Vault
+participant "Целевой ресурс" as Target
+
+Admin -> UI : Открывает Password Manager
+UI -> Backend : HTTPS с клиентским сертификатом
+Backend -> DB : Проверить статус сертификата
+Backend -> LDAP : CN -> uid и LDAP-группы
+LDAP --> Backend : Участник группы admins
+Backend --> UI : Признак системного администратора
+UI -> UI : Автоматически открыть /admin
+
+group Управление пользователями
+  Admin -> UI : Создать или изменить пользователя\nи назначить ресурсы
+  UI -> Backend : Данные пользователя, назначения\nи индивидуальные условия
+  Backend -> Vault : Получить реквизиты pm-ldap-manager
+  Backend -> LDAP : Изменить пользователя и группы
+  Backend -> DB : Сохранить условия «пользователь — ресурс»\nи аудит
+  Backend -> Backend : Завершить затронутые активные сессии
+  Backend --> UI : Обновлённый список пользователей
+end
+
+group Управление каталогом ресурсов
+  Admin -> UI : Указать код, название, URL и TTL
+  UI -> Backend : Проанализировать URL
+  Backend -> Target : Определить тип ресурса\nи допустимый коннектор
+  Backend --> UI : Совместимые служебные учётные записи
+  Admin -> UI : Выбрать учётную запись по метке
+  UI -> Backend : Добавить или изменить ресурс
+  Backend -> DB : Сохранить метаданные и аудит
+  note right of Vault
+    Пароль и путь секрета
+    администратору не показываются
+  end note
+end
+
+group Включение, отключение и ротация
+  Admin -> UI : Отключить ресурс или сменить пароль
+  UI -> Backend : Административная операция
+  Backend -> Backend : Завершить активные сессии ресурса
+  alt Отключение
+    Backend -> DB : active = false + аудит
+  else Поддерживаемая ротация
+    Backend -> Vault : Прочитать текущую версию секрета
+    Backend -> Target : Установить новый пароль и проверить вход
+    Backend -> Vault : Записать новую версию с контролем версии
+    Backend -> DB : Результат ротации + аудит
+  end
+  Backend --> UI : Новый статус ресурса
+end
+
+group Управление сертификатами
+  Admin -> UI : Выпустить, приостановить,\nвосстановить или отозвать
+  UI -> Backend : Операция над сертификатом
+  Backend -> DB : Новый статус + аудит
+  Backend --> UI : PFX при выпуске\nили обновлённый статус
+end
+
+group Просмотр аудита
+  Admin -> UI : Задать фильтры или экспорт CSV
+  UI -> Backend : Запрос журнала
+  Backend -> DB : Выбрать события
+  Backend --> UI : Страница событий или CSV
+end
+
+@enduml

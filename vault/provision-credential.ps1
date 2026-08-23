@@ -1,7 +1,13 @@
 param(
   [Parameter(Mandatory)]
   [ValidateLength(2, 255)]
-  [string]$Label
+  [string]$Label,
+  [Parameter(Mandatory)]
+  [ValidateSet('http_basic', 'demo_cookie_proxy', 'grafana_basic_proxy', 'postgres_broker')]
+  [string]$ConnectorType,
+  [Parameter(Mandatory)]
+  [ValidatePattern('^(https|postgresql)://')]
+  [string]$TargetUrl
 )
 
 $ErrorActionPreference = 'Stop'
@@ -57,6 +63,8 @@ try {
     & (Get-Command node.exe).Source `
       '.\scripts\provision-credential-reference.mjs' `
       --label $Label `
+      --connector-type $ConnectorType `
+      --target-url $TargetUrl `
       --secret-file $secretFile
 
     if ($LASTEXITCODE -ne 0) {

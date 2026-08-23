@@ -37,6 +37,9 @@ describe('UserAdministrationService', () => {
   };
   const resourceService = {
     listAll: jest.fn(),
+    listUserAccessPolicies: jest.fn(),
+    replaceUserAccessPolicies: jest.fn(),
+    deleteUserAccessPolicies: jest.fn(),
   };
   let service: UserAdministrationService;
 
@@ -62,17 +65,37 @@ describe('UserAdministrationService', () => {
     client.del.mockResolvedValue(undefined);
     auditService.record.mockResolvedValue(undefined);
     accessSessionService.closeUserSessions.mockResolvedValue(2);
-    resourceService.listAll.mockResolvedValue([
-      {
-        code: 'test-app',
-        name: 'Тестовое приложение',
-        active: true,
-      },
-      { code: 'grafana', name: 'Grafana', active: true },
-      { code: 'admin-panel', name: 'Admin panel', active: true },
-      { code: 'postgres-demo', name: 'PostgreSQL', active: true },
-      { code: 'new-resource', name: 'New resource', active: true },
-    ]);
+    resourceService.listAll.mockResolvedValue(
+      [
+        {
+          code: 'test-app',
+          name: 'Тестовое приложение',
+          active: true,
+        },
+        { code: 'grafana', name: 'Grafana', active: true },
+        { code: 'admin-panel', name: 'Admin panel', active: true },
+        { code: 'postgres-demo', name: 'PostgreSQL', active: true },
+        { code: 'new-resource', name: 'New resource', active: true },
+      ].map((resource) => ({
+        accessAllowedCidrs: ['127.0.0.1/32'],
+        accessTimezone: 'Europe/Moscow',
+        accessStartHour: 0,
+        accessEndHour: 24,
+        accessAllowedWeekdays: [
+          'Monday',
+          'Tuesday',
+          'Wednesday',
+          'Thursday',
+          'Friday',
+          'Saturday',
+          'Sunday',
+        ],
+        ...resource,
+      })),
+    );
+    resourceService.listUserAccessPolicies.mockResolvedValue(new Map());
+    resourceService.replaceUserAccessPolicies.mockResolvedValue(new Map());
+    resourceService.deleteUserAccessPolicies.mockResolvedValue(undefined);
 
     const module = await Test.createTestingModule({
       providers: [

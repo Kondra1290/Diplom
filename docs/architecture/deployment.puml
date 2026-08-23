@@ -1,0 +1,58 @@
+@startuml
+title Демонстрационное размещение и каналы связи
+left to right direction
+skinparam componentStyle rectangle
+skinparam shadowing false
+
+node "Рабочая станция сотрудника" as Workstation {
+  artifact "Клиентский сертификат" as ClientCert
+  component "Браузер" as Browser
+}
+
+node "Windows-хост" as Windows {
+  component "Frontend\nHTTPS :5173" as Frontend
+  component "Backend\nmTLS :3000" as Backend
+  component "OPA\nHTTPS/mTLS :8181" as OPA
+  component "Vault\nHTTPS :8300" as Vault
+  database "PostgreSQL\n:5432" as PostgreSQL
+}
+
+node "Ubuntu Server\n192.168.56.12" as UbuntuServer {
+  database "OpenLDAP\nLDAPS :636" as LDAP
+}
+
+node "Ubuntu Desktop\n192.168.56.11" as UbuntuDesktop {
+  component "Nginx gateway\nmTLS :8443" as Gateway
+  component "Grafana\nвнутренний :3000" as Grafana
+  component "Демо-ресурс\nвнутренний :8080" as Demo
+}
+
+node "Независимый аудиторский узел\n(опциональный production-контур)" as AuditHost {
+  database "Приёмник подписанных\nконтрольных точек" as Receiver
+}
+
+ClientCert - Browser
+Browser --> Frontend : HTTPS
+Browser --> Backend : mTLS
+Backend --> LDAP : LDAPS
+Backend --> OPA : HTTPS + взаимные сертификаты
+Backend --> Vault : HTTPS + AppRole
+Backend --> PostgreSQL : loopback в демо
+Backend --> Gateway : mTLS
+Gateway --> Grafana : внутренний HTTP
+Gateway --> Demo : внутренний HTTP
+Backend ..> Receiver : mTLS, когда контур развёрнут
+
+note right of PostgreSQL
+  password_manager:
+  метаданные и аудит
+
+  protected_resource_demo:
+  целевой демонстрационный ресурс
+end note
+
+note bottom of UbuntuDesktop
+  Внешний стандартный путь к веб-ресурсам
+  проходит через mTLS-шлюз.
+end note
+@enduml

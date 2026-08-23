@@ -19,8 +19,10 @@ import {
 } from '../audit/audit.service';
 import { LdapUserIdentity } from '../ldap/ldap.service';
 import {
+  defaultUserAccessPolicy,
   ResourceService,
   ResourceSummary,
+  UserAccessPolicyValues,
 } from '../resources/resource.service';
 import { CreateLdapUserDto } from './dto/create-ldap-user.dto';
 import { LdapManagementCredentialService } from './ldap-management-credential.service';
@@ -59,6 +61,7 @@ export interface LdapUserAdministrationSummary {
 export interface ResourceAccessAssignment {
   resourceCode: string;
   accessLevel: 'standard' | 'read_only' | 'read_write';
+  accessPolicy: UserAccessPolicyValues;
 }
 
 @Injectable()
@@ -157,6 +160,32 @@ export class UserAdministrationService {
             await this.changeMembership(client, group, membershipValue, 'add');
             addedMemberships.push(group);
           }
+
+          const accessPolicies =
+            await this.resourceService.replaceUserAccessPolicies(
+              username,
+              input.resourceAccesses,
+              resources,
+            );
+
+          const groups = [...desiredGroups].sort();
+
+          return {
+            username,
+            displayName,
+            surname,
+            groups,
+            role: groups.includes(this.getPrivilegedResourceGroup())
+              ? 'admin'
+              : 'user',
+            canManageSystem: false,
+            postgresAccess: this.getPostgresAccess(groups),
+            resourceAccesses: this.getResourceAccesses(
+              groups,
+              resources,
+              accessPolicies,
+            ),
+          } satisfies LdapUserAdministrationSummary;
         } catch (error: unknown) {
           for (const group of addedMemberships.reverse()) {
             const membershipValue = this.getMembershipValue(
@@ -175,21 +204,6 @@ export class UserAdministrationService {
           await client.del(userDn).catch(() => undefined);
           throw error;
         }
-
-        const groups = [...desiredGroups].sort();
-
-        return {
-          username,
-          displayName,
-          surname,
-          groups,
-          role: groups.includes(this.getPrivilegedResourceGroup())
-            ? 'admin'
-            : 'user',
-          canManageSystem: false,
-          postgresAccess: this.getPostgresAccess(groups),
-          resourceAccesses: this.getResourceAccesses(groups, resources),
-        } satisfies LdapUserAdministrationSummary;
       });
 
       await this.recordAuditBestEffort(
@@ -283,6 +297,39 @@ export class UserAdministrationService {
             );
             removedGroups.push(group);
           }
+
+          await this.accessSessionService.closeUserSessions(normalizedUsername);
+
+          const accessPolicies =
+            await this.resourceService.replaceUserAccessPolicies(
+              normalizedUsername,
+              input.resourceAccesses,
+              resources,
+            );
+
+          const preservedGroups = currentGroups
+            .map((group) => group.name)
+            .filter((groupName) => !managedGroups.has(groupName));
+          const groups = [
+            ...new Set([...preservedGroups, ...desiredGroups]),
+          ].sort();
+
+          return {
+            username: user.username,
+            displayName: user.displayName,
+            surname: user.surname,
+            groups,
+            role: groups.includes(this.getPrivilegedResourceGroup())
+              ? 'admin'
+              : 'user',
+            canManageSystem: groups.includes(this.getManagementGroup()),
+            postgresAccess: this.getPostgresAccess(groups),
+            resourceAccesses: this.getResourceAccesses(
+              groups,
+              resources,
+              accessPolicies,
+            ),
+          } satisfies LdapUserAdministrationSummary;
         } catch (error: unknown) {
           for (const group of addedGroups.reverse()) {
             await this.changeMembership(
@@ -304,28 +351,6 @@ export class UserAdministrationService {
 
           throw error;
         }
-
-        await this.accessSessionService.closeUserSessions(normalizedUsername);
-
-        const preservedGroups = currentGroups
-          .map((group) => group.name)
-          .filter((groupName) => !managedGroups.has(groupName));
-        const groups = [
-          ...new Set([...preservedGroups, ...desiredGroups]),
-        ].sort();
-
-        return {
-          username: user.username,
-          displayName: user.displayName,
-          surname: user.surname,
-          groups,
-          role: groups.includes(this.getPrivilegedResourceGroup())
-            ? 'admin'
-            : 'user',
-          canManageSystem: groups.includes(this.getManagementGroup()),
-          postgresAccess: this.getPostgresAccess(groups),
-          resourceAccesses: this.getResourceAccesses(groups, resources),
-        } satisfies LdapUserAdministrationSummary;
       });
 
       await this.recordAuditBestEffort(
@@ -435,6 +460,14 @@ export class UserAdministrationService {
         return sessions;
       });
 
+      await this.resourceService
+        .deleteUserAccessPolicies(normalizedUsername)
+        .catch(() =>
+          this.logger.warn(
+            `Could not remove stale access policies for ${normalizedUsername}`,
+          ),
+        );
+
       await this.recordAuditBestEffort(
         correlationId,
         'LDAP_USER_DELETED',
@@ -479,8 +512,8 @@ export class UserAdministrationService {
     const privilegedResourceGroup = this.getPrivilegedResourceGroup();
     const managementGroup = this.getManagementGroup();
 
-    return users
-      .map((user) => {
+    const summaries = await Promise.all(
+      users.map(async (user) => {
         const memberships = groups
           .filter((group) =>
             group.membershipValues.some((value) =>
@@ -495,6 +528,9 @@ export class UserAdministrationService {
           .map((group) => group.name)
           .sort();
 
+        const accessPolicies =
+          await this.resourceService.listUserAccessPolicies(user.username);
+
         return {
           username: user.username,
           displayName: user.displayName,
@@ -505,10 +541,18 @@ export class UserAdministrationService {
             : 'user',
           canManageSystem: memberships.includes(managementGroup),
           postgresAccess: this.getPostgresAccess(memberships),
-          resourceAccesses: this.getResourceAccesses(memberships, resources),
+          resourceAccesses: this.getResourceAccesses(
+            memberships,
+            resources,
+            accessPolicies,
+          ),
         } satisfies LdapUserAdministrationSummary;
-      })
-      .sort((left, right) => left.username.localeCompare(right.username));
+      }),
+    );
+
+    return summaries.sort((left, right) =>
+      left.username.localeCompare(right.username),
+    );
   }
 
   private async findUser(
@@ -712,7 +756,9 @@ export class UserAdministrationService {
   }
 
   private getDesiredGroups(
-    assignments: ResourceAccessAssignment[],
+    assignments: Array<
+      Pick<ResourceAccessAssignment, 'resourceCode' | 'accessLevel'>
+    >,
     resources: ResourceSummary[],
   ): Set<string> {
     const groups = new Set<string>();
@@ -773,6 +819,7 @@ export class UserAdministrationService {
   private getResourceAccesses(
     groups: string[],
     resources: ResourceSummary[],
+    accessPolicies: Map<string, UserAccessPolicyValues>,
   ): ResourceAccessAssignment[] {
     const assignments: ResourceAccessAssignment[] = [];
 
@@ -783,6 +830,7 @@ export class UserAdministrationService {
           assignments.push({
             resourceCode: resource.code,
             accessLevel: postgresAccess,
+            accessPolicy: this.resolveAccessPolicy(resource, accessPolicies),
           });
         }
         continue;
@@ -792,11 +840,19 @@ export class UserAdministrationService {
         assignments.push({
           resourceCode: resource.code,
           accessLevel: 'standard',
+          accessPolicy: this.resolveAccessPolicy(resource, accessPolicies),
         });
       }
     }
 
     return assignments;
+  }
+
+  private resolveAccessPolicy(
+    resource: ResourceSummary,
+    policies: Map<string, UserAccessPolicyValues>,
+  ): UserAccessPolicyValues {
+    return policies.get(resource.code) ?? defaultUserAccessPolicy();
   }
 
   private getResourceGroup(resourceCode: string): string {
@@ -941,7 +997,28 @@ export class UserAdministrationService {
       return error;
     }
 
-    this.logger.error(fallback);
+    this.logger.error(`${fallback}: ${this.describeOperationalError(error)}`);
     return new ServiceUnavailableException(fallback);
+  }
+
+  private describeOperationalError(error: unknown): string {
+    if (!(error instanceof Error)) {
+      return 'unknown operational error';
+    }
+
+    const candidate = error as Error & {
+      code?: unknown;
+      errno?: unknown;
+      sqlState?: unknown;
+    };
+    const code = [candidate.code, candidate.errno, candidate.sqlState].find(
+      (value) => typeof value === 'string' || typeof value === 'number',
+    );
+    const safeMessage = error.message
+      .replace(/password\s*[=:]\s*\S+/gi, 'password=[REDACTED]')
+      .replace(/secret\s*[=:]\s*\S+/gi, 'secret=[REDACTED]')
+      .slice(0, 500);
+
+    return `${error.name}${code === undefined ? '' : ` (${String(code)})`}: ${safeMessage}`;
   }
 }

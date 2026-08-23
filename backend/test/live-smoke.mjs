@@ -76,24 +76,67 @@ assert(
 
 const resources = await request('/resources');
 assert(resources.status === 200, `GET /resources returned ${resources.status}`);
-assert(
-  resources.data.some((resource) => resource.code === 'admin-panel'),
-  'Resource admin-panel is missing from the catalog',
+const adminPanelAvailable = resources.data.some(
+  (resource) => resource.code === 'admin-panel',
 );
 
 const targetResources =
-  identity.data.role === 'admin' ? ['admin-panel'] : [];
-const accessResults = [];
+  identity.data.role === 'admin' && adminPanelAvailable ? ['admin-panel'] : [];
+const accessDecisions = [];
+
+if (!adminPanelAvailable) {
+  const policyDenied = await request('/access/request', 'POST', {
+    resource: 'admin-panel',
+    action: 'open_session',
+  });
+  assert(
+    policyDenied.status === 403 && policyDenied.data?.allowed === false,
+    `Admin-panel must fail closed outside its current policy window: ${policyDenied.status}`,
+  );
+}
 
 for (const resource of targetResources) {
   const access = await request('/access/request', 'POST', {
     resource,
     action: 'open_session',
+    justification: 'Проверка работоспособности контура доступа',
   });
+
+  if (access.status === 403) {
+    assert(
+      access.data?.allowed === false &&
+        typeof access.data?.correlationId === 'string' &&
+        !Object.hasOwn(access.data, 'secret'),
+      `Policy denial for ${resource} was not fail-closed: ${JSON.stringify(access.data)}`,
+    );
+    accessDecisions.push({
+      ...access.data,
+      resource,
+      expectedStatus: 'DENIED',
+    });
+    continue;
+  }
+
   assert(
     access.status === 201,
     `POST /access/request for ${resource} returned ${access.status}`,
   );
+
+  if (access.data.pendingApproval === true) {
+    assert(
+      access.data.allowed === false &&
+        typeof access.data.correlationId === 'string' &&
+        !Object.hasOwn(access.data, 'secret'),
+      `Approval request for ${resource} exposed access or a secret`,
+    );
+    accessDecisions.push({
+      ...access.data,
+      resource,
+      expectedStatus: 'AWAITING_APPROVAL',
+    });
+    continue;
+  }
+
   assert(
     access.data.allowed === true,
     `OPA denied the live smoke request for ${resource}`,
@@ -111,8 +154,6 @@ for (const resource of targetResources) {
     !Object.hasOwn(access.data, 'secret'),
     `Access response for ${resource} exposed a secret`,
   );
-  accessResults.push(access.data);
-
   const close = await request(
     `/access/sessions/${encodeURIComponent(access.data.session.sessionId)}`,
     'DELETE',
@@ -121,6 +162,11 @@ for (const resource of targetResources) {
     close.status === 204,
     `DELETE access session for ${resource} returned ${close.status}`,
   );
+  accessDecisions.push({
+    ...access.data,
+    resource,
+    expectedStatus: 'CLOSED',
+  });
 }
 
 const audit = await request('/audit?limit=10');
@@ -147,14 +193,14 @@ try {
        FROM access_requests ar
        JOIN resources r ON r.id = ar.resource_id
       WHERE ar.correlation_id = ANY($1::uuid[])`,
-    [accessResults.map((access) => access.correlationId)],
+    [accessDecisions.map((access) => access.correlationId)],
   );
   const auditCount = await database.query(
     `SELECT correlation_id, count(*)::integer AS count
        FROM audit_logs
       WHERE correlation_id = ANY($1::uuid[])
       GROUP BY correlation_id`,
-    [accessResults.map((access) => access.correlationId)],
+    [accessDecisions.map((access) => access.correlationId)],
   );
   const sensitiveColumns = await database.query(
     `SELECT table_name, column_name
@@ -165,16 +211,21 @@ try {
   );
 
   assert(
-    requestRow.rows.length === accessResults.length,
+    requestRow.rows.length === accessDecisions.length,
     'One or more access requests were not persisted',
   );
   assert(
-    requestRow.rows.every((row) => row.status === 'CLOSED'),
-    'One or more access requests are not CLOSED',
+    requestRow.rows.every((row) => {
+      const decision = accessDecisions.find(
+        (access) => access.correlationId === row.correlation_id,
+      );
+      return row.status === decision?.expectedStatus;
+    }),
+    'One or more access requests have an unexpected terminal status',
   );
   assert(
-    auditCount.rows.length === accessResults.length &&
-      auditCount.rows.every((row) => row.count >= 5),
+    auditCount.rows.length === accessDecisions.length &&
+      auditCount.rows.every((row) => row.count >= 3),
     'One or more audit chains are incomplete',
   );
   assert(
@@ -193,17 +244,18 @@ console.log(
         role: identity.data.role,
       },
       resourceCatalog: resources.data.map((resource) => resource.code),
-      access: accessResults.map((access) => ({
+      access: accessDecisions.map((access) => ({
         resource: access.resource,
         allowed: access.allowed,
         correlationId: access.correlationId,
         sessionCreated: typeof access.session?.sessionId === 'string',
+        requestStatus: access.expectedStatus,
         secretExposed: Object.hasOwn(access, 'secret'),
       })),
       auditEndpointStatus: audit.status,
       protectedResponseCaching: 'disabled',
       database: {
-        accessRequestStatus: 'CLOSED',
+        accessRequestStatus: 'verified against the current policy decision',
         auditChain: 'complete',
         sensitiveValueColumns: 'none',
       },

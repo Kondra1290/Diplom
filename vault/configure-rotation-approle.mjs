@@ -73,6 +73,21 @@ function listAccessors(token) {
 function configure(token) {
   const auth = JSON.parse(runVault(['auth', 'list', '-format=json'], token).stdout);
   if (!auth['approle/']) runVault(['auth', 'enable', 'approle'], token);
+  let previousAccessors = listAccessors(token);
+  const existingRoleResult = runVault(
+    ['read', '-format=json', `auth/approle/role/${roleName}`],
+    token,
+    true,
+  );
+
+  if (existingRoleResult.status === 0) {
+    const existingRole = JSON.parse(existingRoleResult.stdout).data ?? {};
+
+    if (existingRole.local_secret_ids !== true) {
+      runVault(['delete', `auth/approle/role/${roleName}`], token);
+      previousAccessors = [];
+    }
+  }
   runVault(['policy', 'write', 'backend-rotate', policyPath], token);
   runVault(
     [
@@ -83,15 +98,16 @@ function configure(token) {
       'token_type=batch',
       'token_ttl=5m',
       'token_max_ttl=5m',
+      'token_no_default_policy=true',
       'secret_id_ttl=720h',
-      'secret_id_num_uses=0',
+      'secret_id_num_uses=500',
       'secret_id_bound_cidrs=127.0.0.1/32,::1/128',
       'token_bound_cidrs=127.0.0.1/32,::1/128',
+      'local_secret_ids=true',
     ],
     token,
   );
 
-  const previousAccessors = listAccessors(token);
   const roleId = runVault(
     ['read', '-field=role_id', `auth/approle/role/${roleName}/role-id`],
     token,

@@ -22,11 +22,15 @@ import {
 } from '../auth/client-identity.decorator';
 import { AccessService } from './access.service';
 import { AccessRequestDto } from './dto/access-request.dto';
+import { AccessApprovalService } from './access-approval.service';
 
 @Controller('access')
 @UseGuards(ClientCertificateGuard)
 export class AccessController {
-  constructor(private readonly accessService: AccessService) {}
+  constructor(
+    private readonly accessService: AccessService,
+    private readonly approvals: AccessApprovalService,
+  ) {}
 
   @Post('request')
   @UseGuards(AccessRequestRateLimitGuard)
@@ -43,7 +47,7 @@ export class AccessController {
       ipAddress,
     );
 
-    if (!response.allowed) {
+    if (!response.allowed && !('pendingApproval' in response)) {
       throw new ForbiddenException({
         allowed: false,
         correlationId: response.correlationId,
@@ -52,6 +56,13 @@ export class AccessController {
     }
 
     return response;
+  }
+
+  @Get('approvals')
+  async listApprovals(@ClientIdentity() clientIdentity: string) {
+    const identity =
+      await this.accessService.resolveCurrentIdentity(clientIdentity);
+    return this.approvals.listMine(identity.username);
   }
 
   @Get('sessions/:sessionId/content')

@@ -1,7 +1,9 @@
 import { Module } from '@nestjs/common';
+import { HttpModule } from '@nestjs/axios';
 import { TypeOrmModule } from '@nestjs/typeorm';
 
 import { AuthModule } from '../auth/auth.module';
+import { IntegrationsModule } from '../integrations/integrations.module';
 import { LdapModule } from '../ldap/ldap.module';
 import { AuditLog } from './audit-log.entity';
 import {
@@ -14,6 +16,7 @@ import {
 } from './audit-reference.entities';
 import { AuditController } from './audit.controller';
 import { AuditService } from './audit.service';
+import { AuditCheckpointService } from './audit-checkpoint.service';
 
 export const AUDIT_ENTITIES = [
   AuditLog,
@@ -26,9 +29,15 @@ export const AUDIT_ENTITIES = [
 ];
 
 @Module({
-  imports: [TypeOrmModule.forFeature(AUDIT_ENTITIES), AuthModule, LdapModule],
+  imports: [
+    TypeOrmModule.forFeature(AUDIT_ENTITIES),
+    AuthModule,
+    LdapModule,
+    IntegrationsModule,
+    HttpModule.register({ timeout: 5000, maxRedirects: 0 }),
+  ],
   controllers: [AuditController],
-  providers: [AuditService],
-  exports: [AuditService],
+  providers: [AuditService, AuditCheckpointService],
+  exports: [AuditService, AuditCheckpointService],
 })
 export class AuditModule {}

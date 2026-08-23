@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import "./App.css";
 
@@ -16,6 +16,39 @@ interface AccessAllowedResponse {
     expiresAt: string;
     launchUrl: string;
   };
+}
+
+interface AccessApprovalSummary {
+  id: string;
+  correlationId: string;
+  requesterUsername: string;
+  resourceCode: string;
+  justification: string;
+  status: "PENDING" | "APPROVED" | "REJECTED" | "CONSUMED" | "EXPIRED";
+  requestedAt: string;
+  expiresAt: string;
+  decidedAt: string | null;
+  decidedBy: string | null;
+  decisionComment: string | null;
+}
+
+type ApprovalFilter = "ALL" | "ACTIVE" | "COMPLETED";
+
+const APPROVAL_STATUS_LABELS: Record<AccessApprovalSummary["status"], string> =
+  {
+    PENDING: "Ожидает решения",
+    APPROVED: "Одобрена, ожидает пользователя",
+    REJECTED: "Завершена: отклонена",
+    CONSUMED: "Завершена: разрешение использовано",
+    EXPIRED: "Завершена: срок истёк",
+  };
+
+interface AccessPendingApprovalResponse {
+  allowed: false;
+  pendingApproval: true;
+  correlationId: string;
+  resource: string;
+  approval: AccessApprovalSummary;
 }
 
 interface ActiveAccessSessionResponse {
@@ -47,6 +80,9 @@ interface ResourceSummary {
   allowedAction: string;
   connectorType: string;
   sessionTtlSeconds: number;
+  approvalRequired: boolean;
+  approvalTtlSeconds: number;
+  dynamicAccounts: boolean;
 }
 
 interface CurrentIdentity {
@@ -61,6 +97,7 @@ interface AuditLogSummary {
   id: string;
   createdAt: string;
   correlationId: string;
+  sessionId: string | null;
   eventType: string;
   result: string;
   actorUsername: string;
@@ -86,7 +123,15 @@ interface ResourceAdministrationSummary {
   connectorType: string;
   targetUrl: string | null;
   sessionTtlSeconds: number;
+  approvalRequired: boolean;
+  approvalTtlSeconds: number;
+  dynamicAccounts: boolean;
   active: boolean;
+  accessAllowedCidrs: string[];
+  accessTimezone: string;
+  accessStartHour: number;
+  accessEndHour: number;
+  accessAllowedWeekdays: AccessWeekday[];
   createdAt: string;
   updatedAt: string;
 }
@@ -96,12 +141,31 @@ interface CredentialReferenceSummary {
   label: string;
 }
 
+interface ResourceTargetAnalysis {
+  targetUrl: string;
+  connectorType:
+    | "http_basic"
+    | "demo_cookie_proxy"
+    | "grafana_basic_proxy"
+    | "postgres_broker";
+  connectorLabel: string;
+  credentialReferences: CredentialReferenceSummary[];
+}
+
 interface CredentialRotationSummary {
   id: string;
   resourceCode: string;
   supported: boolean;
+  automatic: boolean;
   configured: boolean;
-  status: "NEVER" | "RUNNING" | "SUCCEEDED" | "FAILED" | "RECOVERY_REQUIRED";
+  status:
+    | "NEVER"
+    | "RUNNING"
+    | "SUCCEEDED"
+    | "FAILED"
+    | "RECOVERY_REQUIRED"
+    | "MANUAL_RECOVERY_REQUIRED"
+    | "RECOVERED";
   actorUsername: string | null;
   startedAt: string | null;
   completedAt: string | null;
@@ -118,6 +182,8 @@ function credentialRotationStatusLabel(
       SUCCEEDED: "Успешно",
       FAILED: "Ошибка с откатом",
       RECOVERY_REQUIRED: "Требуется восстановление",
+      MANUAL_RECOVERY_REQUIRED: "Требуется ручное восстановление",
+      RECOVERED: "Восстановлено",
     }[status ?? "NEVER"] ?? "Не выполнялась"
   );
 }
@@ -136,6 +202,354 @@ interface LdapUserAdministrationSummary {
 interface ResourceAccessAssignment {
   resourceCode: string;
   accessLevel: "standard" | "read_only" | "read_write";
+  accessPolicy: UserResourceAccessPolicy;
+}
+
+interface UserResourceAccessPolicy {
+  allowedCidrs: string[];
+  timezone: string;
+  startHour: number;
+  endHour: number;
+  allowedWeekdays: AccessWeekday[];
+}
+
+type AccessWeekday =
+  | "Monday"
+  | "Tuesday"
+  | "Wednesday"
+  | "Thursday"
+  | "Friday"
+  | "Saturday"
+  | "Sunday";
+
+const ACCESS_WEEKDAY_OPTIONS: Array<{
+  value: AccessWeekday;
+  label: string;
+}> = [
+  { value: "Monday", label: "Пн" },
+  { value: "Tuesday", label: "Вт" },
+  { value: "Wednesday", label: "Ср" },
+  { value: "Thursday", label: "Чт" },
+  { value: "Friday", label: "Пт" },
+  { value: "Saturday", label: "Сб" },
+  { value: "Sunday", label: "Вс" },
+];
+
+const DEFAULT_ACCESS_CIDRS = ["127.0.0.0/8", "::1/128", "192.168.56.0/24"];
+
+const DEFAULT_ACCESS_WEEKDAYS: AccessWeekday[] = [
+  "Monday",
+  "Tuesday",
+  "Wednesday",
+  "Thursday",
+  "Friday",
+];
+
+function defaultUserAccessPolicy(): UserResourceAccessPolicy {
+  return {
+    allowedCidrs: [...DEFAULT_ACCESS_CIDRS],
+    timezone: "Europe/Moscow",
+    startHour: 8,
+    endHour: 23,
+    allowedWeekdays: [...DEFAULT_ACCESS_WEEKDAYS],
+  };
+}
+
+function hasValidUserAccessPolicies(
+  assignments: ResourceAccessAssignment[],
+): boolean {
+  return assignments.every(
+    (assignment) =>
+      assignment.accessPolicy.allowedCidrs.length > 0 &&
+      assignment.accessPolicy.allowedWeekdays.length > 0 &&
+      assignment.accessPolicy.timezone.trim().length > 0 &&
+      assignment.accessPolicy.startHour !== assignment.accessPolicy.endHour,
+  );
+}
+
+interface SelectOption {
+  value: string;
+  label: string;
+}
+
+interface ScrollableSelectProps {
+  value: string;
+  options: SelectOption[];
+  placeholder: string;
+  disabled?: boolean;
+  ariaLabel: string;
+  onChange: (value: string) => void;
+}
+
+function ScrollableSelect({
+  value,
+  options,
+  placeholder,
+  disabled = false,
+  ariaLabel,
+  onChange,
+}: ScrollableSelectProps) {
+  const [open, setOpen] = useState(false);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const listboxId = useId();
+  const selected = options.find((option) => option.value === value);
+
+  useEffect(() => {
+    function closeOnOutsidePointer(event: MouseEvent): void {
+      if (!containerRef.current?.contains(event.target as Node)) {
+        setOpen(false);
+      }
+    }
+
+    document.addEventListener("mousedown", closeOnOutsidePointer);
+    return () =>
+      document.removeEventListener("mousedown", closeOnOutsidePointer);
+  }, []);
+
+  return (
+    <div className={`custom-select${open ? " open" : ""}`} ref={containerRef}>
+      <button
+        className="custom-select-trigger"
+        type="button"
+        aria-label={ariaLabel}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-controls={listboxId}
+        disabled={disabled}
+        onClick={() => setOpen((current) => !current)}
+      >
+        <span>{selected?.label ?? placeholder}</span>
+        <span className="custom-select-chevron" aria-hidden="true">
+          ▾
+        </span>
+      </button>
+      {open && !disabled && (
+        <div
+          className="custom-select-menu"
+          id={listboxId}
+          role="listbox"
+          aria-label={ariaLabel}
+        >
+          {options.map((option) => (
+            <button
+              className={`custom-select-option ${option.value === value ? "selected" : ""}`}
+              type="button"
+              role="option"
+              aria-selected={option.value === value}
+              key={option.value}
+              onClick={() => {
+                onChange(option.value);
+                setOpen(false);
+              }}
+            >
+              {option.label}
+            </button>
+          ))}
+          {options.length === 0 && (
+            <span className="custom-select-empty">Нет доступных вариантов</span>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+interface ResourceServiceGroup {
+  key: string;
+  label: string;
+  resources: ResourceAdministrationSummary[];
+}
+
+function normalizeResourceTarget(targetUrl: string): string {
+  const trimmedTarget = targetUrl.trim();
+
+  try {
+    const parsedTarget = new URL(trimmedTarget);
+    const normalizedPath = parsedTarget.pathname.replace(/\/+$/, "") || "/";
+
+    return `${parsedTarget.protocol.toLowerCase()}//${parsedTarget.host.toLowerCase()}${normalizedPath}${parsedTarget.search}`;
+  } catch {
+    return trimmedTarget.replace(/\/+$/, "").toLowerCase();
+  }
+}
+
+function resourceServiceKey(resource: ResourceAdministrationSummary): string {
+  const serviceTarget = resource.targetUrl
+    ? normalizeResourceTarget(resource.targetUrl)
+    : `code:${resource.code}`;
+
+  return `${resource.connectorType.toLowerCase()}|${serviceTarget}`;
+}
+
+function resourceServiceLabel(
+  resources: ResourceAdministrationSummary[],
+): string {
+  const connectorType = resources[0]?.connectorType;
+
+  if (connectorType === "grafana_basic_proxy") {
+    return "Grafana";
+  }
+
+  if (connectorType === "postgres_broker") {
+    return "PostgreSQL: демонстрационная база данных";
+  }
+
+  return (
+    [...resources].sort(
+      (left, right) => left.name.length - right.name.length,
+    )[0]?.name ?? "Ресурс"
+  );
+}
+
+function groupResourceServices(
+  resources: ResourceAdministrationSummary[],
+): ResourceServiceGroup[] {
+  const groups = new Map<string, ResourceAdministrationSummary[]>();
+
+  for (const resource of resources.filter((item) => item.active)) {
+    const key = resourceServiceKey(resource);
+    groups.set(key, [...(groups.get(key) ?? []), resource]);
+  }
+
+  return [...groups.entries()]
+    .map(([key, profiles]) => ({
+      key,
+      label: resourceServiceLabel(profiles),
+      resources: profiles.sort((left, right) =>
+        left.credentialReference.label.localeCompare(
+          right.credentialReference.label,
+          "ru",
+        ),
+      ),
+    }))
+    .sort((left, right) => left.label.localeCompare(right.label, "ru"));
+}
+
+interface AccessPolicyEditorProps {
+  allowedCidrs: string;
+  timezone: string;
+  startHour: number;
+  endHour: number;
+  allowedWeekdays: AccessWeekday[];
+  sessionTtlSeconds: number;
+  showSessionTtl?: boolean;
+  disabled?: boolean;
+  onAllowedCidrsChange: (value: string) => void;
+  onTimezoneChange: (value: string) => void;
+  onStartHourChange: (value: number) => void;
+  onEndHourChange: (value: number) => void;
+  onAllowedWeekdaysChange: (value: AccessWeekday[]) => void;
+  onSessionTtlSecondsChange: (value: number) => void;
+}
+
+function AccessPolicyEditor({
+  allowedCidrs,
+  timezone,
+  startHour,
+  endHour,
+  allowedWeekdays,
+  sessionTtlSeconds,
+  showSessionTtl = true,
+  disabled = false,
+  onAllowedCidrsChange,
+  onTimezoneChange,
+  onStartHourChange,
+  onEndHourChange,
+  onAllowedWeekdaysChange,
+  onSessionTtlSecondsChange,
+}: AccessPolicyEditorProps) {
+  return (
+    <fieldset className="access-policy-fields">
+      <legend>Условия доступа</legend>
+      <label className="access-policy-cidrs">
+        Разрешённые IP-адреса и подсети
+        <textarea
+          value={allowedCidrs}
+          onChange={(event) => onAllowedCidrsChange(event.target.value)}
+          rows={3}
+          placeholder={"127.0.0.0/8\n192.168.56.0/24\n::1/128"}
+          disabled={disabled}
+          required
+        />
+        <span className="field-status">
+          По одной записи CIDR в строке. Один IPv4: /32, один IPv6: /128.
+        </span>
+      </label>
+      <label>
+        Часовой пояс
+        <input
+          type="text"
+          value={timezone}
+          onChange={(event) => onTimezoneChange(event.target.value)}
+          placeholder="Europe/Moscow"
+          disabled={disabled}
+          required
+        />
+      </label>
+      <label>
+        Доступ с, час
+        <input
+          type="number"
+          min={0}
+          max={23}
+          value={startHour}
+          onChange={(event) => onStartHourChange(Number(event.target.value))}
+          disabled={disabled}
+          required
+        />
+      </label>
+      <label>
+        Доступ до, час
+        <input
+          type="number"
+          min={1}
+          max={24}
+          value={endHour}
+          onChange={(event) => onEndHourChange(Number(event.target.value))}
+          disabled={disabled}
+          required
+        />
+      </label>
+      {showSessionTtl && (
+        <label>
+          TTL сессии, сек.
+          <input
+            type="number"
+            min={60}
+            max={3600}
+            value={sessionTtlSeconds}
+            onChange={(event) =>
+              onSessionTtlSecondsChange(Number(event.target.value))
+            }
+            disabled={disabled}
+            required
+          />
+        </label>
+      )}
+      <div className="access-policy-weekdays">
+        <span>Разрешённые дни</span>
+        <div className="weekday-options">
+          {ACCESS_WEEKDAY_OPTIONS.map((option) => (
+            <label key={option.value}>
+              <input
+                type="checkbox"
+                checked={allowedWeekdays.includes(option.value)}
+                onChange={() =>
+                  onAllowedWeekdaysChange(
+                    allowedWeekdays.includes(option.value)
+                      ? allowedWeekdays.filter((item) => item !== option.value)
+                      : [...allowedWeekdays, option.value],
+                  )
+                }
+                disabled={disabled}
+              />
+              {option.label}
+            </label>
+          ))}
+        </div>
+      </div>
+    </fieldset>
+  );
 }
 
 function getUserAccessLabels(
@@ -186,16 +600,30 @@ function ResourceAccessEditor({
   onChange,
   disabled = false,
 }: ResourceAccessEditorProps) {
+  const [selectedServiceKey, setSelectedServiceKey] = useState("");
+  const [policyResourceCode, setPolicyResourceCode] = useState<string>();
   const assignedCodes = new Set(value.map((item) => item.resourceCode));
-  const availableResources = resources.filter(
-    (resource) => resource.active && !assignedCodes.has(resource.code),
-  );
+  const serviceGroups = groupResourceServices(resources);
   const resourcesByCode = new Map(
     resources.map((resource) => [resource.code, resource]),
   );
+  const availableServices = serviceGroups.filter((group) =>
+    group.resources.some((item) => !assignedCodes.has(item.code)),
+  );
+  const selectedService = availableServices.find(
+    (group) => group.key === selectedServiceKey,
+  );
+  const policyAssignment = value.find(
+    (assignment) => assignment.resourceCode === policyResourceCode,
+  );
+  const policyResource = policyResourceCode
+    ? resourcesByCode.get(policyResourceCode)
+    : undefined;
 
   function addResource(resourceCode: string): void {
-    if (!resourceCode || assignedCodes.has(resourceCode)) {
+    const resource = resourcesByCode.get(resourceCode);
+
+    if (!resourceCode || !resource || assignedCodes.has(resourceCode)) {
       return;
     }
 
@@ -205,12 +633,17 @@ function ResourceAccessEditor({
         resourceCode,
         accessLevel:
           resourceCode === "postgres-demo" ? "read_only" : "standard",
+        accessPolicy: defaultUserAccessPolicy(),
       },
     ]);
+    setSelectedServiceKey("");
   }
 
   function removeResource(resourceCode: string): void {
     onChange(value.filter((item) => item.resourceCode !== resourceCode));
+    if (policyResourceCode === resourceCode) {
+      setPolicyResourceCode(undefined);
+    }
   }
 
   function changeAccessLevel(
@@ -224,37 +657,135 @@ function ResourceAccessEditor({
     );
   }
 
+  function changeCredentialProfile(
+    currentResourceCode: string,
+    replacementResourceCode: string,
+  ): void {
+    if (
+      !replacementResourceCode ||
+      replacementResourceCode === currentResourceCode ||
+      assignedCodes.has(replacementResourceCode)
+    ) {
+      return;
+    }
+
+    onChange(
+      value.map((item) =>
+        item.resourceCode === currentResourceCode
+          ? {
+              resourceCode: replacementResourceCode,
+              accessLevel:
+                replacementResourceCode === "postgres-demo"
+                  ? "read_only"
+                  : "standard",
+              accessPolicy: item.accessPolicy,
+            }
+          : item,
+      ),
+    );
+  }
+
+  function changeAccessPolicy(
+    resourceCode: string,
+    patch: Partial<UserResourceAccessPolicy>,
+  ): void {
+    onChange(
+      value.map((item) =>
+        item.resourceCode === resourceCode
+          ? {
+              ...item,
+              accessPolicy: { ...item.accessPolicy, ...patch },
+            }
+          : item,
+      ),
+    );
+  }
+
   return (
     <div className="resource-access-editor">
-      <label className="resource-picker">
-        Добавить доступ к ресурсу
-        <select
-          value=""
-          disabled={disabled || availableResources.length === 0}
-          onChange={(event) => addResource(event.target.value)}
-        >
-          <option value="">
-            {availableResources.length === 0
-              ? "Все доступные ресурсы уже добавлены"
-              : "Выберите ресурс"}
-          </option>
-          {availableResources.map((resource) => (
-            <option key={resource.code} value={resource.code}>
-              {resource.name}
-            </option>
-          ))}
-        </select>
-      </label>
+      <div className="resource-access-picker-grid">
+        <label className="resource-picker">
+          Сервис
+          <ScrollableSelect
+            value={selectedServiceKey}
+            options={availableServices.map((group) => ({
+              value: group.key,
+              label: group.label,
+            }))}
+            placeholder={
+              availableServices.length === 0
+                ? "Все доступные сервисы уже добавлены"
+                : "Выберите сервис"
+            }
+            ariaLabel="Выберите сервис"
+            disabled={disabled || availableServices.length === 0}
+            onChange={setSelectedServiceKey}
+          />
+        </label>
+
+        {selectedService && (
+          <label className="resource-picker">
+            Учётная запись
+            <ScrollableSelect
+              value=""
+              options={selectedService.resources
+                .filter((item) => !assignedCodes.has(item.code))
+                .map((item) => ({
+                  value: item.code,
+                  label: item.credentialReference.label,
+                }))}
+              placeholder="Выберите учётную запись"
+              ariaLabel={`Учётная запись для ${selectedService.label}`}
+              disabled={disabled}
+              onChange={addResource}
+            />
+          </label>
+        )}
+      </div>
 
       <div className="resource-access-list" aria-live="polite">
         {value.map((assignment) => {
           const resource = resourcesByCode.get(assignment.resourceCode);
+          const service = serviceGroups.find((group) =>
+            group.resources.some(
+              (item) => item.code === assignment.resourceCode,
+            ),
+          );
           return (
             <div className="resource-access-item" key={assignment.resourceCode}>
               <div className="resource-access-name">
-                <strong>{resource?.name ?? assignment.resourceCode}</strong>
+                <strong>
+                  {service?.label ?? resource?.name ?? assignment.resourceCode}
+                </strong>
                 {!resource?.active && <span>Ресурс отключён</span>}
               </div>
+              {service && (
+                <label>
+                  Учётная запись
+                  <ScrollableSelect
+                    value={assignment.resourceCode}
+                    options={service.resources
+                      .filter(
+                        (item) =>
+                          item.code === assignment.resourceCode ||
+                          !assignedCodes.has(item.code),
+                      )
+                      .map((item) => ({
+                        value: item.code,
+                        label: item.credentialReference.label,
+                      }))}
+                    placeholder="Выберите учётную запись"
+                    ariaLabel={`Учётная запись для ${service.label}`}
+                    disabled={disabled}
+                    onChange={(replacementCode) =>
+                      changeCredentialProfile(
+                        assignment.resourceCode,
+                        replacementCode,
+                      )
+                    }
+                  />
+                </label>
+              )}
               {assignment.resourceCode === "postgres-demo" && (
                 <label>
                   Уровень доступа
@@ -273,15 +804,25 @@ function ResourceAccessEditor({
                   </select>
                 </label>
               )}
-              <button
-                className="resource-remove"
-                type="button"
-                disabled={disabled}
-                aria-label={`Убрать доступ к ресурсу ${resource?.name ?? assignment.resourceCode}`}
-                onClick={() => removeResource(assignment.resourceCode)}
-              >
-                Убрать
-              </button>
+              <div className="resource-access-actions">
+                <button
+                  className="resource-policy-toggle"
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => setPolicyResourceCode(assignment.resourceCode)}
+                >
+                  Условия доступа
+                </button>
+                <button
+                  className="resource-remove"
+                  type="button"
+                  disabled={disabled}
+                  aria-label={`Убрать доступ к ресурсу ${resource?.name ?? assignment.resourceCode}`}
+                  onClick={() => removeResource(assignment.resourceCode)}
+                >
+                  Убрать
+                </button>
+              </div>
             </div>
           );
         })}
@@ -291,6 +832,88 @@ function ResourceAccessEditor({
           </p>
         )}
       </div>
+
+      {policyAssignment && (
+        <div
+          className="nested-modal-backdrop"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget && !disabled) {
+              setPolicyResourceCode(undefined);
+            }
+          }}
+        >
+          <section
+            className="user-policy-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="user-policy-title"
+          >
+            <div className="access-details-heading">
+              <div>
+                <p className="eyebrow">Индивидуальные условия пользователя</p>
+                <h2 id="user-policy-title">
+                  {policyResource?.name ?? policyAssignment.resourceCode}
+                </h2>
+              </div>
+              <button
+                className="secondary modal-close"
+                type="button"
+                disabled={disabled}
+                onClick={() => setPolicyResourceCode(undefined)}
+              >
+                Закрыть
+              </button>
+            </div>
+
+            <AccessPolicyEditor
+              allowedCidrs={policyAssignment.accessPolicy.allowedCidrs.join(
+                "\n",
+              )}
+              timezone={policyAssignment.accessPolicy.timezone}
+              startHour={policyAssignment.accessPolicy.startHour}
+              endHour={policyAssignment.accessPolicy.endHour}
+              allowedWeekdays={policyAssignment.accessPolicy.allowedWeekdays}
+              sessionTtlSeconds={policyResource?.sessionTtlSeconds ?? 300}
+              showSessionTtl={false}
+              disabled={disabled}
+              onAllowedCidrsChange={(cidrs) =>
+                changeAccessPolicy(policyAssignment.resourceCode, {
+                  allowedCidrs: cidrs
+                    .split(/[\n,]+/)
+                    .map((item) => item.trim())
+                    .filter(Boolean),
+                })
+              }
+              onTimezoneChange={(timezone) =>
+                changeAccessPolicy(policyAssignment.resourceCode, { timezone })
+              }
+              onStartHourChange={(startHour) =>
+                changeAccessPolicy(policyAssignment.resourceCode, { startHour })
+              }
+              onEndHourChange={(endHour) =>
+                changeAccessPolicy(policyAssignment.resourceCode, { endHour })
+              }
+              onAllowedWeekdaysChange={(allowedWeekdays) =>
+                changeAccessPolicy(policyAssignment.resourceCode, {
+                  allowedWeekdays,
+                })
+              }
+              onSessionTtlSecondsChange={() => undefined}
+            />
+
+            <div className="resource-modal-actions">
+              <button
+                type="button"
+                disabled={disabled}
+                onClick={() => setPolicyResourceCode(undefined)}
+              >
+                Готово
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
     </div>
   );
 }
@@ -434,21 +1057,39 @@ function App() {
   const [newUserResourceAccesses, setNewUserResourceAccesses] = useState<
     ResourceAccessAssignment[]
   >([]);
+  const [isCreateUserModalOpen, setIsCreateUserModalOpen] = useState(false);
   const [editingUsername, setEditingUsername] = useState<string>();
   const [accessDetailsUsername, setAccessDetailsUsername] = useState<string>();
   const [editingUserResourceAccesses, setEditingUserResourceAccesses] =
     useState<ResourceAccessAssignment[]>([]);
   const [newResourceCode, setNewResourceCode] = useState("");
   const [newResourceName, setNewResourceName] = useState("");
-  const [newResourceDescription, setNewResourceDescription] = useState("");
-  const [newResourceCredentialReferenceId, setNewResourceCredentialReferenceId] =
-    useState("");
-  const [newResourceConnectorType, setNewResourceConnectorType] =
-    useState("http_basic");
+  const [
+    newResourceCredentialReferenceId,
+    setNewResourceCredentialReferenceId,
+  ] = useState("");
+  const [newResourceConnectorType, setNewResourceConnectorType] = useState<
+    ResourceTargetAnalysis["connectorType"] | ""
+  >("");
   const [newResourceTargetUrl, setNewResourceTargetUrl] = useState("");
   const [newResourceSessionTtl, setNewResourceSessionTtl] = useState(300);
+  const [newResourceApprovalRequired, setNewResourceApprovalRequired] =
+    useState(false);
+  const [newResourceDynamicAccounts, setNewResourceDynamicAccounts] =
+    useState(false);
+  const [isResourceModalOpen, setIsResourceModalOpen] = useState(false);
+  const [isTargetAnalysisLoading, setIsTargetAnalysisLoading] = useState(false);
+  const [targetAnalysisLabel, setTargetAnalysisLabel] = useState("");
+  const [targetAnalysisError, setTargetAnalysisError] = useState<string>();
   const [isCatalogLoading, setIsCatalogLoading] = useState(true);
   const [result, setResult] = useState<AccessAllowedResponse | null>(null);
+  const [pendingApproval, setPendingApproval] =
+    useState<AccessApprovalSummary | null>(null);
+  const [accessJustification, setAccessJustification] = useState("");
+  const [adminApprovals, setAdminApprovals] = useState<AccessApprovalSummary[]>(
+    [],
+  );
+  const [approvalFilter, setApprovalFilter] = useState<ApprovalFilter>("ALL");
   const [hasRequestedAccess, setHasRequestedAccess] = useState(false);
   const [sessionSecondsRemaining, setSessionSecondsRemaining] = useState(0);
   const [sessionNotice, setSessionNotice] = useState<string>();
@@ -464,6 +1105,10 @@ function App() {
   const accessDetailsUser = adminUsers.find(
     (user) => user.username === accessDetailsUsername,
   );
+  const selectedResource = resources.find((item) => item.code === resource);
+  const hasOpenApprovalForSelectedResource =
+    pendingApproval?.resourceCode === resource &&
+    ["PENDING", "APPROVED"].includes(pendingApproval.status);
 
   useEffect(() => {
     let cancelled = false;
@@ -517,6 +1162,25 @@ function App() {
             setResult({ allowed: true, ...restoredSession });
             setCorrelationId(restoredSession.correlationId);
             setHasRequestedAccess(true);
+          } else {
+            const approvals =
+              await getJson<AccessApprovalSummary[]>("/access/approvals");
+            const recoverable = approvals.find((approval) =>
+              ["PENDING", "APPROVED"].includes(approval.status),
+            );
+            if (recoverable) {
+              const approvalResource = availableResources.find(
+                (item) => item.code === recoverable.resourceCode,
+              );
+              if (approvalResource) {
+                setResource(approvalResource.code);
+                setAction(approvalResource.allowedAction);
+                setAccessJustification(recoverable.justification);
+                setPendingApproval(recoverable);
+                setCorrelationId(recoverable.correlationId);
+                setHasRequestedAccess(true);
+              }
+            }
           }
         }
 
@@ -540,6 +1204,21 @@ function App() {
           }
 
           try {
+            const approvals = await getJson<AccessApprovalSummary[]>(
+              "/admin/access-approvals",
+            );
+            if (!cancelled) setAdminApprovals(approvals);
+          } catch (loadApprovalError: unknown) {
+            if (!cancelled) {
+              setResourceAdminError(
+                loadApprovalError instanceof Error
+                  ? loadApprovalError.message
+                  : "Не удалось загрузить заявки на согласование.",
+              );
+            }
+          }
+
+          try {
             const certificateRevocations = await getJson<
               CertificateRevocationSummary[]
             >("/admin/client-certificates");
@@ -558,11 +1237,8 @@ function App() {
           }
 
           try {
-            const [catalog, references, rotations] = await Promise.all([
+            const [catalog, rotations] = await Promise.all([
               getJson<ResourceAdministrationSummary[]>("/admin/resources"),
-              getJson<CredentialReferenceSummary[]>(
-                "/admin/resources/credential-references",
-              ),
               getJson<CredentialRotationSummary[]>(
                 "/admin/resources/rotations",
               ),
@@ -570,11 +1246,7 @@ function App() {
 
             if (!cancelled) {
               setAdminResources(catalog);
-              setCredentialReferences(references);
               setCredentialRotations(rotations);
-              setNewResourceCredentialReferenceId(
-                (current) => current || references[0]?.id || "",
-              );
             }
           } catch (loadResourceError: unknown) {
             if (!cancelled) {
@@ -626,6 +1298,141 @@ function App() {
       cancelled = true;
     };
   }, [isAdminConsole]);
+
+  useEffect(() => {
+    if (!isResourceModalOpen) {
+      return;
+    }
+
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !isResourceActionLoading) {
+        setIsResourceModalOpen(false);
+      }
+    };
+
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [isResourceModalOpen, isResourceActionLoading]);
+
+  useEffect(() => {
+    if (!isCreateUserModalOpen && !editingUsername) {
+      return;
+    }
+
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || isUserActionLoading) {
+        return;
+      }
+
+      setIsCreateUserModalOpen(false);
+      setEditingUsername(undefined);
+    };
+
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [isCreateUserModalOpen, editingUsername, isUserActionLoading]);
+
+  useEffect(() => {
+    if (!isResourceModalOpen) {
+      return;
+    }
+
+    const targetUrl = newResourceTargetUrl.trim();
+
+    if (!targetUrl) {
+      return;
+    }
+
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      try {
+        const parsed = new URL(targetUrl);
+        if (parsed.protocol !== "https:" && parsed.protocol !== "postgresql:") {
+          setTargetAnalysisError(
+            "Используйте URL с протоколом HTTPS или PostgreSQL.",
+          );
+          return;
+        }
+      } catch {
+        setTargetAnalysisError("Введите корректный URL ресурса.");
+        return;
+      }
+
+      setIsTargetAnalysisLoading(true);
+      void postJson<ResourceTargetAnalysis>("/admin/resources/analyze-target", {
+        targetUrl,
+      })
+        .then((analysis) => {
+          if (cancelled) {
+            return;
+          }
+
+          setNewResourceTargetUrl(analysis.targetUrl);
+          setNewResourceConnectorType(analysis.connectorType);
+          setTargetAnalysisLabel(analysis.connectorLabel);
+          setCredentialReferences(analysis.credentialReferences);
+          setNewResourceCredentialReferenceId(
+            analysis.credentialReferences[0]?.id ?? "",
+          );
+          setTargetAnalysisError(
+            analysis.credentialReferences.length === 0
+              ? "Для этого URL не зарегистрировано ни одной служебной учётной записи."
+              : undefined,
+          );
+        })
+        .catch((analysisError: unknown) => {
+          if (!cancelled) {
+            setTargetAnalysisError(
+              analysisError instanceof Error
+                ? analysisError.message
+                : "Не удалось определить способ подключения к ресурсу.",
+            );
+          }
+        })
+        .finally(() => {
+          if (!cancelled) {
+            setIsTargetAnalysisLoading(false);
+          }
+        });
+    }, 500);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [isResourceModalOpen, newResourceTargetUrl]);
+
+  function changeNewResourceTargetUrl(value: string): void {
+    setNewResourceTargetUrl(value);
+    setCredentialReferences([]);
+    setNewResourceCredentialReferenceId("");
+    setNewResourceConnectorType("");
+    setTargetAnalysisLabel("");
+    setTargetAnalysisError(undefined);
+  }
+
+  function openResourceModal(): void {
+    setNewResourceCode("");
+    setNewResourceName("");
+    setNewResourceCredentialReferenceId("");
+    setNewResourceConnectorType("");
+    setNewResourceTargetUrl("");
+    setNewResourceApprovalRequired(false);
+    setNewResourceDynamicAccounts(false);
+    setNewResourceSessionTtl(300);
+    setCredentialReferences([]);
+    setTargetAnalysisLabel("");
+    setTargetAnalysisError(undefined);
+    setResourceAdminError(undefined);
+    setResourceAdminMessage(undefined);
+    setIsResourceModalOpen(true);
+  }
+
+  function closeResourceModal(): void {
+    if (!isResourceActionLoading) {
+      setIsResourceModalOpen(false);
+    }
+  }
 
   useEffect(() => {
     if (!isAdminConsole && identity?.canManageSystem) {
@@ -775,19 +1582,12 @@ function App() {
     }
 
     try {
-      const [catalog, references, rotations] = await Promise.all([
+      const [catalog, rotations] = await Promise.all([
         getJson<ResourceAdministrationSummary[]>("/admin/resources"),
-        getJson<CredentialReferenceSummary[]>(
-          "/admin/resources/credential-references",
-        ),
         getJson<CredentialRotationSummary[]>("/admin/resources/rotations"),
       ]);
       setAdminResources(catalog);
-      setCredentialReferences(references);
       setCredentialRotations(rotations);
-      setNewResourceCredentialReferenceId(
-        (current) => current || references[0]?.id || "",
-      );
       setResourceAdminError(undefined);
     } catch (refreshError: unknown) {
       setResourceAdminError(
@@ -843,6 +1643,7 @@ function App() {
       setNewUserMiddleName("");
       setNewUserSurname("");
       setNewUserResourceAccesses([]);
+      setIsCreateUserModalOpen(false);
       await Promise.all([refreshAdminUsers(), refreshAudit()]);
     } catch (requestError: unknown) {
       setUserAdminError(
@@ -887,9 +1688,31 @@ function App() {
 
   function startEditingUser(user: LdapUserAdministrationSummary): void {
     setEditingUsername(user.username);
-    setEditingUserResourceAccesses(user.resourceAccesses);
+    setEditingUserResourceAccesses(
+      user.resourceAccesses.map((assignment) => ({
+        ...assignment,
+        accessPolicy: assignment.accessPolicy ?? defaultUserAccessPolicy(),
+      })),
+    );
     setUserAdminError(undefined);
     setUserAdminMessage(undefined);
+  }
+
+  function openCreateUserModal(): void {
+    setNewUsername("");
+    setNewUserFirstName("");
+    setNewUserMiddleName("");
+    setNewUserSurname("");
+    setNewUserResourceAccesses([]);
+    setUserAdminError(undefined);
+    setUserAdminMessage(undefined);
+    setIsCreateUserModalOpen(true);
+  }
+
+  function closeCreateUserModal(): void {
+    if (!isUserActionLoading) {
+      setIsCreateUserModalOpen(false);
+    }
   }
 
   function cancelEditingUser(): void {
@@ -1001,6 +1824,70 @@ function App() {
     };
   }, [isAdminConsole]);
 
+  useEffect(() => {
+    if (!isAdminConsole || !identity?.canManageSystem) {
+      return;
+    }
+
+    let refreshInProgress = false;
+    const refresh = () => {
+      if (refreshInProgress || document.visibilityState !== "visible") {
+        return;
+      }
+      refreshInProgress = true;
+      void getJson<AccessApprovalSummary[]>("/admin/access-approvals")
+        .then(setAdminApprovals)
+        .catch(() => undefined)
+        .finally(() => {
+          refreshInProgress = false;
+        });
+    };
+    const timer = window.setInterval(refresh, 3_000);
+    window.addEventListener("focus", refresh);
+
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", refresh);
+    };
+  }, [isAdminConsole, identity?.canManageSystem]);
+
+  useEffect(() => {
+    if (
+      isAdminConsole ||
+      !pendingApproval ||
+      !["PENDING", "APPROVED"].includes(pendingApproval.status)
+    ) {
+      return;
+    }
+
+    const approvalId = pendingApproval.id;
+    let refreshInProgress = false;
+    const refresh = () => {
+      if (refreshInProgress || document.visibilityState !== "visible") {
+        return;
+      }
+      refreshInProgress = true;
+      void getJson<AccessApprovalSummary[]>("/access/approvals")
+        .then((approvals) => {
+          const updated = approvals.find((item) => item.id === approvalId);
+          if (updated) {
+            setPendingApproval(updated);
+          }
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          refreshInProgress = false;
+        });
+    };
+    const timer = window.setInterval(refresh, 3_000);
+    window.addEventListener("focus", refresh);
+
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", refresh);
+    };
+  }, [isAdminConsole, pendingApproval]);
+
   async function createResource(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setIsResourceActionLoading(true);
@@ -1013,24 +1900,37 @@ function App() {
         {
           code: newResourceCode,
           name: newResourceName,
-          description: newResourceDescription,
           credentialReferenceId: newResourceCredentialReferenceId,
           allowedAction: "open_session",
           connectorType: newResourceConnectorType,
           targetUrl: newResourceTargetUrl,
           sessionTtlSeconds: newResourceSessionTtl,
+          approvalRequired: newResourceApprovalRequired,
+          approvalTtlSeconds: 900,
+          dynamicAccounts: newResourceDynamicAccounts,
           active: true,
+          accessAllowedCidrs: ["0.0.0.0/0", "::/0"],
+          accessTimezone: "Europe/Moscow",
+          accessStartHour: 0,
+          accessEndHour: 24,
+          accessAllowedWeekdays: ACCESS_WEEKDAY_OPTIONS.map(
+            (option) => option.value,
+          ),
         },
       );
 
       setResourceAdminMessage(`Ресурс ${created.code} добавлен в каталог.`);
       setNewResourceCode("");
       setNewResourceName("");
-      setNewResourceDescription("");
-      setNewResourceCredentialReferenceId(credentialReferences[0]?.id ?? "");
-      setNewResourceConnectorType("http_basic");
+      setNewResourceCredentialReferenceId("");
+      setNewResourceConnectorType("");
       setNewResourceTargetUrl("");
       setNewResourceSessionTtl(300);
+      setNewResourceApprovalRequired(false);
+      setNewResourceDynamicAccounts(false);
+      setCredentialReferences([]);
+      setTargetAnalysisLabel("");
+      setIsResourceModalOpen(false);
       await Promise.all([
         refreshAdminResources(),
         refreshResourceCatalog(),
@@ -1077,7 +1977,50 @@ function App() {
     }
   }
 
+  async function setResourcePamMode(
+    item: ResourceAdministrationSummary,
+    changes: { approvalRequired?: boolean; dynamicAccounts?: boolean },
+  ) {
+    setIsResourceActionLoading(true);
+    setResourceAdminError(undefined);
+    setResourceAdminMessage(undefined);
+    try {
+      await patchJson<ResourceAdministrationSummary>(
+        `/admin/resources/${encodeURIComponent(item.code)}`,
+        changes,
+      );
+      setResourceAdminMessage(`Режим доступа ${item.code} обновлён.`);
+      await Promise.all([
+        refreshAdminResources(),
+        refreshResourceCatalog(),
+        refreshAudit(),
+      ]);
+    } catch (requestError: unknown) {
+      setResourceAdminError(
+        requestError instanceof Error
+          ? requestError.message
+          : "Не удалось изменить режим доступа.",
+      );
+    } finally {
+      setIsResourceActionLoading(false);
+    }
+  }
+
   async function rotateResourceCredential(code: string) {
+    const rotation = credentialRotations.find(
+      (entry) => entry.resourceCode === code,
+    );
+    const privileged = rotation?.supported && rotation.automatic === false;
+
+    if (
+      privileged &&
+      !window.confirm(
+        "Это привилегированная учётная запись. Автоматическая ротация для неё отключена. Выполнить разовую ручную ротацию?",
+      )
+    ) {
+      return;
+    }
+
     setRotatingResourceCode(code);
     setResourceAdminError(undefined);
     setResourceAdminMessage(undefined);
@@ -1085,7 +2028,7 @@ function App() {
     try {
       const rotation = await postJson<CredentialRotationSummary>(
         `/admin/resources/${encodeURIComponent(code)}/rotate`,
-        {},
+        { confirmPrivileged: privileged },
       );
       setResourceAdminMessage(
         rotation.status === "SUCCEEDED"
@@ -1098,6 +2041,32 @@ function App() {
         requestError instanceof Error
           ? requestError.message
           : "Не удалось изменить учётные данные ресурса.",
+      );
+      await refreshAdminResources();
+    } finally {
+      setRotatingResourceCode(undefined);
+    }
+  }
+
+  async function retryRotationRecovery(rotation: CredentialRotationSummary) {
+    setRotatingResourceCode(rotation.resourceCode);
+    setResourceAdminError(undefined);
+    setResourceAdminMessage(undefined);
+
+    try {
+      const result = await postJson<CredentialRotationSummary>(
+        `/admin/resources/rotations/${encodeURIComponent(rotation.id)}/retry`,
+        {},
+      );
+      setResourceAdminMessage(
+        result.message || "Согласованность учётных данных восстановлена.",
+      );
+      await Promise.all([refreshAdminResources(), refreshAudit()]);
+    } catch (requestError: unknown) {
+      setResourceAdminError(
+        requestError instanceof Error
+          ? requestError.message
+          : "Не удалось восстановить учётные данные.",
       );
       await refreshAdminResources();
     } finally {
@@ -1268,6 +2237,10 @@ function App() {
 
   async function requestAccess(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    await performAccessRequest();
+  }
+
+  async function performAccessRequest(approvalId?: string) {
     setHasRequestedAccess(true);
     setIsLoading(true);
     setResult(null);
@@ -1284,10 +2257,15 @@ function App() {
         headers: {
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({ resource, action }),
+        body: JSON.stringify({
+          resource,
+          action,
+          justification: accessJustification || undefined,
+          approvalId,
+        }),
       });
       const payload = (await response.json()) as
-        AccessAllowedResponse | ErrorResponse;
+        AccessAllowedResponse | AccessPendingApprovalResponse | ErrorResponse;
 
       if (!response.ok) {
         const denied = payload as ErrorResponse;
@@ -1295,6 +2273,14 @@ function App() {
         throw new Error(readErrorMessage(response.status, denied));
       }
 
+      if ("pendingApproval" in payload) {
+        setPendingApproval(payload.approval);
+        setCorrelationId(payload.correlationId);
+        await refreshAudit();
+        return;
+      }
+
+      setPendingApproval(null);
       setResult(payload as AccessAllowedResponse);
       setCorrelationId((payload as AccessAllowedResponse).correlationId);
       await refreshAudit();
@@ -1311,6 +2297,56 @@ function App() {
     }
   }
 
+  async function refreshPendingApproval(): Promise<void> {
+    if (!pendingApproval) return;
+    setIsLoading(true);
+    try {
+      const approvals =
+        await getJson<AccessApprovalSummary[]>("/access/approvals");
+      const updated = approvals.find((item) => item.id === pendingApproval.id);
+      if (updated) setPendingApproval(updated);
+    } catch (requestError: unknown) {
+      setError(
+        requestError instanceof Error
+          ? requestError.message
+          : "Не удалось проверить согласование.",
+      );
+    } finally {
+      setIsLoading(false);
+    }
+  }
+
+  async function decideApproval(
+    id: string,
+    decision: "approve" | "reject",
+  ): Promise<void> {
+    setIsResourceActionLoading(true);
+    setResourceAdminError(undefined);
+    try {
+      await postJson<AccessApprovalSummary>(
+        `/admin/access-approvals/${encodeURIComponent(id)}/${decision}`,
+        {},
+      );
+      await refreshAdminApprovals();
+      await refreshAudit();
+    } catch (requestError: unknown) {
+      setResourceAdminError(
+        requestError instanceof Error
+          ? requestError.message
+          : "Не удалось обработать заявку.",
+      );
+    } finally {
+      setIsResourceActionLoading(false);
+    }
+  }
+
+  async function refreshAdminApprovals(): Promise<void> {
+    const approvals = await getJson<AccessApprovalSummary[]>(
+      "/admin/access-approvals",
+    );
+    setAdminApprovals(approvals);
+  }
+
   function changeResource(code: string) {
     const selected = resources.find((item) => item.code === code);
 
@@ -1318,6 +2354,8 @@ function App() {
     setAction(selected?.allowedAction ?? "open_session");
     setHasRequestedAccess(false);
     setResult(null);
+    setPendingApproval(null);
+    setAccessJustification("");
     setSessionSecondsRemaining(0);
     setSessionNotice(undefined);
     setError(undefined);
@@ -1426,11 +2464,214 @@ function App() {
             </p>
           </div>
           <nav aria-label="Разделы администрирования">
+            <a href="#access-approvals">Согласования</a>
             <a href="#ldap-users">Пользователи</a>
             <a href="#resource-catalog">Каталог ресурсов</a>
             <a href="#certificate-revocations">Сертификаты</a>
             <a href="#audit-log">Журнал аудита</a>
           </nav>
+        </section>
+      )}
+
+      {isAdminConsole && identity?.canManageSystem && (
+        <section className="admin-panel" id="access-approvals">
+          <div className="audit-heading">
+            <div>
+              <p className="eyebrow">Контроль доступа</p>
+              <h2>Заявки на согласование</h2>
+              <p className="section-explanation">
+                Заявку создаёт сотрудник при запросе ресурса с обязательным
+                согласованием. После одобрения сотрудник должен активировать
+                разрешение до указанного срока. Статусы обновляются
+                автоматически.
+              </p>
+            </div>
+            <div className="approval-toolbar">
+              <label>
+                Показать
+                <select
+                  value={approvalFilter}
+                  onChange={(event) =>
+                    setApprovalFilter(event.target.value as ApprovalFilter)
+                  }
+                >
+                  <option value="ALL">Все заявки</option>
+                  <option value="ACTIVE">Требуют внимания</option>
+                  <option value="COMPLETED">Завершённые</option>
+                </select>
+              </label>
+              <button
+                type="button"
+                className="secondary"
+                disabled={isResourceActionLoading}
+                onClick={() => void refreshAdminApprovals()}
+              >
+                Обновить
+              </button>
+            </div>
+          </div>
+          <div className="approval-resource-settings">
+            <div>
+              <strong>Ресурсы с обязательным согласованием</strong>
+              <p>
+                Нажмите на ресурс, чтобы включить или выключить создание заявок
+                для него. Изменение применяется ко всем последующим запросам.
+              </p>
+            </div>
+            <div className="approval-resource-list">
+              {adminResources
+                .filter((item) => item.active)
+                .map((item) => (
+                  <button
+                    type="button"
+                    className={
+                      item.approvalRequired
+                        ? "approval-resource-enabled"
+                        : "secondary"
+                    }
+                    aria-pressed={item.approvalRequired}
+                    disabled={isResourceActionLoading}
+                    key={item.code}
+                    onClick={() =>
+                      void setResourcePamMode(item, {
+                        approvalRequired: !item.approvalRequired,
+                      })
+                    }
+                  >
+                    {item.name}:{" "}
+                    {item.approvalRequired ? "включено" : "выключено"}
+                  </button>
+                ))}
+              {adminResources.filter((item) => item.active).length === 0 && (
+                <span>Активных ресурсов нет.</span>
+              )}
+            </div>
+          </div>
+          <div className="audit-table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Создана</th>
+                  <th>Пользователь</th>
+                  <th>Ресурс</th>
+                  <th>Сессия</th>
+                  <th>Обоснование</th>
+                  <th>Статус</th>
+                  <th>Решение</th>
+                  <th>Действие</th>
+                </tr>
+              </thead>
+              <tbody>
+                {adminApprovals
+                  .filter((approval) => {
+                    if (approvalFilter === "ACTIVE")
+                      return ["PENDING", "APPROVED"].includes(approval.status);
+                    if (approvalFilter === "COMPLETED")
+                      return ["REJECTED", "CONSUMED", "EXPIRED"].includes(
+                        approval.status,
+                      );
+                    return true;
+                  })
+                  .map((approval) => (
+                    <tr key={approval.id}>
+                      <td>
+                        {new Date(approval.requestedAt).toLocaleString("ru-RU")}
+                      </td>
+                      <td>{approval.requesterUsername}</td>
+                      <td>
+                        <code>{approval.resourceCode}</code>
+                      </td>
+                      <td>{approval.justification}</td>
+                      <td>
+                        <span
+                          className={`approval-status approval-status-${approval.status.toLowerCase()}`}
+                        >
+                          {APPROVAL_STATUS_LABELS[approval.status]}
+                        </span>
+                        {approval.status === "APPROVED" && (
+                          <small>
+                            до{" "}
+                            {new Date(approval.expiresAt).toLocaleString(
+                              "ru-RU",
+                            )}
+                          </small>
+                        )}
+                      </td>
+                      <td>
+                        {approval.decidedBy ? (
+                          <>
+                            {approval.decidedBy}
+                            <small>
+                              {approval.decidedAt
+                                ? new Date(approval.decidedAt).toLocaleString(
+                                    "ru-RU",
+                                  )
+                                : ""}
+                            </small>
+                          </>
+                        ) : (
+                          "—"
+                        )}
+                      </td>
+                      <td>
+                        {approval.status === "PENDING" && (
+                          <div className="table-action-group">
+                            <button
+                              type="button"
+                              className="table-action"
+                              disabled={isResourceActionLoading}
+                              onClick={() =>
+                                void decideApproval(approval.id, "approve")
+                              }
+                            >
+                              Одобрить
+                            </button>
+                            <button
+                              type="button"
+                              className="secondary table-action"
+                              disabled={isResourceActionLoading}
+                              onClick={() =>
+                                void decideApproval(approval.id, "reject")
+                              }
+                            >
+                              Отклонить
+                            </button>
+                          </div>
+                        )}
+                        {approval.status === "APPROVED" && (
+                          <button
+                            type="button"
+                            className="secondary table-action"
+                            disabled={isResourceActionLoading}
+                            onClick={() =>
+                              void decideApproval(approval.id, "reject")
+                            }
+                          >
+                            Отозвать разрешение
+                          </button>
+                        )}
+                        {["REJECTED", "CONSUMED", "EXPIRED"].includes(
+                          approval.status,
+                        ) && "—"}
+                      </td>
+                    </tr>
+                  ))}
+                {adminApprovals.filter(
+                  (approval) =>
+                    approvalFilter === "ALL" ||
+                    (approvalFilter === "ACTIVE"
+                      ? ["PENDING", "APPROVED"].includes(approval.status)
+                      : ["REJECTED", "CONSUMED", "EXPIRED"].includes(
+                          approval.status,
+                        )),
+                ).length === 0 && (
+                  <tr>
+                    <td colSpan={7}>Заявок в выбранной категории нет.</td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
         </section>
       )}
 
@@ -1493,16 +2734,62 @@ function App() {
                   {resources.map((item) => (
                     <option key={item.code} value={item.code}>
                       {item.name}
+                      {item.approvalRequired ? " — по заявке" : ""}
                     </option>
                   ))}
                 </select>
               </label>
 
+              {selectedResource && !selectedResource.approvalRequired && (
+                <p className="resource-access-mode">
+                  Для этого ресурса согласование выключено. После проверки
+                  политик система сразу попытается создать доступ.
+                </p>
+              )}
+
+              {selectedResource?.approvalRequired && (
+                <div className="approval-request-box">
+                  <div>
+                    <strong>Для ресурса требуется согласование</strong>
+                    <p>
+                      Заявку составляет {identity?.displayName ?? "сотрудник"}
+                      {identity?.username ? ` (${identity.username})` : ""}.
+                      После отправки она появится в консоли системного
+                      администратора.
+                    </p>
+                  </div>
+                  <label>
+                    Обоснование заявки
+                    <textarea
+                      value={accessJustification}
+                      onChange={(event) =>
+                        setAccessJustification(event.target.value)
+                      }
+                      maxLength={1000}
+                      placeholder="Например: диагностика отчётов по рабочей задаче № 125"
+                      required
+                      disabled={hasOpenApprovalForSelectedResource}
+                    />
+                  </label>
+                </div>
+              )}
+
               <button
                 type="submit"
-                disabled={isLoading || isCatalogLoading || !resource}
+                disabled={
+                  isLoading ||
+                  isCatalogLoading ||
+                  !resource ||
+                  hasOpenApprovalForSelectedResource
+                }
               >
-                {isLoading ? "Открываем сессию…" : "Получить доступ"}
+                {isLoading
+                  ? "Обрабатываем запрос…"
+                  : hasOpenApprovalForSelectedResource
+                    ? "Заявка уже отправлена"
+                    : selectedResource?.approvalRequired
+                      ? "Отправить заявку"
+                      : "Получить доступ"}
               </button>
             </form>
           </section>
@@ -1564,6 +2851,45 @@ function App() {
                 </div>
               )}
 
+              {pendingApproval && !result && (
+                <div className="session-card">
+                  <div
+                    className={`message ${pendingApproval.status === "REJECTED" || pendingApproval.status === "EXPIRED" ? "error-message" : "success-message"}`}
+                  >
+                    <strong>
+                      {pendingApproval.status === "PENDING"
+                        ? "Заявка ожидает согласования"
+                        : pendingApproval.status === "APPROVED"
+                          ? "Заявка одобрена"
+                          : pendingApproval.status === "REJECTED"
+                            ? "Заявка отклонена"
+                            : "Срок согласования истёк"}
+                    </strong>
+                    <p>{pendingApproval.justification}</p>
+                  </div>
+                  <div className="session-actions">
+                    {pendingApproval.status === "APPROVED" ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void performAccessRequest(pendingApproval.id)
+                        }
+                      >
+                        Создать доступ
+                      </button>
+                    ) : pendingApproval.status === "PENDING" ? (
+                      <button
+                        type="button"
+                        className="secondary"
+                        onClick={() => void refreshPendingApproval()}
+                      >
+                        Проверить решение
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+              )}
+
               {correlationId && (
                 <p className="correlation">
                   Correlation ID <code>{correlationId}</code>
@@ -1581,14 +2907,23 @@ function App() {
               <p className="eyebrow">Только для администратора</p>
               <h2>Пользователи</h2>
             </div>
-            <button
-              className="secondary"
-              type="button"
-              onClick={refreshAdminUsers}
-              disabled={isUserActionLoading}
-            >
-              Обновить
-            </button>
+            <div className="catalog-heading-actions">
+              <button
+                type="button"
+                onClick={openCreateUserModal}
+                disabled={isUserActionLoading}
+              >
+                Добавить пользователя
+              </button>
+              <button
+                className="secondary"
+                type="button"
+                onClick={refreshAdminUsers}
+                disabled={isUserActionLoading}
+              >
+                Обновить
+              </button>
+            </div>
           </div>
 
           <p className="admin-description">
@@ -1597,119 +2932,6 @@ function App() {
             сертификат с тем же именем; при удалении активные сессии
             закрываются, а последующие запросы отклоняются.
           </p>
-
-          <form className="user-form" onSubmit={createUser}>
-            <fieldset className="user-identity-fields">
-              <legend>Данные пользователя</legend>
-              <label>
-                Пользователь
-                <input
-                  type="text"
-                  value={newUsername}
-                  onChange={(event) => setNewUsername(event.target.value)}
-                  pattern="[A-Za-z0-9]+"
-                  title="Только латинские буквы и цифры"
-                  minLength={1}
-                  maxLength={64}
-                  placeholder="sidorov01"
-                  autoComplete="off"
-                  required
-                />
-              </label>
-              <label>
-                Фамилия
-                <input
-                  type="text"
-                  value={newUserSurname}
-                  onChange={(event) => setNewUserSurname(event.target.value)}
-                  pattern="[A-Za-zА-Яа-яЁё]+"
-                  title="Только кириллические или латинские буквы"
-                  minLength={1}
-                  maxLength={128}
-                  placeholder="Сидоров"
-                  required
-                />
-              </label>
-              <label>
-                Имя
-                <input
-                  type="text"
-                  value={newUserFirstName}
-                  onChange={(event) => setNewUserFirstName(event.target.value)}
-                  pattern="[A-Za-zА-Яа-яЁё]+"
-                  title="Только кириллические или латинские буквы"
-                  minLength={1}
-                  maxLength={128}
-                  placeholder="Семён"
-                  required
-                />
-              </label>
-              <label>
-                Отчество (необязательно)
-                <input
-                  type="text"
-                  value={newUserMiddleName}
-                  onChange={(event) => setNewUserMiddleName(event.target.value)}
-                  pattern="[A-Za-zА-Яа-яЁё]+"
-                  title="Только кириллические или латинские буквы"
-                  minLength={1}
-                  maxLength={128}
-                  placeholder="Сергеевич"
-                />
-              </label>
-            </fieldset>
-
-            <fieldset className="user-resource-fields">
-              <legend>Доступ к ресурсам</legend>
-              <ResourceAccessEditor
-                resources={adminResources}
-                value={newUserResourceAccesses}
-                onChange={setNewUserResourceAccesses}
-                disabled={isUserActionLoading}
-              />
-            </fieldset>
-
-            <button
-              className="user-submit"
-              type="submit"
-              disabled={
-                isUserActionLoading ||
-                !newUsername ||
-                !newUserFirstName ||
-                !newUserSurname
-              }
-            >
-              {isUserActionLoading ? "Выполняется…" : "Добавить пользователя"}
-            </button>
-          </form>
-
-          {editingUsername && (
-            <form className="user-access-form" onSubmit={updateUserAccess}>
-              <div className="user-access-heading">
-                <p className="eyebrow">Изменение прав доступа</p>
-                <strong>{editingUsername}</strong>
-              </div>
-              <ResourceAccessEditor
-                resources={adminResources}
-                value={editingUserResourceAccesses}
-                onChange={setEditingUserResourceAccesses}
-                disabled={isUserActionLoading}
-              />
-              <div className="table-action-group">
-                <button type="submit" disabled={isUserActionLoading}>
-                  Сохранить права
-                </button>
-                <button
-                  className="secondary"
-                  type="button"
-                  disabled={isUserActionLoading}
-                  onClick={cancelEditingUser}
-                >
-                  Отмена
-                </button>
-              </div>
-            </form>
-          )}
 
           {userAdminError && (
             <p className="certificate-feedback error-text">{userAdminError}</p>
@@ -1816,6 +3038,218 @@ function App() {
         </section>
       )}
 
+      {isAdminConsole && identity?.canManageSystem && isCreateUserModalOpen && (
+        <div
+          className="modal-backdrop"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) {
+              closeCreateUserModal();
+            }
+          }}
+        >
+          <section
+            className="user-management-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="user-create-title"
+          >
+            <div className="access-details-heading">
+              <div>
+                <p className="eyebrow">Пользователи</p>
+                <h2 id="user-create-title">Добавить пользователя</h2>
+              </div>
+              <button
+                className="secondary modal-close"
+                type="button"
+                onClick={closeCreateUserModal}
+                disabled={isUserActionLoading}
+              >
+                Закрыть
+              </button>
+            </div>
+
+            <form className="user-modal-form" onSubmit={createUser}>
+              <fieldset className="user-identity-fields">
+                <legend>Данные пользователя</legend>
+                <label>
+                  Пользователь
+                  <input
+                    autoFocus
+                    type="text"
+                    value={newUsername}
+                    onChange={(event) => setNewUsername(event.target.value)}
+                    pattern="[A-Za-z0-9]+"
+                    title="Только латинские буквы и цифры"
+                    minLength={1}
+                    maxLength={64}
+                    placeholder="sidorov01"
+                    autoComplete="off"
+                    required
+                  />
+                </label>
+                <label>
+                  Фамилия
+                  <input
+                    type="text"
+                    value={newUserSurname}
+                    onChange={(event) => setNewUserSurname(event.target.value)}
+                    pattern="[A-Za-zА-Яа-яЁё]+"
+                    title="Только кириллические или латинские буквы"
+                    minLength={1}
+                    maxLength={128}
+                    placeholder="Сидоров"
+                    required
+                  />
+                </label>
+                <label>
+                  Имя
+                  <input
+                    type="text"
+                    value={newUserFirstName}
+                    onChange={(event) =>
+                      setNewUserFirstName(event.target.value)
+                    }
+                    pattern="[A-Za-zА-Яа-яЁё]+"
+                    title="Только кириллические или латинские буквы"
+                    minLength={1}
+                    maxLength={128}
+                    placeholder="Семён"
+                    required
+                  />
+                </label>
+                <label>
+                  Отчество (необязательно)
+                  <input
+                    type="text"
+                    value={newUserMiddleName}
+                    onChange={(event) =>
+                      setNewUserMiddleName(event.target.value)
+                    }
+                    pattern="[A-Za-zА-Яа-яЁё]+"
+                    title="Только кириллические или латинские буквы"
+                    minLength={1}
+                    maxLength={128}
+                    placeholder="Сергеевич"
+                  />
+                </label>
+              </fieldset>
+
+              <fieldset className="user-resource-fields">
+                <legend>Доступ к ресурсам</legend>
+                <ResourceAccessEditor
+                  resources={adminResources}
+                  value={newUserResourceAccesses}
+                  onChange={setNewUserResourceAccesses}
+                  disabled={isUserActionLoading}
+                />
+              </fieldset>
+
+              {userAdminError && (
+                <p className="user-modal-feedback error-text">
+                  {userAdminError}
+                </p>
+              )}
+
+              <div className="resource-modal-actions">
+                <button
+                  className="secondary"
+                  type="button"
+                  onClick={closeCreateUserModal}
+                  disabled={isUserActionLoading}
+                >
+                  Отмена
+                </button>
+                <button
+                  type="submit"
+                  disabled={
+                    isUserActionLoading ||
+                    !newUsername ||
+                    !newUserFirstName ||
+                    !newUserSurname ||
+                    !hasValidUserAccessPolicies(newUserResourceAccesses)
+                  }
+                >
+                  {isUserActionLoading ? "Выполняется…" : "Добавить"}
+                </button>
+              </div>
+            </form>
+          </section>
+        </div>
+      )}
+
+      {isAdminConsole && identity?.canManageSystem && editingUsername && (
+        <div
+          className="modal-backdrop"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) {
+              cancelEditingUser();
+            }
+          }}
+        >
+          <section
+            className="user-management-modal user-access-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="user-access-title"
+          >
+            <div className="access-details-heading">
+              <div>
+                <p className="eyebrow">Изменение прав доступа</p>
+                <h2 id="user-access-title">Пользователь {editingUsername}</h2>
+              </div>
+              <button
+                className="secondary modal-close"
+                type="button"
+                disabled={isUserActionLoading}
+                onClick={cancelEditingUser}
+              >
+                Закрыть
+              </button>
+            </div>
+
+            <form className="user-modal-form" onSubmit={updateUserAccess}>
+              <fieldset className="user-resource-fields">
+                <legend>Доступ к ресурсам</legend>
+                <ResourceAccessEditor
+                  resources={adminResources}
+                  value={editingUserResourceAccesses}
+                  onChange={setEditingUserResourceAccesses}
+                  disabled={isUserActionLoading}
+                />
+              </fieldset>
+
+              {userAdminError && (
+                <p className="user-modal-feedback error-text">
+                  {userAdminError}
+                </p>
+              )}
+
+              <div className="resource-modal-actions">
+                <button
+                  className="secondary"
+                  type="button"
+                  disabled={isUserActionLoading}
+                  onClick={cancelEditingUser}
+                >
+                  Отмена
+                </button>
+                <button
+                  type="submit"
+                  disabled={
+                    isUserActionLoading ||
+                    !hasValidUserAccessPolicies(editingUserResourceAccesses)
+                  }
+                >
+                  {isUserActionLoading ? "Выполняется…" : "Сохранить права"}
+                </button>
+              </div>
+            </form>
+          </section>
+        </div>
+      )}
+
       {accessDetailsUser && (
         <div className="modal-backdrop" role="presentation">
           <section
@@ -1868,130 +3302,24 @@ function App() {
               <p className="eyebrow">Только для администратора</p>
               <h2>Каталог ресурсов</h2>
             </div>
-            <button
-              className="secondary"
-              type="button"
-              onClick={refreshAdminResources}
-              disabled={isResourceActionLoading}
-            >
-              Обновить
-            </button>
+            <div className="catalog-heading-actions">
+              <button
+                type="button"
+                onClick={openResourceModal}
+                disabled={isResourceActionLoading}
+              >
+                Добавить ресурс
+              </button>
+              <button
+                className="secondary"
+                type="button"
+                onClick={refreshAdminResources}
+                disabled={isResourceActionLoading}
+              >
+                Обновить
+              </button>
+            </div>
           </div>
-
-          <p className="admin-description">
-            Добавьте ресурс и выберите заранее зарегистрированную служебную
-            учётную запись. Значения секретов и их расположение недоступны в
-            консоли управления.
-          </p>
-
-          <form className="resource-form" onSubmit={createResource}>
-            <label>
-              Код
-              <input
-                type="text"
-                value={newResourceCode}
-                onChange={(event) => setNewResourceCode(event.target.value)}
-                pattern="[a-z0-9][a-z0-9._-]+"
-                minLength={2}
-                maxLength={128}
-                placeholder="reports"
-                required
-              />
-            </label>
-            <label>
-              Название
-              <input
-                type="text"
-                value={newResourceName}
-                onChange={(event) => setNewResourceName(event.target.value)}
-                minLength={2}
-                maxLength={255}
-                placeholder="Сервис отчётов"
-                required
-              />
-            </label>
-            <label>
-              Служебная учётная запись
-              <select
-                value={newResourceCredentialReferenceId}
-                onChange={(event) =>
-                  setNewResourceCredentialReferenceId(event.target.value)
-                }
-                required
-              >
-                <option value="">Выберите учётную запись</option>
-                {credentialReferences.map((reference) => (
-                  <option key={reference.id} value={reference.id}>
-                    {reference.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              Тип коннектора
-              <select
-                value={newResourceConnectorType}
-                onChange={(event) =>
-                  setNewResourceConnectorType(event.target.value)
-                }
-              >
-                <option value="http_basic">HTTP Basic</option>
-                <option value="demo_cookie_proxy">Demo Cookie Proxy</option>
-                <option value="grafana_basic_proxy">Grafana Basic Proxy</option>
-                <option value="postgres_broker">PostgreSQL Broker</option>
-              </select>
-            </label>
-            <label>
-              URL ресурса
-              <input
-                type="url"
-                value={newResourceTargetUrl}
-                onChange={(event) =>
-                  setNewResourceTargetUrl(event.target.value)
-                }
-                maxLength={2000}
-                placeholder="https://192.168.56.11:8443/app/"
-                required
-              />
-            </label>
-            <label>
-              TTL сессии, сек.
-              <input
-                type="number"
-                value={newResourceSessionTtl}
-                onChange={(event) =>
-                  setNewResourceSessionTtl(Number(event.target.value))
-                }
-                min={60}
-                max={3600}
-                required
-              />
-            </label>
-            <label className="resource-description-field">
-              Описание
-              <input
-                type="text"
-                value={newResourceDescription}
-                onChange={(event) =>
-                  setNewResourceDescription(event.target.value)
-                }
-                maxLength={2000}
-                placeholder="Назначение ресурса"
-              />
-            </label>
-            <button
-              type="submit"
-              disabled={
-                isResourceActionLoading ||
-                !newResourceCode ||
-                !newResourceName ||
-                !newResourceCredentialReferenceId ||
-                !newResourceTargetUrl
-              }
-            >
-              {isResourceActionLoading ? "Выполняется…" : "Добавить ресурс"}
-            </button>
-          </form>
 
           {resourceAdminError && (
             <p className="certificate-feedback error-text">
@@ -2013,6 +3341,7 @@ function App() {
                   <th>Учётные данные</th>
                   <th>Целевой URL</th>
                   <th>Статус</th>
+                  <th>Режим доступа</th>
                   <th>Ротация</th>
                   <th>Действие</th>
                 </tr>
@@ -2024,82 +3353,323 @@ function App() {
                   );
 
                   return (
-                  <tr key={item.code}>
-                    <td>
-                      <code className="serial-number">{item.code}</code>
-                    </td>
-                    <td>{item.name}</td>
-                    <td>{item.credentialReference.label}</td>
-                    <td>
-                      <code className="serial-number">
-                        {item.targetUrl ?? "не настроен"}
-                      </code>
-                    </td>
-                    <td>
-                      <span
-                        className={`result-tag ${
-                          item.active ? "result-SUCCESS" : "result-DENY"
-                        }`}
-                      >
-                        {item.active ? "ACTIVE" : "DISABLED"}
-                      </span>
-                    </td>
-                    <td>
-                      <span
-                        className={`result-tag ${
-                          rotation?.status === "SUCCEEDED"
-                            ? "result-SUCCESS"
-                            : rotation?.status === "FAILED" ||
-                                rotation?.status === "RECOVERY_REQUIRED"
-                              ? "result-DENY"
-                              : ""
-                        }`}
-                      >
-                        {credentialRotationStatusLabel(rotation?.status)}
-                      </span>
-                    </td>
-                    <td>
-                      <div className="table-action-group">
-                        <button
-                          className="secondary table-action"
-                          type="button"
-                          disabled={isResourceActionLoading || Boolean(rotatingResourceCode)}
-                          onClick={() =>
-                            void setResourceActive(item.code, !item.active)
-                          }
+                    <tr key={item.code}>
+                      <td>
+                        <code className="serial-number">{item.code}</code>
+                      </td>
+                      <td>
+                        <span>{item.name}</span>
+                      </td>
+                      <td>{item.credentialReference.label}</td>
+                      <td>
+                        <code className="serial-number">
+                          {item.targetUrl ?? "не настроен"}
+                        </code>
+                      </td>
+                      <td>
+                        <span
+                          className={`result-tag ${
+                            item.active ? "result-SUCCESS" : "result-DENY"
+                          }`}
                         >
-                          {item.active ? "Отключить" : "Включить"}
-                        </button>
-                        <button
-                          data-testid={`rotate-${item.code}`}
-                          className="secondary table-action"
-                          type="button"
-                          disabled={
-                            Boolean(rotatingResourceCode) ||
-                            !rotation?.supported ||
-                            !rotation?.configured ||
-                            rotation?.status === "RUNNING"
-                          }
-                          onClick={() => void rotateResourceCredential(item.code)}
+                          {item.active ? "ACTIVE" : "DISABLED"}
+                        </span>
+                      </td>
+                      <td>
+                        <div className="table-action-group">
+                          <button
+                            className="secondary table-action"
+                            type="button"
+                            disabled={isResourceActionLoading}
+                            onClick={() =>
+                              void setResourcePamMode(item, {
+                                approvalRequired: !item.approvalRequired,
+                              })
+                            }
+                          >
+                            {item.approvalRequired
+                              ? "Согласование: включено"
+                              : "Согласование: выключено"}
+                          </button>
+                          {item.connectorType === "postgres_broker" && (
+                            <button
+                              className="secondary table-action"
+                              type="button"
+                              disabled={isResourceActionLoading}
+                              onClick={() =>
+                                void setResourcePamMode(item, {
+                                  dynamicAccounts: !item.dynamicAccounts,
+                                })
+                              }
+                            >
+                              {item.dynamicAccounts
+                                ? "JIT включён"
+                                : "JIT выключен"}
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                      <td>
+                        <span
+                          className={`result-tag ${
+                            rotation?.status === "SUCCEEDED"
+                              ? "result-SUCCESS"
+                              : rotation?.status === "FAILED" ||
+                                  rotation?.status === "RECOVERY_REQUIRED" ||
+                                  rotation?.status === "MANUAL_RECOVERY_REQUIRED"
+                                ? "result-DENY"
+                                : ""
+                          }`}
                         >
-                          {rotatingResourceCode === item.code
-                            ? "Ротация…"
-                            : "Сменить пароль"}
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
+                          {credentialRotationStatusLabel(rotation?.status)}
+                        </span>
+                      </td>
+                      <td>
+                        <div className="table-action-group">
+                          <button
+                            className="secondary table-action"
+                            type="button"
+                            disabled={
+                              isResourceActionLoading ||
+                              Boolean(rotatingResourceCode)
+                            }
+                            onClick={() =>
+                              void setResourceActive(item.code, !item.active)
+                            }
+                          >
+                            {item.active ? "Отключить" : "Включить"}
+                          </button>
+                          <button
+                            data-testid={`rotate-${item.code}`}
+                            className="secondary table-action"
+                            type="button"
+                            disabled={
+                              Boolean(rotatingResourceCode) ||
+                              !rotation?.supported ||
+                              !rotation?.configured ||
+                              rotation?.status === "RUNNING" ||
+                              rotation?.status === "RECOVERY_REQUIRED" ||
+                              rotation?.status === "MANUAL_RECOVERY_REQUIRED"
+                            }
+                            onClick={() =>
+                              void rotateResourceCredential(item.code)
+                            }
+                            title={
+                              rotation?.supported && !rotation.automatic
+                                ? "Только ручная ротация с подтверждением"
+                                : rotation?.automatic
+                                  ? "Поддерживается ручная и автоматическая ротация"
+                                  : "Ротация не поддерживается"
+                            }
+                          >
+                            {rotatingResourceCode === item.code
+                              ? "Ротация…"
+                              : "Сменить пароль"}
+                          </button>
+                          {(rotation?.status === "RECOVERY_REQUIRED" ||
+                            rotation?.status === "MANUAL_RECOVERY_REQUIRED") && (
+                            <button
+                              data-testid={`recover-${item.code}`}
+                              className="secondary table-action"
+                              type="button"
+                              disabled={Boolean(rotatingResourceCode)}
+                              onClick={() => void retryRotationRecovery(rotation)}
+                            >
+                              {rotatingResourceCode === item.code
+                                ? "Восстановление…"
+                                : "Повторить восстановление"}
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
                   );
                 })}
                 {adminResources.length === 0 && (
                   <tr>
-                    <td colSpan={7}>Каталог ресурсов пуст.</td>
+                    <td colSpan={8}>Каталог ресурсов пуст.</td>
                   </tr>
                 )}
               </tbody>
             </table>
           </div>
         </section>
+      )}
+
+      {isAdminConsole && identity?.canManageSystem && isResourceModalOpen && (
+        <div
+          className="modal-backdrop"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) {
+              closeResourceModal();
+            }
+          }}
+        >
+          <section
+            className="resource-create-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="resource-create-title"
+          >
+            <div className="access-details-heading">
+              <div>
+                <p className="eyebrow">Каталог ресурсов</p>
+                <h2 id="resource-create-title">Добавить ресурс</h2>
+              </div>
+              <button
+                className="secondary modal-close"
+                type="button"
+                onClick={closeResourceModal}
+                disabled={isResourceActionLoading}
+              >
+                Закрыть
+              </button>
+            </div>
+
+            <form className="resource-modal-form" onSubmit={createResource}>
+              <label>
+                Код
+                <input
+                  autoFocus
+                  type="text"
+                  value={newResourceCode}
+                  onChange={(event) => setNewResourceCode(event.target.value)}
+                  pattern="[a-z0-9][a-z0-9._-]+"
+                  minLength={2}
+                  maxLength={128}
+                  placeholder="reports"
+                  required
+                />
+              </label>
+              <label>
+                Название
+                <input
+                  type="text"
+                  value={newResourceName}
+                  onChange={(event) => setNewResourceName(event.target.value)}
+                  minLength={2}
+                  maxLength={255}
+                  placeholder="Сервис отчётов"
+                  required
+                />
+              </label>
+              <label className="resource-modal-wide-field">
+                URL ресурса
+                <input
+                  type="text"
+                  inputMode="url"
+                  value={newResourceTargetUrl}
+                  onChange={(event) =>
+                    changeNewResourceTargetUrl(event.target.value)
+                  }
+                  maxLength={2000}
+                  placeholder="https://192.168.56.11:8443/app/"
+                  required
+                />
+                <span className="field-status" aria-live="polite">
+                  {isTargetAnalysisLoading
+                    ? "Определение способа подключения…"
+                    : targetAnalysisLabel
+                      ? `Определено: ${targetAnalysisLabel}`
+                      : "Введите URL для определения способа подключения"}
+                </span>
+              </label>
+              <label>
+                Учётная запись
+                <ScrollableSelect
+                  value={newResourceCredentialReferenceId}
+                  options={credentialReferences.map((reference) => ({
+                    value: reference.id,
+                    label: reference.label,
+                  }))}
+                  placeholder={
+                    isTargetAnalysisLoading
+                      ? "Поиск учётных записей…"
+                      : "Выберите учётную запись"
+                  }
+                  ariaLabel="Учётная запись ресурса"
+                  onChange={setNewResourceCredentialReferenceId}
+                  disabled={
+                    isTargetAnalysisLoading || credentialReferences.length === 0
+                  }
+                />
+              </label>
+              <label>
+                TTL сессии, сек.
+                <input
+                  type="number"
+                  min={60}
+                  max={3600}
+                  value={newResourceSessionTtl}
+                  onChange={(event) =>
+                    setNewResourceSessionTtl(Number(event.target.value))
+                  }
+                  disabled={isResourceActionLoading}
+                  required
+                />
+              </label>
+
+              <label className="resource-modal-checkbox">
+                <input
+                  type="checkbox"
+                  checked={newResourceApprovalRequired}
+                  onChange={(event) =>
+                    setNewResourceApprovalRequired(event.target.checked)
+                  }
+                />
+                Требуется согласование администратора
+              </label>
+
+              {newResourceConnectorType === "postgres_broker" && (
+                <label className="resource-modal-checkbox">
+                  <input
+                    type="checkbox"
+                    checked={newResourceDynamicAccounts}
+                    onChange={(event) =>
+                      setNewResourceDynamicAccounts(event.target.checked)
+                    }
+                  />
+                  Создавать индивидуальную учётную запись на время сессии
+                </label>
+              )}
+
+              {targetAnalysisError && (
+                <p
+                  className="resource-modal-error error-text"
+                  aria-live="polite"
+                >
+                  {targetAnalysisError}
+                </p>
+              )}
+
+              <div className="resource-modal-actions">
+                <button
+                  className="secondary"
+                  type="button"
+                  onClick={closeResourceModal}
+                  disabled={isResourceActionLoading}
+                >
+                  Отмена
+                </button>
+                <button
+                  type="submit"
+                  disabled={
+                    isResourceActionLoading ||
+                    isTargetAnalysisLoading ||
+                    !newResourceCode ||
+                    !newResourceName ||
+                    !newResourceCredentialReferenceId ||
+                    !newResourceConnectorType ||
+                    !newResourceTargetUrl
+                  }
+                >
+                  {isResourceActionLoading ? "Выполняется…" : "Добавить"}
+                </button>
+              </div>
+            </form>
+          </section>
+        </div>
       )}
 
       {isAdminConsole && identity?.canManageSystem && (
@@ -2429,11 +3999,14 @@ function App() {
                       </span>
                     </td>
                     <td>{log.objectName ?? "—"}</td>
+                    <td title={log.sessionId ?? undefined}>
+                      {log.sessionId ? log.sessionId.slice(0, 8) : "—"}
+                    </td>
                   </tr>
                 ))}
                 {auditLogs.length === 0 && (
                   <tr>
-                    <td colSpan={5}>Событий пока нет.</td>
+                    <td colSpan={6}>Событий пока нет.</td>
                   </tr>
                 )}
               </tbody>

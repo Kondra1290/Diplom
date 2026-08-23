@@ -5,7 +5,9 @@ import { DataSource } from 'typeorm';
 
 import { AuditService } from '../audit/audit.service';
 import { AccessSessionService } from '../access/access-session.service';
+import { TargetMtlsHttpService } from '../access/target-mtls-http.service';
 import { CredentialReference } from '../resources/credential-reference.entity';
+import { ManagedAccountDependency } from '../resources/managed-account-dependency.entity';
 import { ResourceAdministrationService } from './resource-administration.service';
 import { CredentialRotationJob } from './credential-rotation.entity';
 
@@ -24,22 +26,32 @@ describe('ResourceAdministrationService', () => {
   const rotationRepository = {
     findOneBy: jest.fn(),
   };
+  const dependencyRepository = {
+    find: jest.fn(),
+    delete: jest.fn(),
+    save: jest.fn(),
+    create: jest.fn((value: object) => value),
+  };
   const entityManager = {
     getRepository: jest.fn((entity: unknown) =>
       entity === CredentialReference
         ? credentialRepository
-        : entity === CredentialRotationJob
-          ? rotationRepository
-          : repository,
+        : entity === ManagedAccountDependency
+          ? dependencyRepository
+          : entity === CredentialRotationJob
+            ? rotationRepository
+            : repository,
     ),
   };
   const dataSource = {
     getRepository: jest.fn((entity: unknown) =>
       entity === CredentialReference
         ? credentialRepository
-        : entity === CredentialRotationJob
-          ? rotationRepository
-          : repository,
+        : entity === ManagedAccountDependency
+          ? dependencyRepository
+          : entity === CredentialRotationJob
+            ? rotationRepository
+            : repository,
     ),
     transaction: jest.fn(
       (operation: (manager: typeof entityManager) => unknown) =>
@@ -52,19 +64,38 @@ describe('ResourceAdministrationService', () => {
   const accessSessionService = {
     closeResourceSessions: jest.fn(),
   };
+  const targetMtlsHttpService = {
+    request: jest.fn(),
+  };
   let service: ResourceAdministrationService;
 
   beforeEach(async () => {
     jest.clearAllMocks();
+    targetMtlsHttpService.request.mockReset();
     accessSessionService.closeResourceSessions.mockResolvedValue(0);
     rotationRepository.findOneBy.mockResolvedValue(null);
-    credentialRepository.findOneBy.mockResolvedValue({
+    const credentialReference = {
       id: credentialReferenceId,
       label: 'Reports account',
       vaultMount: 'secret',
       vaultPath: 'resources/reports',
+      connectorType: 'http_basic',
+      targetUrl: 'https://192.168.56.11:8443/reports/',
       active: true,
-    });
+      accountType: 'SERVICE_SIMPLE',
+      dependencyMode: 'NONE',
+      rotationEnabled: true,
+      rotationIntervalSeconds: 86400,
+      lastRotationAt: null,
+      nextRotationAt: null,
+      lastVerifiedAt: null,
+      verificationStatus: 'UNKNOWN',
+      verificationError: null,
+    };
+    credentialRepository.findOneBy.mockResolvedValue(credentialReference);
+    credentialRepository.find.mockResolvedValue([credentialReference]);
+    dependencyRepository.find.mockResolvedValue([]);
+    repository.find.mockResolvedValue([]);
 
     const module = await Test.createTestingModule({
       providers: [
@@ -80,6 +111,10 @@ describe('ResourceAdministrationService', () => {
         {
           provide: AccessSessionService,
           useValue: accessSessionService,
+        },
+        {
+          provide: TargetMtlsHttpService,
+          useValue: targetMtlsHttpService,
         },
         {
           provide: ConfigService,
@@ -152,6 +187,8 @@ describe('ResourceAdministrationService', () => {
         label: 'Reports account',
         vaultMount: 'secret',
         vaultPath: 'resources/private-path',
+        connectorType: 'http_basic',
+        targetUrl: 'https://192.168.56.11:8443/reports/',
         active: true,
       },
     ]);
@@ -159,6 +196,39 @@ describe('ResourceAdministrationService', () => {
     await expect(service.listCredentialReferences()).resolves.toEqual([
       { id: credentialReferenceId, label: 'Reports account' },
     ]);
+  });
+
+  it('detects a connector and exposes only accounts registered for the URL', async () => {
+    await expect(
+      service.analyzeTarget('https://192.168.56.11:8443/reports'),
+    ).resolves.toEqual({
+      targetUrl: 'https://192.168.56.11:8443/reports/',
+      connectorType: 'http_basic',
+      connectorLabel: 'HTTP Basic',
+      credentialReferences: [
+        { id: credentialReferenceId, label: 'Reports account' },
+      ],
+    });
+    expect(targetMtlsHttpService.request).not.toHaveBeenCalled();
+  });
+
+  it('detects Grafana from its mTLS health endpoint when no profile exists yet', async () => {
+    credentialRepository.find.mockResolvedValue([]);
+    targetMtlsHttpService.request
+      .mockRejectedValueOnce(new Error('manifest is absent'))
+      .mockRejectedValueOnce(new Error('global manifest is absent'))
+      .mockResolvedValueOnce({
+        data: { database: 'ok', version: '12.0.0' },
+      });
+
+    await expect(
+      service.analyzeTarget('https://192.168.56.11:8443/grafana/'),
+    ).resolves.toMatchObject({
+      connectorType: 'grafana_basic_proxy',
+      connectorLabel: 'Grafana',
+      credentialReferences: [],
+    });
+    expect(targetMtlsHttpService.request).toHaveBeenCalledTimes(3);
   });
 
   it('rejects a duplicate resource code', async () => {
@@ -222,6 +292,53 @@ describe('ResourceAdministrationService', () => {
         },
       ),
     ).resolves.toMatchObject({ code: 'grafana', active: false });
+
+    expect(accessSessionService.closeResourceSessions).toHaveBeenCalledWith(
+      'grafana',
+    );
+  });
+
+  it('closes active sessions when access conditions change', async () => {
+    repository.findOneBy.mockResolvedValue({
+      code: 'grafana',
+      name: 'Grafana',
+      description: null,
+      credentialReferenceId,
+      allowedAction: 'open_session',
+      connectorType: 'grafana_basic_proxy',
+      targetUrl: 'https://192.168.56.11:8443/grafana/',
+      sessionTtlSeconds: 300,
+      active: true,
+      accessAllowedCidrs: ['192.168.56.0/24'],
+      accessTimezone: 'Europe/Moscow',
+      accessStartHour: 8,
+      accessEndHour: 23,
+      accessAllowedWeekdays: ['Monday', 'Tuesday'],
+      createdAt: new Date('2026-08-01T12:00:00Z'),
+      updatedAt: new Date('2026-08-01T12:00:00Z'),
+    });
+    repository.save.mockImplementation((value: Record<string, unknown>) =>
+      Promise.resolve(value),
+    );
+
+    await service.update(
+      'grafana',
+      {
+        accessAllowedCidrs: ['127.0.0.0/8'],
+        accessStartHour: 9,
+        accessEndHour: 18,
+        accessAllowedWeekdays: ['Monday', 'Tuesday', 'Wednesday'],
+      },
+      {
+        actor: {
+          username: 'admin1',
+          displayName: 'Admin User',
+          role: 'user',
+          groups: ['admins'],
+          canManageSystem: true,
+        },
+      },
+    );
 
     expect(accessSessionService.closeResourceSessions).toHaveBeenCalledWith(
       'grafana',

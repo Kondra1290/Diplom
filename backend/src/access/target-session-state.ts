@@ -26,6 +26,7 @@ export interface PostgresSessionState {
   client: Client;
   databaseRole: string;
   accessMode: 'read_only' | 'read_write';
+  jitLeaseId?: string;
 }
 
 export type TargetSessionState =

@@ -21,3 +21,15 @@ path "secret/data/postgres-demo/petrov" {
 path "secret/data/postgres-demo/ivanov" {
   capabilities = ["read"]
 }
+
+path "secret/data/resources/706fcaf8-7faa-426d-aa74-f39c8720084f" {
+  capabilities = ["read"]
+}
+
+path "secret/data/resources/efc0b987-d737-470c-82c0-0252509194bd" {
+  capabilities = ["read"]
+}
+
+path "transit/sign/pam-audit-checkpoint" {
+  capabilities = ["update"]
+}

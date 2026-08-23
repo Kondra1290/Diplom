@@ -10,6 +10,7 @@ import {
 import { Resource } from '../resources/resource.entity';
 import { AccessRequestService } from './access-request.service';
 import { DemoResourceConnectorService } from './demo-resource-connector.service';
+import { PostgresJitAccountService } from './postgres-jit-account.service';
 import {
   disposeTargetSessionState,
   TargetSessionState,
@@ -41,6 +42,7 @@ export class AccessSessionService implements OnModuleDestroy {
   constructor(
     private readonly accessRequestService: AccessRequestService,
     private readonly demoResourceConnectorService: DemoResourceConnectorService,
+    private readonly postgresJitAccountService: PostgresJitAccountService,
   ) {
     this.cleanupTimer = setInterval(() => {
       void this.expireSessions();
@@ -114,6 +116,23 @@ export class AccessSessionService implements OnModuleDestroy {
     return this.getOwned(session.id, owner);
   }
 
+  async getOwnedForConnector(
+    owner: string,
+    connectorType: string,
+  ): Promise<ActiveAccessSession> {
+    const session = [...this.sessions.values()].find(
+      (candidate) =>
+        candidate.owner === owner &&
+        candidate.resource.connectorType === connectorType,
+    );
+
+    if (!session) {
+      throw new NotFoundException('Сессия доступа к ресурсу не найдена');
+    }
+
+    return this.getOwned(session.id, owner);
+  }
+
   async closeOwnedResourceSessions(
     owner: string,
     resourceCode: string,
@@ -121,6 +140,21 @@ export class AccessSessionService implements OnModuleDestroy {
     const sessions = [...this.sessions.values()].filter(
       (candidate) =>
         candidate.owner === owner && candidate.resource.code === resourceCode,
+    );
+
+    for (const session of sessions) {
+      await this.finalize(session, 'SESSION_CLOSED');
+    }
+  }
+
+  async closeOwnedConnectorSessions(
+    owner: string,
+    connectorType: string,
+  ): Promise<void> {
+    const sessions = [...this.sessions.values()].filter(
+      (candidate) =>
+        candidate.owner === owner &&
+        candidate.resource.connectorType === connectorType,
     );
 
     for (const session of sessions) {
@@ -265,7 +299,22 @@ export class AccessSessionService implements OnModuleDestroy {
         }`,
       );
     } finally {
+      const jitLeaseId =
+        session.targetSession.kind === 'postgres-client'
+          ? session.targetSession.jitLeaseId
+          : undefined;
       await disposeTargetSessionState(session.targetSession);
+      if (jitLeaseId) {
+        try {
+          await this.postgresJitAccountService.revoke(jitLeaseId);
+        } catch (error: unknown) {
+          this.logger.error(
+            `Could not revoke dynamic target account: ${
+              error instanceof Error ? error.message : String(error)
+            }`,
+          );
+        }
+      }
       await this.accessRequestService.finalizeActiveSession(
         session.correlationId,
         eventType,

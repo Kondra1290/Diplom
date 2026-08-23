@@ -1,0 +1,56 @@
+@startuml
+title Размещение сервисов демонстрационного стенда
+
+skinparam shadowing false
+skinparam linetype ortho
+
+node "Рабочее место пользователя" as Workstation {
+  artifact "Браузер" as Browser
+  artifact "Клиентский сертификат" as ClientCert
+}
+
+node "Windows host" as Windows {
+  component "Frontend\nHTTPS :5173" as Frontend
+  component "Backend\nmTLS :3000" as Backend
+  component "OPA\nloopback :8181" as OPA
+  component "Vault\nHTTPS :8300" as Vault
+  database "PostgreSQL :5432\npassword_manager" as MainDB
+  database "PostgreSQL :5432\nprotected_resource_demo" as DemoDB
+}
+
+node "Ubuntu Server\n192.168.56.12" as UbuntuServer {
+  component "OpenLDAP\nLDAPS :636" as LDAP
+}
+
+node "Ubuntu Desktop\n192.168.56.11" as UbuntuDesktop {
+  component "Nginx gateway\nmTLS :8443" as Nginx
+  component "Grafana\nвнутренний :3000" as Grafana
+  component "Demo resource\nвнутренний :8080" as Demo
+}
+
+ClientCert -- Browser
+Browser --> Frontend : HTTPS
+Browser --> Backend : HTTPS + клиентский сертификат
+Frontend --> Backend : API
+
+Backend --> OPA : loopback HTTP
+Backend --> Vault : HTTPS + AppRole
+Backend --> MainDB : локальное подключение
+Backend --> DemoDB : брокерское подключение
+Backend --> LDAP : LDAPS
+Backend --> Nginx : mTLS
+Nginx --> Grafana : только внутренний маршрут
+Nginx --> Demo : только внутренний маршрут
+
+note bottom of UbuntuServer
+  Пользователи, группы и
+  ограниченная запись pm-ldap-manager
+end note
+
+note bottom of UbuntuDesktop
+  Целевые web-ресурсы нельзя
+  штатно открывать через внутренние порты
+end note
+
+@enduml
+

@@ -114,6 +114,51 @@ describe('AccessSessionService', () => {
     await service.onModuleDestroy();
   });
 
+  it('keeps only one Grafana connector session per certificate owner', async () => {
+    const service = new AccessSessionService(
+      accessRequestService as unknown as AccessRequestService,
+      demoResourceConnectorService as unknown as DemoResourceConnectorService,
+    );
+    const ordinaryCookie = Buffer.from('grafana_session=ordinary');
+    const adminCookie = Buffer.from('grafana_session=admin');
+
+    service.create(
+      '6:petrov:AA11',
+      'ordinary-correlation',
+      {
+        code: 'grafana',
+        connectorType: 'grafana_basic_proxy',
+        sessionTtlSeconds: 300,
+      } as Resource,
+      { kind: 'grafana-cookie', cookie: ordinaryCookie },
+    );
+
+    await service.closeOwnedConnectorSessions(
+      '6:petrov:AA11',
+      'grafana_basic_proxy',
+    );
+
+    const adminSummary = service.create(
+      '6:petrov:AA11',
+      'admin-correlation',
+      {
+        code: 'grafana-admin-test',
+        connectorType: 'grafana_basic_proxy',
+        sessionTtlSeconds: 300,
+      } as Resource,
+      { kind: 'grafana-cookie', cookie: adminCookie },
+    );
+    const active = await service.getOwnedForConnector(
+      '6:petrov:AA11',
+      'grafana_basic_proxy',
+    );
+
+    expect(active.id).toBe(adminSummary.sessionId);
+    expect(active.resource.code).toBe('grafana-admin-test');
+    expect(ordinaryCookie.every((value) => value === 0)).toBe(true);
+    await service.onModuleDestroy();
+  });
+
   it('lists only sessions owned by the requesting certificate', async () => {
     const service = new AccessSessionService(
       accessRequestService as unknown as AccessRequestService,

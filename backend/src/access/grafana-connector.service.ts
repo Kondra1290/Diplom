@@ -8,6 +8,7 @@ import {
 import { AxiosResponse } from 'axios';
 
 import { Resource } from '../resources/resource.entity';
+import { CONNECTOR_CONTRACTS } from './resource-connector-contract';
 import { SensitiveCredential } from './sensitive-credential';
 import { GrafanaCookieSessionState } from './target-session-state';
 import { TargetMtlsHttpService } from './target-mtls-http.service';
@@ -161,6 +162,14 @@ export class GrafanaConnectorService {
     verification.cookie.fill(0);
   }
 
+  async verifyCredential(
+    resource: Resource,
+    credential: SensitiveCredential,
+  ): Promise<void> {
+    const verification = await this.createSession(resource, credential);
+    verification.cookie.fill(0);
+  }
+
   async proxy(
     resource: Resource,
     session: GrafanaCookieSessionState,
@@ -180,6 +189,14 @@ export class GrafanaConnectorService {
     cookie: string,
     request: GrafanaProxyRequest,
   ): Promise<GrafanaProxyResponse> {
+    const method = request.method.toUpperCase();
+
+    if (
+      !CONNECTOR_CONTRACTS.grafana_basic_proxy.allowedMethods.includes(method)
+    ) {
+      throw new BadGatewayException('Grafana method is not allowed');
+    }
+
     const targetUrl = this.createTargetUrl(
       resource,
       request.path,
@@ -192,7 +209,7 @@ export class GrafanaConnectorService {
       const response = await this.targetHttpService.request<ArrayBuffer>(
         targetUrl,
         {
-          method: request.method.toUpperCase(),
+          method,
           headers: {
             Cookie: cookie,
             Accept:
@@ -243,10 +260,14 @@ export class GrafanaConnectorService {
       }
 
       if (location) {
-        headers.Location = this.rewriteLocation(
+        const rewrittenLocation = this.rewriteLocation(
           location,
           new URL(resource.targetUrl ?? ''),
         );
+
+        if (rewrittenLocation) {
+          headers.Location = rewrittenLocation;
+        }
       }
 
       return {
@@ -320,9 +341,31 @@ export class GrafanaConnectorService {
       /\/{2,}/g,
       '/',
     );
-    baseUrl.search = query ? `?${query.replace(/^\?/, '')}` : '';
+    baseUrl.search = this.safeQuery(query);
 
     return baseUrl;
+  }
+
+  private safeQuery(query: string): string {
+    const normalized = query.replace(/^\?/, '');
+
+    if (normalized.length === 0) {
+      return '';
+    }
+
+    if (normalized.length > 4096 || this.hasControlCharacters(normalized)) {
+      throw new ServiceUnavailableException('Grafana query is unsafe');
+    }
+
+    return `?${normalized}`;
+  }
+
+  private hasControlCharacters(value: string): boolean {
+    return [...value].some((character) => {
+      const code = character.charCodeAt(0);
+
+      return code <= 31 || code === 127;
+    });
   }
 
   private extractSessionCookie(response: AxiosResponse<ArrayBuffer>): string {
@@ -381,7 +424,7 @@ export class GrafanaConnectorService {
       : undefined;
   }
 
-  private rewriteLocation(location: string, target: URL): string {
+  private rewriteLocation(location: string, target: URL): string | undefined {
     if (location.startsWith('/grafana')) {
       return location;
     }
@@ -400,6 +443,6 @@ export class GrafanaConnectorService {
       return location;
     }
 
-    return location;
+    return undefined;
   }
 }

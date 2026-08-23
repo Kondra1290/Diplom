@@ -10,6 +10,7 @@ describe('ResourceController', () => {
   let controller: ResourceController;
   const resourceService = {
     listActive: jest.fn(),
+    listUserAccessPolicies: jest.fn(),
   };
   const ldapService = {
     findIdentity: jest.fn(),
@@ -20,6 +21,7 @@ describe('ResourceController', () => {
 
   beforeEach(async () => {
     jest.clearAllMocks();
+    resourceService.listUserAccessPolicies.mockResolvedValue(new Map());
 
     const module: TestingModule = await Test.createTestingModule({
       controllers: [ResourceController],

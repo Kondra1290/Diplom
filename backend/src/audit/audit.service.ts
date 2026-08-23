@@ -58,7 +58,20 @@ export type AuditEventTypeCode =
   | 'ACCESS_REQUEST_RECOVERED'
   | 'CREDENTIAL_ROTATION_STARTED'
   | 'CREDENTIAL_ROTATION_SUCCEEDED'
-  | 'CREDENTIAL_ROTATION_FAILED';
+  | 'CREDENTIAL_ROTATION_FAILED'
+  | 'CREDENTIAL_ROTATION_RECOVERED'
+  | 'TARGET_RESOURCE_READ'
+  | 'TARGET_RESOURCE_CHANGED'
+  | 'ACCESS_APPROVAL_REQUESTED'
+  | 'ACCESS_APPROVAL_APPROVED'
+  | 'ACCESS_APPROVAL_REJECTED'
+  | 'ACCESS_APPROVAL_CONSUMED'
+  | 'ACCESS_APPROVAL_EXPIRED'
+  | 'JIT_ACCOUNT_CREATED'
+  | 'JIT_ACCOUNT_REVOKED'
+  | 'MANAGED_ACCOUNT_LIFECYCLE_UPDATED'
+  | 'MANAGED_ACCOUNT_VERIFIED'
+  | 'MANAGED_ACCOUNT_OUT_OF_SYNC';
 
 export type AuditResultCode = 'SUCCESS' | 'ALLOW' | 'DENY' | 'ERROR';
 export type AuditSeverityCode = 'INFO' | 'WARN' | 'ERROR';
@@ -80,13 +93,19 @@ export type AuditActionCode =
   | 'delete_ldap_user'
   | 'update_ldap_user_access'
   | 'recover_request'
-  | 'rotate_credential';
+  | 'rotate_credential'
+  | 'use_resource_session'
+  | 'approve_access'
+  | 'manage_jit_account'
+  | 'update_managed_account_lifecycle'
+  | 'verify_managed_account';
 
 export type AuditObjectTypeCode =
-  'SECRET_RESOURCE' | 'CLIENT_CERTIFICATE' | 'LDAP_USER';
+  'SECRET_RESOURCE' | 'CLIENT_CERTIFICATE' | 'LDAP_USER' | 'TARGET_RESOURCE';
 
 export interface AuditEventInput {
   correlationId: string;
+  sessionId?: string;
   eventTypeCode: AuditEventTypeCode;
   resultCode: AuditResultCode;
   severityCode: AuditSeverityCode;
@@ -113,6 +132,7 @@ export interface AuditLogSummary {
   id: string;
   createdAt: Date;
   correlationId: string;
+  sessionId: string | null;
   eventType: string;
   result: string;
   severity: string;
@@ -159,6 +179,20 @@ const EVENT_TYPES: Record<AuditEventTypeCode, string> = {
   CREDENTIAL_ROTATION_STARTED: 'Начата ротация учётных данных',
   CREDENTIAL_ROTATION_SUCCEEDED: 'Ротация учётных данных завершена',
   CREDENTIAL_ROTATION_FAILED: 'Ошибка ротации учётных данных',
+  CREDENTIAL_ROTATION_RECOVERED: 'Сбой ротации автоматически восстановлен',
+  TARGET_RESOURCE_READ: 'Чтение данных целевого ресурса',
+  TARGET_RESOURCE_CHANGED: 'Изменение данных целевого ресурса',
+  ACCESS_APPROVAL_REQUESTED: 'Запрошено согласование доступа',
+  ACCESS_APPROVAL_APPROVED: 'Доступ согласован',
+  ACCESS_APPROVAL_REJECTED: 'Согласование доступа отклонено',
+  ACCESS_APPROVAL_CONSUMED: 'Согласование использовано',
+  ACCESS_APPROVAL_EXPIRED: 'Срок согласования истёк',
+  JIT_ACCOUNT_CREATED: 'Создана динамическая учётная запись',
+  JIT_ACCOUNT_REVOKED: 'Динамическая учётная запись удалена',
+  MANAGED_ACCOUNT_LIFECYCLE_UPDATED:
+    'Обновлён жизненный цикл управляемой учётной записи',
+  MANAGED_ACCOUNT_VERIFIED: 'Управляемая учётная запись проверена',
+  MANAGED_ACCOUNT_OUT_OF_SYNC: 'Управляемая учётная запись рассинхронизирована',
 };
 
 const RESULTS: Record<AuditResultCode, string> = {
@@ -193,6 +227,12 @@ const ACTIONS: Record<AuditActionCode, string> = {
   update_ldap_user_access: 'Изменение прав доступа пользователя LDAP',
   recover_request: 'Восстановление состояния запроса',
   rotate_credential: 'Ротация учётных данных ресурса',
+  use_resource_session: 'Работа внутри целевого ресурса',
+  approve_access: 'Согласование доступа',
+  manage_jit_account: 'Управление динамической учётной записью',
+  update_managed_account_lifecycle:
+    'Настройка жизненного цикла управляемой учётной записи',
+  verify_managed_account: 'Проверка управляемой учётной записи',
 };
 
 @Injectable()
@@ -243,6 +283,7 @@ export class AuditService implements OnModuleInit {
 
       await repository.save({
         correlationId: input.correlationId,
+        sessionId: input.sessionId ?? null,
         eventType,
         source,
         result,
@@ -317,6 +358,7 @@ export class AuditService implements OnModuleInit {
     const headers = [
       'created_at',
       'correlation_id',
+      'session_id',
       'event_type',
       'result',
       'severity',
@@ -332,6 +374,7 @@ export class AuditService implements OnModuleInit {
       [
         log.createdAt.toISOString(),
         log.correlationId,
+        log.sessionId ?? '',
         log.eventType,
         log.result,
         log.severity,
@@ -355,6 +398,7 @@ export class AuditService implements OnModuleInit {
       id: log.id,
       createdAt: log.createdAt,
       correlationId: log.correlationId,
+      sessionId: log.sessionId,
       eventType: log.eventType.code,
       result: log.result.code,
       severity: log.severity.code,
@@ -388,6 +432,7 @@ export class AuditService implements OnModuleInit {
       SECRET_RESOURCE: 'Ресурс с секретом',
       CLIENT_CERTIFICATE: 'Клиентский сертификат',
       LDAP_USER: 'Пользователь LDAP',
+      TARGET_RESOURCE: 'Целевой ресурс',
     });
   }
 

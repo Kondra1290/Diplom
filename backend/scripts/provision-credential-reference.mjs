@@ -25,20 +25,88 @@ function readOption(name) {
   return process.argv[index + 1];
 }
 
+function readOptions(name) {
+  const values = [];
+
+  for (let index = 0; index < process.argv.length; index += 1) {
+    if (process.argv[index] === name && process.argv[index + 1]) {
+      values.push(process.argv[index + 1]);
+    }
+  }
+
+  return values;
+}
+
 const label = readOption('--label').trim();
-const secretFile = resolve(readOption('--secret-file'));
+const replaceExisting = process.argv.includes('--replace-existing');
+const connectorType = readOption('--connector-type').trim();
+const parsedTargetUrl = new URL(readOption('--target-url'));
+parsedTargetUrl.hash = '';
+
+if (parsedTargetUrl.pathname !== '/') {
+  parsedTargetUrl.pathname = `${parsedTargetUrl.pathname.replace(/\/+$/, '')}/`;
+}
+
+const targetUrl = parsedTargetUrl.toString();
+const secretOptions = readOptions('--secret');
+const legacySecretIndex = process.argv.indexOf('--secret-file');
+const secretInputs =
+  secretOptions.length > 0
+    ? secretOptions
+    : legacySecretIndex >= 0 && process.argv[legacySecretIndex + 1]
+      ? [`root=${process.argv[legacySecretIndex + 1]}`]
+      : [];
+
+if (
+  ![
+    'http_basic',
+    'demo_cookie_proxy',
+    'grafana_basic_proxy',
+    'postgres_broker',
+  ].includes(connectorType)
+) {
+  throw new Error('Unsupported connector type');
+}
+
+if (!['https:', 'postgresql:'].includes(parsedTargetUrl.protocol)) {
+  throw new Error('Target URL must use HTTPS or PostgreSQL');
+}
+
+if (secretInputs.length === 0) {
+  throw new Error('At least one --secret <suffix=file> option is required');
+}
+
+const secrets = secretInputs.map((value) => {
+  const separator = value.indexOf('=');
+
+  if (separator < 1) {
+    throw new Error('Secret mapping must use suffix=file syntax');
+  }
+
+  const suffix = value.slice(0, separator);
+  const secretFile = resolve(value.slice(separator + 1));
+
+  if (
+    suffix !== 'root' &&
+    (!/^[A-Za-z0-9._-]{1,128}$/.test(suffix) || suffix === '..')
+  ) {
+    throw new Error('Secret suffix is invalid');
+  }
+
+  if (!existsSync(secretFile)) {
+    throw new Error(`Temporary credential file was not found for ${suffix}`);
+  }
+
+  return { suffix, secretFile };
+});
 
 if (label.length < 2 || label.length > 255) {
   throw new Error('Credential label must contain between 2 and 255 characters');
 }
 
-if (!existsSync(secretFile)) {
-  throw new Error('Temporary credential file was not found');
-}
-
-const id = randomUUID();
+let id = randomUUID();
 const vaultMount = 'secret';
-const vaultPath = `resources/${id}`;
+let vaultPath = `resources/${id}`;
 const client = new pg.Client({
   host: process.env.PGHOST,
   port: Number(process.env.PGPORT),
@@ -50,36 +118,68 @@ const client = new pg.Client({
 await client.connect();
 
 try {
-  await client.query(
-    'INSERT INTO credential_references (id, label, vault_mount, vault_path, active) VALUES ($1, $2, $3, $4, false)',
-    [id, label, vaultMount, vaultPath],
+  const existingResult = await client.query(
+    'SELECT id, vault_mount, vault_path, connector_type, target_url FROM credential_references WHERE label = $1',
+    [label],
   );
+  const existing = existingResult.rows[0];
+  let inserted = false;
 
-  const configured = spawnSync(
-    process.execPath,
-    [
-      configureResourcePath,
-      '--mount',
-      vaultMount,
-      '--path',
-      vaultPath,
-      '--secret-file',
-      secretFile,
-    ],
-    {
-      cwd: projectRoot,
-      encoding: 'utf8',
-      env: process.env,
-      windowsHide: true,
-    },
-  );
+  if (existing) {
+    if (!replaceExisting) {
+      throw new Error('A credential reference with this label already exists');
+    }
 
-  if (configured.status !== 0) {
-    await client.query('DELETE FROM credential_references WHERE id = $1', [id]);
-    throw new Error(
-      configured.stderr?.trim() ||
-        'Vault rejected the credential provisioning operation',
+    if (
+      existing.vault_mount !== vaultMount ||
+      existing.connector_type !== connectorType ||
+      new URL(existing.target_url).toString() !== targetUrl
+    ) {
+      throw new Error(
+        'The existing credential reference has a different target profile',
+      );
+    }
+
+    id = existing.id;
+    vaultPath = existing.vault_path;
+  } else {
+    await client.query(
+      'INSERT INTO credential_references (id, label, vault_mount, vault_path, connector_type, target_url, active) VALUES ($1, $2, $3, $4, $5, $6, false)',
+      [id, label, vaultMount, vaultPath, connectorType, targetUrl],
     );
+    inserted = true;
+  }
+
+  for (const secret of secrets) {
+    const configured = spawnSync(
+      process.execPath,
+      [
+        configureResourcePath,
+        '--mount',
+        vaultMount,
+        '--path',
+        secret.suffix === 'root' ? vaultPath : `${vaultPath}/${secret.suffix}`,
+        '--secret-file',
+        secret.secretFile,
+        ...(replaceExisting ? ['--overwrite'] : []),
+      ],
+      {
+        cwd: projectRoot,
+        encoding: 'utf8',
+        env: process.env,
+        windowsHide: true,
+      },
+    );
+
+    if (configured.status !== 0) {
+      if (inserted) {
+        await client.query('DELETE FROM credential_references WHERE id = $1', [id]);
+      }
+      throw new Error(
+        configured.stderr?.trim() ||
+          'Vault rejected the credential provisioning operation',
+      );
+    }
   }
 
   await client.query(
@@ -88,7 +188,7 @@ try {
   );
 
   process.stdout.write(
-    `Служебная учётная запись «${label}» зарегистрирована. Идентификатор: ${id}\n`,
+    `Служебная учётная запись «${label}» ${existing ? 'обновлена' : 'зарегистрирована'}. Идентификатор: ${id}\n`,
   );
   process.stdout.write(
     'Путь Vault и значение секрета не выводились. Обновите каталог в консоли управления.\n',

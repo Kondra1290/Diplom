@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { isIP } from 'node:net';
 
 import {
   BadRequestException,
@@ -7,21 +8,43 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { DataSource } from 'typeorm';
+import { DataSource, In } from 'typeorm';
 
 import { AuditService } from '../audit/audit.service';
 import { AccessSessionService } from '../access/access-session.service';
+import {
+  asConnectorType,
+  CONNECTOR_CONTRACTS,
+  ConnectorType,
+} from '../access/resource-connector-contract';
+import { TargetMtlsHttpService } from '../access/target-mtls-http.service';
 import { LdapUserIdentity } from '../ldap/ldap.service';
 import { Resource } from '../resources/resource.entity';
 import { CredentialReference } from '../resources/credential-reference.entity';
+import { ManagedAccountDependency } from '../resources/managed-account-dependency.entity';
 import { CreateResourceDto } from './dto/create-resource.dto';
 import { UpdateResourceDto } from './dto/update-resource.dto';
 import { CredentialRotationJob } from './credential-rotation.entity';
+import { UpdateManagedAccountLifecycleDto } from './dto/update-managed-account-lifecycle.dto';
 
 interface AdministrationContext {
   actor: LdapUserIdentity;
   ipAddress?: string;
 }
+
+const ACCESS_WEEKDAYS = [
+  'Monday',
+  'Tuesday',
+  'Wednesday',
+  'Thursday',
+  'Friday',
+  'Saturday',
+  'Sunday',
+] as const;
+
+const DEFAULT_ACCESS_CIDRS = ['127.0.0.0/8', '::1/128', '192.168.56.0/24'];
+
+const DEFAULT_ACCESS_WEEKDAYS = ACCESS_WEEKDAYS.slice(0, 5);
 
 export interface ResourceAdministrationSummary {
   code: string;
@@ -35,7 +58,15 @@ export interface ResourceAdministrationSummary {
   connectorType: string;
   targetUrl: string | null;
   sessionTtlSeconds: number;
+  approvalRequired: boolean;
+  approvalTtlSeconds: number;
+  dynamicAccounts: boolean;
   active: boolean;
+  accessAllowedCidrs: string[];
+  accessTimezone: string;
+  accessStartHour: number;
+  accessEndHour: number;
+  accessAllowedWeekdays: string[];
   createdAt: Date;
   updatedAt: Date;
 }
@@ -43,6 +74,29 @@ export interface ResourceAdministrationSummary {
 export interface CredentialReferenceSummary {
   id: string;
   label: string;
+  accountType?: string;
+  dependencyMode?: string;
+  rotationEnabled?: boolean;
+  rotationIntervalSeconds?: number;
+  lastRotationAt?: Date | null;
+  nextRotationAt?: Date | null;
+  lastVerifiedAt?: Date | null;
+  verificationStatus?: string;
+  verificationError?: string | null;
+  dependencies?: Array<{
+    id: string;
+    dependencyType: string;
+    target: string;
+    enabled: boolean;
+    verificationStatus: string;
+  }>;
+}
+
+export interface ResourceTargetAnalysis {
+  targetUrl: string;
+  connectorType: ConnectorType;
+  connectorLabel: string;
+  credentialReferences: CredentialReferenceSummary[];
 }
 
 @Injectable()
@@ -52,6 +106,7 @@ export class ResourceAdministrationService {
     private readonly auditService: AuditService,
     private readonly configService: ConfigService,
     private readonly accessSessionService: AccessSessionService,
+    private readonly targetMtlsHttpService: TargetMtlsHttpService,
   ) {}
 
   async list(): Promise<ResourceAdministrationSummary[]> {
@@ -77,21 +132,260 @@ export class ResourceAdministrationService {
   }
 
   async listCredentialReferences(): Promise<CredentialReferenceSummary[]> {
-    const references = await this.dataSource
-      .getRepository(CredentialReference)
-      .find({ where: { active: true }, order: { label: 'ASC' } });
+    const [references, dependencies] = await Promise.all([
+      this.dataSource
+        .getRepository(CredentialReference)
+        .find({ where: { active: true }, order: { label: 'ASC' } }),
+      this.dataSource.getRepository(ManagedAccountDependency).find({
+        order: { target: 'ASC' },
+      }),
+    ]);
 
-    return references.map(({ id, label }) => ({ id, label }));
+    return references.map((reference) => {
+      if (reference.accountType === undefined) {
+        return { id: reference.id, label: reference.label };
+      }
+
+      return {
+        id: reference.id,
+        label: reference.label,
+        accountType: reference.accountType,
+        dependencyMode: reference.dependencyMode,
+        rotationEnabled: reference.rotationEnabled,
+        rotationIntervalSeconds: reference.rotationIntervalSeconds,
+        lastRotationAt: reference.lastRotationAt,
+        nextRotationAt: reference.nextRotationAt,
+        lastVerifiedAt: reference.lastVerifiedAt,
+        verificationStatus: reference.verificationStatus,
+        verificationError: reference.verificationError,
+        dependencies: dependencies
+          .filter((item) => item.credentialReferenceId === reference.id)
+          .map((item) => ({
+            id: item.id,
+            dependencyType: item.dependencyType,
+            target: item.target,
+            enabled: item.enabled,
+            verificationStatus: item.verificationStatus,
+          })),
+      };
+    });
+  }
+
+  async updateManagedAccountLifecycle(
+    id: string,
+    input: UpdateManagedAccountLifecycleDto,
+    context: AdministrationContext,
+  ): Promise<CredentialReferenceSummary> {
+    const normalizedDependencies = input.dependencies.map((dependency) => ({
+      dependencyType: dependency.dependencyType.trim(),
+      target: dependency.target.trim(),
+      enabled: dependency.enabled ?? true,
+    }));
+    const uniqueDependencies = new Set(
+      normalizedDependencies.map(
+        (dependency) =>
+          `${dependency.dependencyType}\u0000${dependency.target}`,
+      ),
+    );
+
+    if (uniqueDependencies.size !== normalizedDependencies.length) {
+      throw new BadRequestException('Реестр зависимостей содержит дубликаты');
+    }
+
+    if (
+      input.accountType === 'SERVICE_DEPENDENT' &&
+      input.rotationEnabled &&
+      (input.dependencyMode !== 'REGISTERED' ||
+        !normalizedDependencies.some((dependency) => dependency.enabled))
+    ) {
+      throw new BadRequestException(
+        'Автоматическая ротация зависимой учётной записи требует зарегистрированных зависимостей',
+      );
+    }
+
+    if (input.accountType === 'EMERGENCY' && input.rotationEnabled) {
+      throw new BadRequestException(
+        'Для аварийной учётной записи автоматическая ротация запрещена',
+      );
+    }
+
+    await this.dataSource.transaction(async (entityManager) => {
+      const referenceRepository =
+        entityManager.getRepository(CredentialReference);
+      const dependencyRepository = entityManager.getRepository(
+        ManagedAccountDependency,
+      );
+      const reference = await referenceRepository.findOneBy({
+        id,
+        active: true,
+      });
+
+      if (!reference) {
+        throw new NotFoundException('Служебная учётная запись не найдена');
+      }
+
+      reference.accountType = input.accountType;
+      reference.dependencyMode = input.dependencyMode;
+      reference.rotationEnabled = input.rotationEnabled;
+      reference.rotationIntervalSeconds = input.rotationIntervalSeconds;
+      reference.nextRotationAt = input.rotationEnabled
+        ? new Date(Date.now() + input.rotationIntervalSeconds * 1000)
+        : null;
+      await referenceRepository.save(reference);
+
+      await dependencyRepository.delete({ credentialReferenceId: id });
+      if (normalizedDependencies.length > 0) {
+        await dependencyRepository.save(
+          normalizedDependencies.map((dependency) =>
+            dependencyRepository.create({
+              id: randomUUID(),
+              credentialReferenceId: id,
+              ...dependency,
+              lastVerifiedAt: null,
+              verificationStatus: 'UNKNOWN',
+              verificationError: null,
+            }),
+          ),
+        );
+      }
+
+      await this.auditService.record(
+        {
+          correlationId: randomUUID(),
+          eventTypeCode: 'MANAGED_ACCOUNT_LIFECYCLE_UPDATED',
+          resultCode: 'SUCCESS',
+          severityCode: 'INFO',
+          actionCode: 'update_managed_account_lifecycle',
+          objectTypeCode: 'SECRET_RESOURCE',
+          actorUsername: context.actor.username,
+          actorRole: context.actor.role,
+          actorGroups: context.actor.groups,
+          objectName: reference.label,
+          ipAddress: context.ipAddress,
+          message: `Тип: ${input.accountType}; ротация: ${input.rotationEnabled ? 'включена' : 'выключена'}`,
+        },
+        entityManager,
+      );
+    });
+
+    const summaries = await this.listCredentialReferences();
+    return summaries.find((reference) => reference.id === id)!;
+  }
+
+  async analyzeTarget(target: string): Promise<ResourceTargetAnalysis> {
+    const normalizedTarget = this.normalizeTargetUrl(target);
+    const [references, resources] = await Promise.all([
+      this.dataSource.getRepository(CredentialReference).find({
+        where: { active: true },
+        order: { label: 'ASC' },
+      }),
+      this.dataSource.getRepository(Resource).find(),
+    ]);
+    const profiles = new Map<
+      string,
+      Array<{ connectorType: ConnectorType; targetUrl: string }>
+    >();
+
+    for (const reference of references) {
+      const connectorType = asConnectorType(reference.connectorType);
+
+      if (connectorType && reference.targetUrl) {
+        profiles.set(reference.id, [
+          {
+            connectorType,
+            targetUrl: this.normalizeTargetUrl(reference.targetUrl),
+          },
+        ]);
+      }
+    }
+
+    for (const resource of resources) {
+      const connectorType = asConnectorType(resource.connectorType);
+
+      if (!connectorType || !resource.targetUrl) {
+        continue;
+      }
+
+      const profile = {
+        connectorType,
+        targetUrl: this.normalizeTargetUrl(resource.targetUrl),
+      };
+      const existing = profiles.get(resource.credentialReferenceId) ?? [];
+
+      if (
+        !existing.some(
+          (item) =>
+            item.connectorType === profile.connectorType &&
+            item.targetUrl === profile.targetUrl,
+        )
+      ) {
+        existing.push(profile);
+      }
+
+      profiles.set(resource.credentialReferenceId, existing);
+    }
+
+    const registeredConnectors = new Set<ConnectorType>();
+
+    for (const profile of profiles.values()) {
+      for (const item of profile) {
+        if (item.targetUrl === normalizedTarget) {
+          registeredConnectors.add(item.connectorType);
+        }
+      }
+    }
+
+    if (registeredConnectors.size > 1) {
+      throw new ConflictException(
+        'Для URL зарегистрированы несовместимые типы подключения',
+      );
+    }
+
+    const registeredConnector = [...registeredConnectors][0];
+    const connectorType: ConnectorType =
+      registeredConnector ?? (await this.detectConnector(normalizedTarget));
+    const credentialReferences = references
+      .filter((reference) =>
+        (profiles.get(reference.id) ?? []).some(
+          (profile) =>
+            profile.connectorType === connectorType &&
+            profile.targetUrl === normalizedTarget,
+        ),
+      )
+      .map(({ id, label }) => ({ id, label }));
+
+    return {
+      targetUrl: normalizedTarget,
+      connectorType,
+      connectorLabel: this.connectorLabel(connectorType),
+      credentialReferences,
+    };
   }
 
   async create(
     input: CreateResourceDto,
     context: AdministrationContext,
   ): Promise<ResourceAdministrationSummary> {
-    this.requireAllowedTarget(
-      input.targetUrl,
-      input.connectorType ?? 'http_basic',
-    );
+    const targetAnalysis = await this.analyzeTarget(input.targetUrl);
+
+    if (
+      input.connectorType !== undefined &&
+      input.connectorType !== targetAnalysis.connectorType
+    ) {
+      throw new BadRequestException(
+        'Тип коннектора не соответствует автоматически определённому URL',
+      );
+    }
+
+    if (
+      !targetAnalysis.credentialReferences.some(
+        (reference) => reference.id === input.credentialReferenceId,
+      )
+    ) {
+      throw new BadRequestException(
+        'Служебная учётная запись не предназначена для указанного URL',
+      );
+    }
 
     return this.dataSource.transaction(async (entityManager) => {
       const repository = entityManager.getRepository(Resource);
@@ -122,11 +416,29 @@ export class ResourceAdministrationService {
         vaultPath: credentialReference.vaultPath,
         credentialReferenceId: credentialReference.id,
         allowedAction: input.allowedAction ?? 'open_session',
-        connectorType: input.connectorType ?? 'http_basic',
-        targetUrl: input.targetUrl,
+        connectorType: targetAnalysis.connectorType,
+        targetUrl: targetAnalysis.targetUrl,
         sessionTtlSeconds: input.sessionTtlSeconds ?? 300,
+        approvalRequired: input.approvalRequired ?? false,
+        approvalTtlSeconds: input.approvalTtlSeconds ?? 900,
+        dynamicAccounts: input.dynamicAccounts ?? false,
         active: input.active ?? true,
+        accessAllowedCidrs: this.normalizeAllowedCidrs(
+          input.accessAllowedCidrs ?? DEFAULT_ACCESS_CIDRS,
+        ),
+        accessTimezone: this.normalizeTimezone(
+          input.accessTimezone ?? 'Europe/Moscow',
+        ),
+        accessStartHour: this.normalizeStartHour(input.accessStartHour ?? 8),
+        accessEndHour: this.normalizeEndHour(input.accessEndHour ?? 23),
+        accessAllowedWeekdays: this.normalizeAllowedWeekdays(
+          input.accessAllowedWeekdays ?? DEFAULT_ACCESS_WEEKDAYS,
+        ),
       });
+      this.requireValidAccessWindow(
+        resource.accessStartHour,
+        resource.accessEndHour,
+      );
       const saved = await repository.save(resource);
 
       await this.auditService.record(
@@ -156,6 +468,55 @@ export class ResourceAdministrationService {
     input: UpdateResourceDto,
     context: AdministrationContext,
   ): Promise<ResourceAdministrationSummary> {
+    let targetAnalysis: ResourceTargetAnalysis | undefined;
+    const accessPolicyChanged =
+      input.accessAllowedCidrs !== undefined ||
+      input.accessTimezone !== undefined ||
+      input.accessStartHour !== undefined ||
+      input.accessEndHour !== undefined ||
+      input.accessAllowedWeekdays !== undefined ||
+      input.dynamicAccounts !== undefined;
+
+    if (
+      input.targetUrl !== undefined ||
+      input.connectorType !== undefined ||
+      input.credentialReferenceId !== undefined
+    ) {
+      const current = await this.dataSource
+        .getRepository(Resource)
+        .findOneBy({ code });
+
+      if (!current) {
+        throw new NotFoundException('Ресурс не найден');
+      }
+
+      targetAnalysis = await this.analyzeTarget(
+        input.targetUrl ?? current.targetUrl ?? '',
+      );
+
+      if (
+        input.connectorType !== undefined &&
+        input.connectorType !== targetAnalysis.connectorType
+      ) {
+        throw new BadRequestException(
+          'Тип коннектора не соответствует автоматически определённому URL',
+        );
+      }
+
+      const selectedReferenceId =
+        input.credentialReferenceId ?? current.credentialReferenceId;
+
+      if (
+        !targetAnalysis.credentialReferences.some(
+          (reference) => reference.id === selectedReferenceId,
+        )
+      ) {
+        throw new BadRequestException(
+          'Служебная учётная запись не предназначена для указанного URL',
+        );
+      }
+    }
+
     const updated = await this.dataSource.transaction(async (entityManager) => {
       const repository = entityManager.getRepository(Resource);
       const credentialRepository =
@@ -168,7 +529,14 @@ export class ResourceAdministrationService {
 
       const runningRotation = await entityManager
         .getRepository(CredentialRotationJob)
-        .findOneBy({ resourceId: resource.id, status: 'RUNNING' });
+        .findOneBy({
+          credentialReferenceId: resource.credentialReferenceId,
+          status: In([
+            'RUNNING',
+            'RECOVERY_REQUIRED',
+            'MANUAL_RECOVERY_REQUIRED',
+          ]),
+        });
 
       if (runningRotation) {
         throw new ConflictException(
@@ -213,21 +581,69 @@ export class ResourceAdministrationService {
         resource.allowedAction = input.allowedAction;
       }
 
-      if (input.connectorType !== undefined) {
-        resource.connectorType = input.connectorType;
-      }
-
-      if (input.targetUrl !== undefined) {
-        resource.targetUrl = input.targetUrl;
+      if (targetAnalysis) {
+        resource.connectorType = targetAnalysis.connectorType;
+        resource.targetUrl = targetAnalysis.targetUrl;
       }
 
       if (input.sessionTtlSeconds !== undefined) {
         resource.sessionTtlSeconds = input.sessionTtlSeconds;
       }
 
+      if (input.approvalRequired !== undefined) {
+        resource.approvalRequired = input.approvalRequired;
+      }
+
+      if (input.approvalTtlSeconds !== undefined) {
+        resource.approvalTtlSeconds = input.approvalTtlSeconds;
+      }
+
+      if (input.dynamicAccounts !== undefined) {
+        if (
+          input.dynamicAccounts &&
+          resource.connectorType !== 'postgres_broker'
+        ) {
+          throw new BadRequestException(
+            'Динамические учётные записи пока поддерживаются только для PostgreSQL',
+          );
+        }
+        resource.dynamicAccounts = input.dynamicAccounts;
+      }
+
       if (input.active !== undefined) {
         resource.active = input.active;
       }
+
+      if (input.accessAllowedCidrs !== undefined) {
+        resource.accessAllowedCidrs = this.normalizeAllowedCidrs(
+          input.accessAllowedCidrs,
+        );
+      }
+
+      if (input.accessTimezone !== undefined) {
+        resource.accessTimezone = this.normalizeTimezone(input.accessTimezone);
+      }
+
+      if (input.accessStartHour !== undefined) {
+        resource.accessStartHour = this.normalizeStartHour(
+          input.accessStartHour,
+        );
+      }
+
+      if (input.accessEndHour !== undefined) {
+        resource.accessEndHour = this.normalizeEndHour(input.accessEndHour);
+      }
+
+      if (input.accessAllowedWeekdays !== undefined) {
+        resource.accessAllowedWeekdays = this.normalizeAllowedWeekdays(
+          input.accessAllowedWeekdays,
+        );
+      }
+
+      this.requireValidAccessWindow(
+        resource.accessStartHour ?? 0,
+        resource.accessEndHour ?? 24,
+      );
 
       if (resource.active) {
         this.requireAllowedTarget(resource.targetUrl, resource.connectorType);
@@ -258,7 +674,7 @@ export class ResourceAdministrationService {
       return this.toSummary(saved, credentialReference);
     });
 
-    if (!updated.active) {
+    if (!updated.active || accessPolicyChanged) {
       await this.accessSessionService.closeResourceSessions(updated.code);
     }
 
@@ -281,10 +697,105 @@ export class ResourceAdministrationService {
       connectorType: resource.connectorType,
       targetUrl: resource.targetUrl,
       sessionTtlSeconds: resource.sessionTtlSeconds,
+      approvalRequired: resource.approvalRequired,
+      approvalTtlSeconds: resource.approvalTtlSeconds,
+      dynamicAccounts: resource.dynamicAccounts,
       active: resource.active,
+      accessAllowedCidrs: resource.accessAllowedCidrs ?? ['0.0.0.0/0', '::/0'],
+      accessTimezone: resource.accessTimezone ?? 'Europe/Moscow',
+      accessStartHour: resource.accessStartHour ?? 0,
+      accessEndHour: resource.accessEndHour ?? 24,
+      accessAllowedWeekdays: resource.accessAllowedWeekdays ?? [
+        ...ACCESS_WEEKDAYS,
+      ],
       createdAt: resource.createdAt,
       updatedAt: resource.updatedAt,
     };
+  }
+
+  private normalizeAllowedCidrs(values: string[]): string[] {
+    const normalized = [...new Set(values.map((value) => value.trim()))].filter(
+      Boolean,
+    );
+
+    if (normalized.length === 0) {
+      throw new BadRequestException(
+        'Укажите хотя бы одну разрешённую IP-подсеть в формате CIDR',
+      );
+    }
+
+    for (const cidr of normalized) {
+      const separatorIndex = cidr.lastIndexOf('/');
+      const address = cidr.slice(0, separatorIndex);
+      const prefix = Number(cidr.slice(separatorIndex + 1));
+      const version = separatorIndex > 0 ? isIP(address) : 0;
+      const maxPrefix = version === 4 ? 32 : version === 6 ? 128 : -1;
+
+      if (
+        maxPrefix < 0 ||
+        !Number.isInteger(prefix) ||
+        prefix < 0 ||
+        prefix > maxPrefix
+      ) {
+        throw new BadRequestException(`Некорректная IP-подсеть: ${cidr}`);
+      }
+    }
+
+    return normalized;
+  }
+
+  private normalizeTimezone(value: string): string {
+    const normalized = value.trim();
+
+    try {
+      new Intl.DateTimeFormat('en-US', { timeZone: normalized }).format(
+        new Date(),
+      );
+    } catch {
+      throw new BadRequestException(
+        'Укажите корректный часовой пояс IANA, например Europe/Moscow',
+      );
+    }
+
+    return normalized;
+  }
+
+  private normalizeStartHour(value: number): number {
+    if (!Number.isInteger(value) || value < 0 || value > 23) {
+      throw new BadRequestException('Начальный час должен быть от 0 до 23');
+    }
+
+    return value;
+  }
+
+  private normalizeEndHour(value: number): number {
+    if (!Number.isInteger(value) || value < 1 || value > 24) {
+      throw new BadRequestException('Конечный час должен быть от 1 до 24');
+    }
+
+    return value;
+  }
+
+  private normalizeAllowedWeekdays(values: string[]): string[] {
+    const allowed = new Set<string>(ACCESS_WEEKDAYS);
+    const normalized = [...new Set(values)];
+
+    if (
+      normalized.length === 0 ||
+      normalized.some((weekday) => !allowed.has(weekday))
+    ) {
+      throw new BadRequestException('Выберите хотя бы один допустимый день');
+    }
+
+    return normalized;
+  }
+
+  private requireValidAccessWindow(startHour: number, endHour: number): void {
+    if (startHour === endHour) {
+      throw new BadRequestException(
+        'Начальный и конечный час доступа не должны совпадать',
+      );
+    }
   }
 
   private requireAllowedTarget(
@@ -342,5 +853,115 @@ export class ResourceAdministrationService {
         'Целевой URL отсутствует в ACCESS_TARGET_ALLOWLIST',
       );
     }
+  }
+
+  private async detectConnector(target: string): Promise<ConnectorType> {
+    const url = new URL(target);
+
+    if (url.protocol === 'postgresql:') {
+      this.requireAllowedTarget(target, 'postgres_broker');
+      return 'postgres_broker';
+    }
+
+    this.requireAllowedTarget(target, 'http_basic');
+
+    const manifestCandidates = [
+      new URL('.well-known/pam-resource', this.ensureDirectoryUrl(url)),
+      new URL('/.well-known/pam-resource', url.origin),
+    ];
+
+    for (const candidate of manifestCandidates) {
+      const manifest = await this.probeJson(candidate);
+      const connectorType = asConnectorType(manifest?.connectorType);
+
+      if (connectorType && connectorType !== 'postgres_broker') {
+        return connectorType;
+      }
+    }
+
+    const grafanaHealth = await this.probeJson(
+      new URL('api/health', this.ensureDirectoryUrl(url)),
+    );
+
+    if (
+      typeof grafanaHealth?.database === 'string' &&
+      typeof grafanaHealth?.version === 'string'
+    ) {
+      return 'grafana_basic_proxy';
+    }
+
+    const demoHealth = await this.probeJson(new URL('/health', url.origin));
+
+    if (
+      demoHealth?.sessionMode === 'cookie' &&
+      demoHealth?.credentialRotation === true
+    ) {
+      return 'demo_cookie_proxy';
+    }
+
+    return 'http_basic';
+  }
+
+  private async probeJson(
+    target: URL,
+  ): Promise<Record<string, unknown> | null> {
+    try {
+      const response = await this.targetMtlsHttpService.request<unknown>(
+        target,
+        {
+          method: 'GET',
+          headers: { accept: 'application/json' },
+          responseType: 'json',
+          timeout: 2500,
+          maxContentLength: 64 * 1024,
+          validateStatus: (status) => status >= 200 && status < 400,
+        },
+      );
+
+      if (
+        typeof response.data === 'object' &&
+        response.data !== null &&
+        !Array.isArray(response.data)
+      ) {
+        return response.data as Record<string, unknown>;
+      }
+    } catch {
+      // Discovery is best-effort. Saving still requires a registered account
+      // whose connector profile exactly matches this target URL.
+    }
+
+    return null;
+  }
+
+  private normalizeTargetUrl(target: string): string {
+    let url: URL;
+
+    try {
+      url = new URL(target);
+    } catch {
+      throw new BadRequestException('Указан некорректный целевой URL');
+    }
+
+    url.hash = '';
+
+    if (url.pathname !== '/') {
+      url.pathname = `${url.pathname.replace(/\/+$/, '')}/`;
+    }
+
+    return url.toString();
+  }
+
+  private ensureDirectoryUrl(url: URL): URL {
+    const directoryUrl = new URL(url.toString());
+
+    if (!directoryUrl.pathname.endsWith('/')) {
+      directoryUrl.pathname += '/';
+    }
+
+    return directoryUrl;
+  }
+
+  private connectorLabel(connectorType: ConnectorType): string {
+    return CONNECTOR_CONTRACTS[connectorType].label;
   }
 }

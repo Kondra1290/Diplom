@@ -118,10 +118,22 @@ if ($IncludeLive) {
     -CertificateWarningDays $CertificateWarningDays
 
   Invoke-CheckedCommand `
+    -WorkingDirectory $script:ProjectRoot `
+    -Executable 'node.exe' `
+    -Arguments @('.\vault\check-security.mjs') `
+    -Description 'Vault audit and AppRole security checks'
+
+  Invoke-CheckedCommand `
     -WorkingDirectory $backendRoot `
     -Executable 'npm.cmd' `
     -Arguments @('run', 'test:database-integrity') `
     -Description 'PostgreSQL integrity checks'
+
+  Invoke-CheckedCommand `
+    -WorkingDirectory $backendRoot `
+    -Executable 'npm.cmd' `
+    -Arguments @('run', 'test:audit-immutability') `
+    -Description 'Audit append-only and hash-chain failure test'
 
   Invoke-CheckedCommand `
     -WorkingDirectory $backendRoot `
@@ -140,6 +152,30 @@ if ($IncludeLive) {
     -Executable 'npm.cmd' `
     -Arguments @('run', 'test:security') `
     -Description 'Security smoke tests'
+
+  Invoke-CheckedCommand `
+    -WorkingDirectory $backendRoot `
+    -Executable 'npm.cmd' `
+    -Arguments @('run', 'test:sessions') `
+    -Description 'Brokered session security tests'
+
+  Invoke-CheckedCommand `
+    -WorkingDirectory $backendRoot `
+    -Executable 'npm.cmd' `
+    -Arguments @('run', 'test:resource-disable') `
+    -Description 'Disabled resource fail-closed test'
+
+  Invoke-CheckedCommand `
+    -WorkingDirectory $backendRoot `
+    -Executable 'npm.cmd' `
+    -Arguments @('run', 'test:credential-references') `
+    -Description 'Opaque credential reference security test'
+
+  Invoke-CheckedCommand `
+    -WorkingDirectory $backendRoot `
+    -Executable 'npm.cmd' `
+    -Arguments @('run', 'test:rotation-status') `
+    -Description 'Credential rotation readiness test'
 
   Invoke-CheckedCommand `
     -WorkingDirectory $backendRoot `

@@ -1,4 +1,7 @@
 import {
+  ArrayMaxSize,
+  ArrayMinSize,
+  IsArray,
   IsBoolean,
   IsIn,
   IsInt,
@@ -61,5 +64,62 @@ export class UpdateResourceDto {
 
   @IsOptional()
   @IsBoolean()
+  approvalRequired?: boolean;
+
+  @IsOptional()
+  @IsInt()
+  @Min(60)
+  @Max(86400)
+  approvalTtlSeconds?: number;
+
+  @IsOptional()
+  @IsBoolean()
+  dynamicAccounts?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
   active?: boolean;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(32)
+  @IsString({ each: true })
+  @MaxLength(64, { each: true })
+  accessAllowedCidrs?: string[];
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(128)
+  accessTimezone?: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(23)
+  accessStartHour?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(24)
+  accessEndHour?: number;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(7)
+  @IsIn(
+    [
+      'Monday',
+      'Tuesday',
+      'Wednesday',
+      'Thursday',
+      'Friday',
+      'Saturday',
+      'Sunday',
+    ],
+    { each: true },
+  )
+  accessAllowedWeekdays?: string[];
 }

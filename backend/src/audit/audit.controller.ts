@@ -3,6 +3,7 @@ import {
   ForbiddenException,
   Get,
   Header,
+  Post,
   Query,
   UseGuards,
 } from '@nestjs/common';
@@ -11,6 +12,7 @@ import { ClientCertificateGuard } from '../auth/client-certificate.guard';
 import { ClientIdentity } from '../auth/client-identity.decorator';
 import { LdapService } from '../ldap/ldap.service';
 import { AuditService } from './audit.service';
+import { AuditCheckpointService } from './audit-checkpoint.service';
 import { AuditQueryDto } from './dto/audit-query.dto';
 
 @Controller('audit')
@@ -18,8 +20,21 @@ import { AuditQueryDto } from './dto/audit-query.dto';
 export class AuditController {
   constructor(
     private readonly auditService: AuditService,
+    private readonly checkpointService: AuditCheckpointService,
     private readonly ldapService: LdapService,
   ) {}
+
+  @Get('checkpoint')
+  async checkpointStatus(@ClientIdentity() clientIdentity: string) {
+    await this.requireAdministrator(clientIdentity);
+    return this.checkpointService.status();
+  }
+
+  @Post('checkpoint')
+  async sendCheckpoint(@ClientIdentity() clientIdentity: string) {
+    await this.requireAdministrator(clientIdentity);
+    return this.checkpointService.createAndSend(true);
+  }
 
   @Get('export')
   @Header('Content-Type', 'text/csv; charset=utf-8')

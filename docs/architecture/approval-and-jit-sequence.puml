@@ -1,0 +1,72 @@
+@startuml
+title Согласование доступа и выпуск JIT-учётной записи PostgreSQL
+autonumber
+skinparam shadowing false
+
+actor "Сотрудник" as Employee
+participant "Frontend сотрудника" as EmployeeUI
+participant "Backend" as Backend
+database "PostgreSQL PAM" as DB
+actor "Системный администратор" as Admin
+participant "Консоль управления" as AdminUI
+participant "OPA" as OPA
+participant "Vault" as Vault
+database "Целевой PostgreSQL" as TargetDB
+
+Employee -> EmployeeUI : выбирает ресурс с согласованием
+Employee -> EmployeeUI : вводит обоснование
+EmployeeUI -> Backend : отправить заявку
+Backend -> OPA : предварительная проверка допустимости
+OPA --> Backend : allow
+Backend -> DB : PENDING / AWAITING_APPROVAL
+Backend --> EmployeeUI : заявка создана
+
+Admin -> AdminUI : открывает ожидающие заявки
+AdminUI -> Backend : загрузить заявки
+Backend -> DB : проверить роль и получить список
+DB --> Backend : заявка сотрудника
+Backend --> AdminUI : ресурс, обоснование, срок
+
+alt администратор отклоняет
+  Admin -> AdminUI : отклонить
+  AdminUI -> Backend : решение reject
+  Backend -> DB : REJECTED + аудит
+  Backend --> EmployeeUI : конечный отказ после обновления
+else администратор одобряет
+  Admin -> AdminUI : одобрить на ограниченный срок
+  AdminUI -> Backend : решение approve
+  Backend -> DB : APPROVED + срок + аудит
+  Employee -> EmployeeUI : проверить решение
+  EmployeeUI -> Backend : получить состояние
+  Backend --> EmployeeUI : доступ можно активировать
+  Employee -> EmployeeUI : создать доступ
+  EmployeeUI -> Backend : запрос + approval ID
+  Backend -> DB : атомарно проверить и потребить одобрение
+  Backend -> OPA : повторная актуальная проверка
+  OPA --> Backend : allow
+
+  alt ресурс использует JIT PostgreSQL
+    Backend -> Vault : получить управляющую учётную запись
+    Vault --> Backend : временно вернуть секрет
+    Backend -> TargetDB : создать случайную роль на TTL\nи назначить reader/editor
+    TargetDB --> Backend : временная роль готова
+    Backend -> DB : связать JIT-роль с session ID
+  else ресурс использует постоянную управляемую учётную запись
+    Backend -> Vault : получить назначенный секрет
+    Vault --> Backend : секрет
+  end
+
+  Backend -> DB : APPROVAL_CONSUMED + ISSUED + аудит
+  Backend --> EmployeeUI : активная сессия
+end
+
+... завершение или истечение TTL ...
+Backend -> TargetDB : удалить JIT-роль, если она выпускалась
+Backend -> DB : CLOSED / EXPIRED + аудит
+
+note over Backend,DB
+  Одобрение используется один раз.
+  Оно не заменяет повторную проверку сертификата,
+  пользователя, ресурса и OPA.
+end note
+@enduml

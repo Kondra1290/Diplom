@@ -1,0 +1,79 @@
+@startuml
+title Получение сотрудником брокерской сессии
+autonumber
+skinparam shadowing false
+
+actor "Сотрудник" as Employee
+participant "Frontend" as Frontend
+participant "Backend" as Backend
+database "Состояние\nсертификатов" as CertState
+database "OpenLDAP" as LDAP
+database "PostgreSQL\nкаталог и аудит" as DB
+participant "OPA" as OPA
+participant "Vault" as Vault
+participant "Коннектор" as Connector
+participant "Целевой ресурс" as Target
+
+Employee -> Frontend : открывает приложение
+Frontend -> Backend : запрос каталога + клиентский сертификат
+Backend -> CertState : проверить приостановку/отзыв
+Backend -> LDAP : найти CN, получить группы
+Backend -> DB : получить назначения и активные ресурсы
+loop для назначенных ресурсов
+  Backend -> OPA : пользователь + ресурс + IP + время + политика
+  OPA --> Backend : allow / deny
+end
+Backend --> Frontend : только доступный сейчас каталог
+
+Employee -> Frontend : выбирает ресурс и получает доступ
+Frontend -> Backend : запрос доступа
+Backend -> DB : создать запрос и correlation ID
+Backend -> CertState : повторная проверка сертификата
+Backend -> LDAP : повторная проверка пользователя и групп
+Backend -> DB : активность, назначение, условия, согласование
+Backend -> OPA : актуальный контекст
+
+alt доступ запрещён или обязательная проверка недоступна
+  OPA --> Backend : deny / error
+  Backend -> DB : DENIED + аудит
+  Backend --> Frontend : безопасный отказ
+else доступ разрешён
+  OPA --> Backend : allow
+  alt требуется согласование, но разрешения нет
+    Backend -> DB : AWAITING_APPROVAL
+    Backend --> Frontend : показать форму/состояние заявки
+  else разрешение не требуется либо уже одобрено
+    Backend -> Vault : получить ровно один нужный секрет
+    Vault --> Backend : логин и пароль
+    Backend -> Connector : создать целевую сессию
+    Connector -> Target : вход от имени управляемой учётной записи
+    Target --> Connector : cookie / соединение
+    Connector --> Backend : непрозрачное состояние сессии
+    Backend -> Backend : удалить ссылки, очистить временные буферы
+    Backend -> DB : ISSUED + session ID + аудит
+    Backend --> Frontend : launch URL, TTL, correlation ID
+    Frontend --> Employee : «Открыть ресурс»
+  end
+end
+
+loop каждое действие в активной сессии
+  Employee -> Frontend : действие с ресурсом
+  Frontend -> Backend : session ID + запрос
+  Backend -> DB : проверить активность ресурса и назначение
+  Backend -> CertState : проверить сертификат
+  Backend -> LDAP : проверить существование пользователя
+  Backend -> OPA : повторно проверить IP/время/права
+  alt всё ещё разрешено
+    Backend -> Connector : проксировать действие
+    Connector -> Target : действие
+    Target --> Connector : результат
+    Connector --> Backend : безопасный ответ
+    Backend -> DB : аудит действия с session ID
+    Backend --> Frontend : результат без секрета
+  else право утрачено
+    Backend -> Connector : закрыть целевую сессию
+    Backend -> DB : закрыть сессию и записать причину
+    Backend --> Frontend : доступ прекращён
+  end
+end
+@enduml

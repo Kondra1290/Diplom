@@ -12,8 +12,39 @@ import { DemoResourceConnectorService } from './demo-resource-connector.service'
 import { GrafanaConnectorService } from './grafana-connector.service';
 import { PostgresResourceConnectorService } from './postgres-resource-connector.service';
 import { WebResourceConnectorService } from './web-resource-connector.service';
+import { AccessApprovalService } from './access-approval.service';
+import { PostgresJitAccountService } from './postgres-jit-account.service';
 
 describe('AccessService', () => {
+  const resourceAccessPolicy = {
+    accessAllowedCidrs: ['0.0.0.0/0', '::/0'],
+    accessTimezone: 'Europe/Moscow',
+    accessStartHour: 0,
+    accessEndHour: 24,
+    accessAllowedWeekdays: [
+      'Monday',
+      'Tuesday',
+      'Wednesday',
+      'Thursday',
+      'Friday',
+      'Saturday',
+      'Sunday',
+    ],
+  };
+  const opaResourcePolicy = {
+    allowed_cidrs: resourceAccessPolicy.accessAllowedCidrs,
+    timezone: resourceAccessPolicy.accessTimezone,
+    start_hour: resourceAccessPolicy.accessStartHour,
+    end_hour: resourceAccessPolicy.accessEndHour,
+    allowed_weekdays: resourceAccessPolicy.accessAllowedWeekdays,
+  };
+  const opaUserPolicy = {
+    allowed_cidrs: ['127.0.0.0/8', '::1/128', '192.168.56.0/24'],
+    timezone: 'Europe/Moscow',
+    start_hour: 8,
+    end_hour: 23,
+    allowed_weekdays: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'],
+  };
   let service: AccessService;
   const opaService = {
     isAllowed: jest.fn(),
@@ -29,19 +60,24 @@ describe('AccessService', () => {
   };
   const resourceService = {
     findActiveByCode: jest.fn(),
+    findUserAccessPolicy: jest.fn(),
   };
   const accessRequestService = {
     createPending: jest.fn(),
     setIdentity: jest.fn(),
     setStatus: jest.fn(),
+    setSessionDetails: jest.fn(),
+    recordSessionActivity: jest.fn(),
   };
   const accessSessionService = {
     create: jest.fn(),
     getOwned: jest.fn(),
     getOwnedForResource: jest.fn(),
+    getOwnedForConnector: jest.fn(),
     listOwned: jest.fn(),
     summarize: jest.fn(),
     closeOwnedResourceSessions: jest.fn(),
+    closeOwnedConnectorSessions: jest.fn(),
     closeOwned: jest.fn(),
   };
   const webResourceConnectorService = {
@@ -63,9 +99,17 @@ describe('AccessService', () => {
     updateRow: jest.fn(),
     deleteRow: jest.fn(),
   };
+  const accessApprovalService = {
+    create: jest.fn(),
+    consume: jest.fn(),
+  };
+  const postgresJitAccountService = {
+    create: jest.fn(),
+  };
 
   beforeEach(async () => {
     jest.clearAllMocks();
+    resourceService.findUserAccessPolicy.mockResolvedValue(undefined);
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -120,6 +164,14 @@ describe('AccessService', () => {
           provide: PostgresResourceConnectorService,
           useValue: postgresResourceConnectorService,
         },
+        {
+          provide: AccessApprovalService,
+          useValue: accessApprovalService,
+        },
+        {
+          provide: PostgresJitAccountService,
+          useValue: postgresJitAccountService,
+        },
       ],
     }).compile();
 
@@ -137,6 +189,7 @@ describe('AccessService', () => {
       allowedAction: 'open_session',
       vaultMount: 'secret',
       vaultPath: 'test-app',
+      ...resourceAccessPolicy,
     });
     ldapService.findIdentity.mockResolvedValue({
       username: 'ivanov',
@@ -172,6 +225,8 @@ describe('AccessService', () => {
         ip_address: 'unknown',
         requested_at: expect.any(String) as string,
       },
+      policy: opaResourcePolicy,
+      user_policy: opaUserPolicy,
     });
     expect(vaultService.readSecret).not.toHaveBeenCalled();
     expect(accessRequestService.createPending).toHaveBeenCalledWith(
@@ -180,6 +235,7 @@ describe('AccessService', () => {
       'certificate-cn',
       'open_session',
       undefined,
+      'A100',
     );
     expect(accessRequestService.setStatus).toHaveBeenCalledWith(
       expect.any(String),
@@ -283,6 +339,7 @@ describe('AccessService', () => {
       connectorType: 'grafana_basic_proxy',
       targetUrl: 'https://192.168.56.11:8443/grafana/',
       sessionTtlSeconds: 300,
+      ...resourceAccessPolicy,
     });
     ldapService.findIdentity.mockResolvedValue({
       username: 'petrov',
@@ -334,6 +391,8 @@ describe('AccessService', () => {
         ip_address: '192.168.56.1',
         requested_at: expect.any(String) as string,
       },
+      policy: opaResourcePolicy,
+      user_policy: opaUserPolicy,
     });
   });
 
@@ -398,6 +457,61 @@ describe('AccessService', () => {
     expect(demoResourceConnectorService.createSession).not.toHaveBeenCalled();
   });
 
+  it('uses the root Vault secret only for the dedicated PostgreSQL superuser profile', async () => {
+    resourceService.findActiveByCode.mockResolvedValue({
+      id: 8,
+      code: 'postgres-superuser-test',
+      allowedAction: 'open_session',
+      vaultMount: 'secret',
+      vaultPath: 'resources/privileged-postgres',
+      connectorType: 'postgres_broker',
+      targetUrl: 'postgresql://127.0.0.1:5432/protected_resource_demo',
+      sessionTtlSeconds: 300,
+    });
+    ldapService.findIdentity.mockResolvedValue({
+      username: 'target-admin-tester',
+      displayName: 'Target Admin Tester',
+      groups: ['resource-postgres-superuser-test-users'],
+      role: 'user',
+    });
+    opaService.isAllowed.mockResolvedValue(true);
+    vaultService.readSecret.mockResolvedValue({
+      username: 'postgres',
+      password: 'secret-value',
+    });
+    postgresResourceConnectorService.createSession.mockResolvedValue({
+      kind: 'postgres-client',
+      client: {},
+      databaseRole: 'postgres',
+      accessMode: 'read_write',
+    });
+    accessSessionService.create.mockReturnValue({
+      sessionId: '9c43eb28-c72e-4f96-a4f5-e9cfda9b0b51',
+      expiresAt: '2026-08-14T12:05:00.000Z',
+      launchUrl: '/postgres/9c43eb28-c72e-4f96-a4f5-e9cfda9b0b51/',
+    });
+
+    await expect(
+      service.requestAccess('target-admin-tester', 'A900', {
+        resource: 'postgres-superuser-test',
+        action: 'open_session',
+      }),
+    ).resolves.toMatchObject({
+      allowed: true,
+      resource: 'postgres-superuser-test',
+    });
+    expect(vaultService.readSecret).toHaveBeenCalledWith(
+      'resources/privileged-postgres',
+      'secret',
+    );
+    expect(postgresResourceConnectorService.createSession).toHaveBeenCalledWith(
+      expect.objectContaining({ code: 'postgres-superuser-test' }),
+      'target-admin-tester',
+      ['resource-postgres-superuser-test-users'],
+      expect.any(Object),
+    );
+  });
+
   it('closes and rejects an existing session after the resource is disabled', async () => {
     const session = {
       id: '59e66f5d-e101-4d35-b80f-3a5357f9bed3',
@@ -410,7 +524,7 @@ describe('AccessService', () => {
       },
       expiresAt: new Date('2026-08-11T20:00:00Z'),
     };
-    accessSessionService.getOwnedForResource.mockResolvedValue(session);
+    accessSessionService.getOwnedForConnector.mockResolvedValue(session);
     resourceService.findActiveByCode.mockRejectedValue(
       new Error('resource disabled'),
     );
@@ -447,10 +561,11 @@ describe('AccessService', () => {
       authorizationValidUntil: 0,
       authorizationIp: null,
     };
-    accessSessionService.getOwnedForResource.mockResolvedValue(session);
+    accessSessionService.getOwnedForConnector.mockResolvedValue(session);
     resourceService.findActiveByCode.mockResolvedValue({
       code: 'grafana',
       allowedAction: 'open_session',
+      ...resourceAccessPolicy,
     });
     ldapService.findIdentity.mockResolvedValue({
       username: 'petrov',
@@ -490,6 +605,8 @@ describe('AccessService', () => {
         ip_address: '192.168.56.1',
         requested_at: expect.any(String) as string,
       },
+      policy: opaResourcePolicy,
+      user_policy: opaUserPolicy,
     });
     expect(accessSessionService.closeOwned).toHaveBeenCalledWith(
       session.id,

@@ -5,6 +5,7 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { Client } from 'pg';
+import { randomBytes } from 'node:crypto';
 import { ConfigService } from '@nestjs/config';
 
 import { createPostgresTlsOptions } from '../config/postgres-tls';
@@ -51,7 +52,7 @@ export class PostgresResourceConnectorService {
       replacement.withPlaintext(async (replacementUsername, newPassword) => {
         if (
           replacementUsername !== username ||
-          !['pm_demo_editor', 'pm_demo_reader'].includes(username)
+          !this.isExpectedRotationRole(resource, username)
         ) {
           throw new ServiceUnavailableException(
             'Unexpected PostgreSQL rotation role',
@@ -106,6 +107,42 @@ export class PostgresResourceConnectorService {
     });
   }
 
+  async verifyCredential(
+    resource: Resource,
+    credential: SensitiveCredential,
+  ): Promise<void> {
+    if (resource.connectorType !== 'postgres_broker' || !resource.targetUrl) {
+      throw new ServiceUnavailableException(
+        'PostgreSQL resource connector is not configured',
+      );
+    }
+
+    const target = this.parseTarget(resource.targetUrl);
+
+    await credential.withPlaintext(async (username, password) => {
+      const verification = this.createRotationClient(
+        target,
+        username,
+        password,
+      );
+
+      try {
+        await verification.connect();
+        this.clearClientPassword(verification);
+        const result = await verification.query<{ current_user: string }>(
+          'SELECT current_user',
+        );
+
+        if (result.rows[0]?.current_user !== username) {
+          throw new Error('PostgreSQL returned an unexpected role');
+        }
+      } finally {
+        this.clearClientPassword(verification);
+        await verification.end().catch(() => undefined);
+      }
+    });
+  }
+
   async createSession(
     resource: Resource,
     identityUsername: string,
@@ -119,7 +156,7 @@ export class PostgresResourceConnectorService {
     }
 
     const target = this.parseTarget(resource.targetUrl);
-    const expected = this.expectedAccess(identityGroups);
+    const expected = this.expectedAccess(resource, identityGroups);
 
     return credentials.withPlaintext(async (username, password) => {
       const client = new Client({
@@ -147,7 +184,8 @@ export class PostgresResourceConnectorService {
         const connectedDatabase = identity.rows[0]?.current_database;
 
         if (
-          connectedRole !== expected.databaseRole ||
+          !connectedRole ||
+          !expected.databaseRoles.includes(connectedRole) ||
           connectedDatabase !== target.database
         ) {
           throw new Error(
@@ -171,6 +209,148 @@ export class PostgresResourceConnectorService {
         );
       }
     });
+  }
+
+  async createDynamicSession(
+    resource: Resource,
+    identityUsername: string,
+    identityGroups: string[],
+    managerCredential: SensitiveCredential,
+    targetUsername: string,
+    expiresAt: Date,
+  ): Promise<{ session: PostgresSessionState; inheritedRole: string }> {
+    if (resource.connectorType !== 'postgres_broker' || !resource.targetUrl) {
+      throw new ServiceUnavailableException(
+        'PostgreSQL resource connector is not configured',
+      );
+    }
+    const target = this.parseTarget(resource.targetUrl);
+    const expected = this.expectedAccess(resource, identityGroups);
+    const inheritedRole = expected.databaseRoles[0];
+    const generatedPassword = randomBytes(36).toString('base64url');
+    const quotedUser = this.quoteRoleIdentifier(targetUsername);
+    const quotedInheritedRole = this.quoteRoleIdentifier(inheritedRole);
+    const quotedPassword = `'${generatedPassword.replaceAll("'", "''")}'`;
+    const quotedExpiry = `'${expiresAt.toISOString().replaceAll("'", "''")}'`;
+
+    try {
+      await managerCredential.withPlaintext(
+        async (managerUsername, managerPassword) => {
+          if (managerUsername !== 'postgres') {
+            throw new ServiceUnavailableException(
+              'Unexpected PostgreSQL JIT manager role',
+            );
+          }
+          const manager = this.createRotationClient(
+            target,
+            managerUsername,
+            managerPassword,
+          );
+          try {
+            await manager.connect();
+            this.clearClientPassword(manager);
+            await manager.query('BEGIN');
+            await manager.query(
+              `CREATE ROLE ${quotedUser} LOGIN PASSWORD ${quotedPassword} VALID UNTIL ${quotedExpiry}`,
+            );
+            await manager.query(
+              `GRANT ${quotedInheritedRole} TO ${quotedUser}`,
+            );
+            await manager.query('COMMIT');
+          } catch (error) {
+            await manager.query('ROLLBACK').catch(() => undefined);
+            throw error;
+          } finally {
+            this.clearClientPassword(manager);
+            await manager.end().catch(() => undefined);
+          }
+        },
+      );
+
+      const client = new Client({
+        host: target.hostname,
+        port: target.port,
+        database: target.database,
+        user: targetUsername,
+        password: generatedPassword,
+        application_name: `password-manager-jit-${identityUsername}`,
+        connectionTimeoutMillis: 5_000,
+        statement_timeout: 5_000,
+        query_timeout: 7_000,
+        ssl: this.createTlsOptions(target.hostname),
+      });
+      try {
+        await client.connect();
+        this.clearClientPassword(client);
+        const membership = await client.query<{ member: boolean }>(
+          "SELECT pg_has_role(current_user, $1, 'member') AS member",
+          [inheritedRole],
+        );
+        if (!membership.rows[0]?.member)
+          throw new Error('JIT role membership was not applied');
+        return {
+          session: {
+            kind: 'postgres-client',
+            client,
+            databaseRole: targetUsername,
+            accessMode: expected.accessMode,
+          },
+          inheritedRole,
+        };
+      } catch (error) {
+        this.clearClientPassword(client);
+        await client.end().catch(() => undefined);
+        await this.dropDynamicRole(
+          resource,
+          targetUsername,
+          managerCredential,
+        ).catch(() => undefined);
+        throw error;
+      }
+    } finally {
+      // This only releases the local immutable reference; the generated value
+      // is never persisted and leaves the process only inside TLS to PostgreSQL.
+    }
+  }
+
+  async dropDynamicRole(
+    resource: Resource,
+    targetUsername: string,
+    managerCredential: SensitiveCredential,
+  ): Promise<void> {
+    if (
+      !resource.targetUrl ||
+      !/^pm_jit_[a-z0-9_]{1,55}$/.test(targetUsername)
+    ) {
+      throw new ServiceUnavailableException(
+        'Invalid PostgreSQL JIT account cleanup request',
+      );
+    }
+    const target = this.parseTarget(resource.targetUrl);
+    const quotedUser = this.quoteRoleIdentifier(targetUsername);
+    await managerCredential.withPlaintext(
+      async (managerUsername, managerPassword) => {
+        if (managerUsername !== 'postgres')
+          throw new Error('Unexpected PostgreSQL JIT manager role');
+        const manager = this.createRotationClient(
+          target,
+          managerUsername,
+          managerPassword,
+        );
+        try {
+          await manager.connect();
+          this.clearClientPassword(manager);
+          await manager.query(
+            'SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = $1 AND pid <> pg_backend_pid()',
+            [targetUsername],
+          );
+          await manager.query(`DROP ROLE IF EXISTS ${quotedUser}`);
+        } finally {
+          this.clearClientPassword(manager);
+          await manager.end().catch(() => undefined);
+        }
+      },
+    );
   }
 
   async listTables(
@@ -279,21 +459,63 @@ export class PostgresResourceConnectorService {
     }
   }
 
-  private expectedAccess(identityGroups: string[]): {
-    databaseRole: string;
+  private expectedAccess(
+    resource: Resource,
+    identityGroups: string[],
+  ): {
+    databaseRoles: string[];
     accessMode: 'read_only' | 'read_write';
   } {
+    if (resource.code === 'postgres-superuser-test') {
+      if (identityGroups.includes('resource-postgres-superuser-test-users')) {
+        return {
+          databaseRoles: ['postgres'],
+          accessMode: 'read_write',
+        };
+      }
+
+      throw new ForbiddenException(
+        'This identity has no PostgreSQL superuser test role',
+      );
+    }
+
     if (identityGroups.includes('postgres-demo-editors')) {
-      return { databaseRole: 'pm_demo_editor', accessMode: 'read_write' };
+      return {
+        databaseRoles: ['pm_demo_editor', 'pm_demo_editor_secondary'],
+        accessMode: 'read_write',
+      };
     }
 
     if (identityGroups.includes('postgres-demo-readers')) {
-      return { databaseRole: 'pm_demo_reader', accessMode: 'read_only' };
+      return {
+        databaseRoles: ['pm_demo_reader', 'pm_demo_reader_secondary'],
+        accessMode: 'read_only',
+      };
     }
 
     throw new ForbiddenException(
       'This identity has no PostgreSQL demonstration role',
     );
+  }
+
+  private isExpectedRotationRole(
+    resource: Resource,
+    username: string,
+  ): boolean {
+    if (resource.code === 'postgres-superuser-test') {
+      return username === 'postgres';
+    }
+
+    if (resource.code !== 'postgres-demo') {
+      return false;
+    }
+
+    return [
+      'pm_demo_editor',
+      'pm_demo_editor_secondary',
+      'pm_demo_reader',
+      'pm_demo_reader_secondary',
+    ].includes(username);
   }
 
   private parseTarget(targetUrl: string): {
@@ -449,6 +671,15 @@ export class PostgresResourceConnectorService {
 
   private quoteIdentifier(identifier: string): string {
     this.requireTableName(identifier);
+    return `"${identifier}"`;
+  }
+
+  private quoteRoleIdentifier(identifier: string): string {
+    if (!/^[a-z][a-z0-9_]{0,62}$/.test(identifier)) {
+      throw new ServiceUnavailableException(
+        'Invalid PostgreSQL role identifier',
+      );
+    }
     return `"${identifier}"`;
   }
 

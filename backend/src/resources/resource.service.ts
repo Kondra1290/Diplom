@@ -1,10 +1,18 @@
-import { Injectable, NotFoundException, OnModuleInit } from '@nestjs/common';
+import { isIP } from 'node:net';
+
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+  OnModuleInit,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 
 import { Resource } from './resource.entity';
 import { CredentialReference } from './credential-reference.entity';
+import { UserResourceAccessPolicy } from './user-resource-access-policy.entity';
 
 export interface ResourceSummary {
   code: string;
@@ -13,7 +21,38 @@ export interface ResourceSummary {
   allowedAction: string;
   connectorType: string;
   sessionTtlSeconds: number;
+  approvalRequired: boolean;
+  approvalTtlSeconds: number;
+  dynamicAccounts: boolean;
   active: boolean;
+  accessAllowedCidrs: string[];
+  accessTimezone: string;
+  accessStartHour: number;
+  accessEndHour: number;
+  accessAllowedWeekdays: string[];
+}
+
+export interface UserAccessPolicyValues {
+  allowedCidrs: string[];
+  timezone: string;
+  startHour: number;
+  endHour: number;
+  allowedWeekdays: string[];
+}
+
+export interface UserResourceAccessPolicyInput {
+  resourceCode: string;
+  accessPolicy?: UserAccessPolicyValues;
+}
+
+export function defaultUserAccessPolicy(): UserAccessPolicyValues {
+  return {
+    allowedCidrs: ['127.0.0.0/8', '::1/128', '192.168.56.0/24'],
+    timezone: 'Europe/Moscow',
+    startHour: 8,
+    endHour: 23,
+    allowedWeekdays: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'],
+  };
 }
 
 @Injectable()
@@ -23,6 +62,8 @@ export class ResourceService implements OnModuleInit {
     private readonly resourceRepository: Repository<Resource>,
     @InjectRepository(CredentialReference)
     private readonly credentialReferenceRepository: Repository<CredentialReference>,
+    @InjectRepository(UserResourceAccessPolicy)
+    private readonly userAccessPolicyRepository: Repository<UserResourceAccessPolicy>,
     private readonly configService: ConfigService,
   ) {}
 
@@ -109,7 +150,15 @@ export class ResourceService implements OnModuleInit {
       allowedAction: resource.allowedAction,
       connectorType: resource.connectorType,
       sessionTtlSeconds: resource.sessionTtlSeconds,
+      approvalRequired: resource.approvalRequired,
+      approvalTtlSeconds: resource.approvalTtlSeconds,
+      dynamicAccounts: resource.dynamicAccounts,
       active: resource.active,
+      accessAllowedCidrs: resource.accessAllowedCidrs,
+      accessTimezone: resource.accessTimezone,
+      accessStartHour: resource.accessStartHour,
+      accessEndHour: resource.accessEndHour,
+      accessAllowedWeekdays: resource.accessAllowedWeekdays,
     };
   }
 
@@ -138,5 +187,202 @@ export class ResourceService implements OnModuleInit {
     resource.vaultPath = credentialReference.vaultPath;
 
     return resource;
+  }
+
+  async findByCode(code: string): Promise<Resource> {
+    const resource = await this.resourceRepository.findOneBy({ code });
+    if (!resource) throw new NotFoundException('Запрошенный ресурс не найден');
+    const credentialReference =
+      await this.credentialReferenceRepository.findOneBy({
+        id: resource.credentialReferenceId,
+        active: true,
+      });
+    if (!credentialReference) {
+      throw new NotFoundException(
+        'Служебная учётная запись ресурса недоступна',
+      );
+    }
+    resource.vaultMount = credentialReference.vaultMount;
+    resource.vaultPath = credentialReference.vaultPath;
+    return resource;
+  }
+
+  async findUserAccessPolicy(
+    username: string,
+    resourceCode: string,
+  ): Promise<UserAccessPolicyValues | undefined> {
+    const policy = await this.userAccessPolicyRepository.findOneBy({
+      username: username.trim().toLowerCase(),
+      resourceCode,
+    });
+
+    return policy ? this.toUserAccessPolicyValues(policy) : undefined;
+  }
+
+  async listUserAccessPolicies(
+    username: string,
+  ): Promise<Map<string, UserAccessPolicyValues>> {
+    const policies = await this.userAccessPolicyRepository.findBy({
+      username: username.trim().toLowerCase(),
+    });
+
+    return new Map(
+      policies.map((policy) => [
+        policy.resourceCode,
+        this.toUserAccessPolicyValues(policy),
+      ]),
+    );
+  }
+
+  async replaceUserAccessPolicies(
+    username: string,
+    assignments: UserResourceAccessPolicyInput[],
+    resources: ResourceSummary[],
+  ): Promise<Map<string, UserAccessPolicyValues>> {
+    const normalizedUsername = username.trim().toLowerCase();
+    const resourcesByCode = new Map(
+      resources.map((resource) => [resource.code, resource]),
+    );
+    const normalizedPolicies = assignments.map((assignment) => {
+      const resource = resourcesByCode.get(assignment.resourceCode);
+
+      if (!resource) {
+        throw new NotFoundException(
+          `Ресурс не найден: ${assignment.resourceCode}`,
+        );
+      }
+
+      return {
+        resourceCode: resource.code,
+        values: this.normalizeUserAccessPolicy(
+          assignment.accessPolicy ?? defaultUserAccessPolicy(),
+        ),
+      };
+    });
+
+    await this.userAccessPolicyRepository.manager.transaction(
+      async (manager) => {
+        const repository = manager.getRepository(UserResourceAccessPolicy);
+        await repository.delete({ username: normalizedUsername });
+
+        if (normalizedPolicies.length > 0) {
+          await repository.save(
+            normalizedPolicies.map(({ resourceCode, values }) =>
+              repository.create({
+                username: normalizedUsername,
+                resourceCode,
+                ...values,
+              }),
+            ),
+          );
+        }
+      },
+    );
+
+    return new Map(
+      normalizedPolicies.map(({ resourceCode, values }) => [
+        resourceCode,
+        values,
+      ]),
+    );
+  }
+
+  async deleteUserAccessPolicies(username: string): Promise<void> {
+    await this.userAccessPolicyRepository.delete({
+      username: username.trim().toLowerCase(),
+    });
+  }
+
+  private toUserAccessPolicyValues(
+    policy: UserResourceAccessPolicy,
+  ): UserAccessPolicyValues {
+    return {
+      allowedCidrs: policy.allowedCidrs,
+      timezone: policy.timezone,
+      startHour: policy.startHour,
+      endHour: policy.endHour,
+      allowedWeekdays: policy.allowedWeekdays,
+    };
+  }
+
+  private normalizeUserAccessPolicy(
+    input: UserAccessPolicyValues,
+  ): UserAccessPolicyValues {
+    const allowedCidrs = [
+      ...new Set(input.allowedCidrs.map((value) => value.trim())),
+    ].filter(Boolean);
+
+    if (allowedCidrs.length === 0) {
+      throw new BadRequestException(
+        'Укажите хотя бы один разрешённый IP-адрес или подсеть',
+      );
+    }
+
+    for (const cidr of allowedCidrs) {
+      const separatorIndex = cidr.lastIndexOf('/');
+      const address = cidr.slice(0, separatorIndex);
+      const prefix = Number(cidr.slice(separatorIndex + 1));
+      const version = separatorIndex > 0 ? isIP(address) : 0;
+      const maxPrefix = version === 4 ? 32 : version === 6 ? 128 : -1;
+
+      if (
+        maxPrefix < 0 ||
+        !Number.isInteger(prefix) ||
+        prefix < 0 ||
+        prefix > maxPrefix
+      ) {
+        throw new BadRequestException(
+          `Некорректный IP-адрес или подсеть: ${cidr}`,
+        );
+      }
+    }
+
+    const timezone = input.timezone.trim();
+
+    try {
+      new Intl.DateTimeFormat('en-US', { timeZone: timezone }).format(
+        new Date(),
+      );
+    } catch {
+      throw new BadRequestException('Некорректный часовой пояс IANA');
+    }
+
+    if (
+      !Number.isInteger(input.startHour) ||
+      input.startHour < 0 ||
+      input.startHour > 23 ||
+      !Number.isInteger(input.endHour) ||
+      input.endHour < 1 ||
+      input.endHour > 24 ||
+      input.startHour === input.endHour
+    ) {
+      throw new BadRequestException('Некорректный интервал времени доступа');
+    }
+
+    const validWeekdays = new Set([
+      'Monday',
+      'Tuesday',
+      'Wednesday',
+      'Thursday',
+      'Friday',
+      'Saturday',
+      'Sunday',
+    ]);
+    const allowedWeekdays = [...new Set(input.allowedWeekdays)];
+
+    if (
+      allowedWeekdays.length === 0 ||
+      allowedWeekdays.some((weekday) => !validWeekdays.has(weekday))
+    ) {
+      throw new BadRequestException('Выберите хотя бы один допустимый день');
+    }
+
+    return {
+      allowedCidrs,
+      timezone,
+      startHour: input.startHour,
+      endHour: input.endHour,
+      allowedWeekdays,
+    };
   }
 }

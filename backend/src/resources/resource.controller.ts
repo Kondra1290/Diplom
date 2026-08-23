@@ -2,10 +2,18 @@ import { Controller, Get, Ip, UseGuards } from '@nestjs/common';
 
 import { ClientCertificateGuard } from '../auth/client-certificate.guard';
 import { ClientIdentity } from '../auth/client-identity.decorator';
-import { OpaService } from '../integrations/opa.service';
+import {
+  createOpaResourcePolicy,
+  createOpaUserPolicy,
+  OpaService,
+} from '../integrations/opa.service';
 import { createPolicyRequestContext } from '../integrations/policy-request-context';
 import { LdapService } from '../ldap/ldap.service';
-import { ResourceService, ResourceSummary } from './resource.service';
+import {
+  defaultUserAccessPolicy,
+  ResourceService,
+  ResourceSummary,
+} from './resource.service';
 
 @Controller('resources')
 @UseGuards(ClientCertificateGuard)
@@ -23,10 +31,16 @@ export class ResourceController {
   ): Promise<ResourceSummary[]> {
     const identity = await this.ldapService.findIdentity(clientIdentity);
     const resources = await this.resourceService.listActive();
+    const userPolicies = await this.resourceService.listUserAccessPolicies(
+      identity.username,
+    );
     const policyRequest = createPolicyRequestContext(ipAddress);
     const decisions = await Promise.all(
-      resources.map((resource) =>
-        this.opaService.isAllowed({
+      resources.map((resource) => {
+        const userPolicy =
+          userPolicies.get(resource.code) ?? defaultUserAccessPolicy();
+
+        return this.opaService.isAllowed({
           user: {
             username: identity.username,
             role: identity.role,
@@ -35,8 +49,10 @@ export class ResourceController {
           resource: resource.code,
           action: resource.allowedAction,
           request: policyRequest,
-        }),
-      ),
+          policy: createOpaResourcePolicy(resource),
+          user_policy: createOpaUserPolicy(userPolicy),
+        });
+      }),
     );
 
     return resources.filter((_resource, index) => decisions[index]);

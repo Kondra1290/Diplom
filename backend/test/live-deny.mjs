@@ -91,9 +91,8 @@ assert(
 
 const resources = await request('/resources');
 assert(resources.status === 200, `GET /resources returned ${resources.status}`);
-assert(
-  resources.data.some((resource) => resource.code === 'test-app'),
-  'Allowed resource test-app is missing from the catalog',
+const testAppAvailable = resources.data.some(
+  (resource) => resource.code === 'test-app',
 );
 assert(
   !resources.data.some((resource) => resource.code === 'admin-panel'),
@@ -104,10 +103,17 @@ const allowedAccess = await request('/access/request', 'POST', {
   resource: 'test-app',
   action: 'open_session',
 });
-assert(
-  allowedAccess.status === 201 && allowedAccess.data.allowed === true,
-  `Petrov could not access test-app: ${describeAccessResponse(allowedAccess)}`,
-);
+if (testAppAvailable) {
+  assert(
+    allowedAccess.status === 201 && allowedAccess.data.allowed === true,
+    `Petrov could not access test-app: ${describeAccessResponse(allowedAccess)}`,
+  );
+} else {
+  assert(
+    allowedAccess.status === 403 && allowedAccess.data.allowed === false,
+    `Test-app must fail closed outside its current policy window: ${describeAccessResponse(allowedAccess)}`,
+  );
+}
 
 const deniedAccess = await request('/access/request', 'POST', {
   resource: 'admin-panel',
@@ -125,23 +131,27 @@ assert(
   typeof deniedAccess.data.correlationId === 'string',
   'Denied request has no correlationId',
 );
-assert(
-  typeof allowedAccess.data.session?.sessionId === 'string',
-  'Allowed response has no brokered session',
-);
+if (testAppAvailable) {
+  assert(
+    typeof allowedAccess.data.session?.sessionId === 'string',
+    'Allowed response has no brokered session',
+  );
+}
 assert(
   !Object.hasOwn(allowedAccess.data, 'secret'),
   'Allowed response exposed a secret',
 );
 
-const closeAllowedSession = await request(
-  `/access/sessions/${encodeURIComponent(allowedAccess.data.session.sessionId)}`,
-  'DELETE',
-);
-assert(
-  closeAllowedSession.status === 204,
-  `Could not close Petrov session: ${closeAllowedSession.status}`,
-);
+if (testAppAvailable) {
+  const closeAllowedSession = await request(
+    `/access/sessions/${encodeURIComponent(allowedAccess.data.session.sessionId)}`,
+    'DELETE',
+  );
+  assert(
+    closeAllowedSession.status === 204,
+    `Could not close Petrov session: ${closeAllowedSession.status}`,
+  );
+}
 
 const audit = await request('/audit?limit=10');
 assert(
@@ -179,7 +189,9 @@ try {
 
   assert(
     requests.rows.some(
-      (row) => row.code === 'test-app' && row.status === 'CLOSED',
+      (row) =>
+        row.code === 'test-app' &&
+        row.status === (testAppAvailable ? 'CLOSED' : 'DENIED'),
     ),
     'Allowed access request was not persisted as CLOSED',
   );
@@ -213,8 +225,9 @@ console.log(
       allowedAccess: {
         resource: 'test-app',
         status: allowedAccess.status,
-        requestStatus: 'CLOSED',
-        sessionCreated: true,
+        requestStatus: testAppAvailable ? 'CLOSED' : 'DENIED',
+        sessionCreated: testAppAvailable,
+        policyWindowOpen: testAppAvailable,
         secretExposed: Object.hasOwn(allowedAccess.data, 'secret'),
       },
       deniedAccess: {

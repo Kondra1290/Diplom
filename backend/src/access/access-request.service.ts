@@ -5,7 +5,7 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, LessThan, Repository } from 'typeorm';
+import { DataSource, IsNull, LessThan, Not, Repository } from 'typeorm';
 
 import { AuditService } from '../audit/audit.service';
 import { LdapUserIdentity } from '../ldap/ldap.service';
@@ -46,6 +46,7 @@ export class AccessRequestService implements OnApplicationBootstrap {
     actorUsername: string,
     action: string,
     ipAddress?: string,
+    certificateSerial?: string,
   ): Promise<void> {
     try {
       await this.accessRequestRepository.save({
@@ -57,6 +58,16 @@ export class AccessRequestService implements OnApplicationBootstrap {
         action,
         status: 'PENDING',
         ipAddress: ipAddress ?? null,
+        certificateSerial: certificateSerial ?? null,
+        sessionId: null,
+        managedAccountId: null,
+        connectorType: null,
+        sessionOpenedAt: null,
+        sessionClosedAt: null,
+        terminationReason: null,
+        activityCount: 0,
+        errorCount: 0,
+        lastActivityAt: null,
         decidedAt: null,
       });
     } catch {
@@ -83,7 +94,53 @@ export class AccessRequestService implements OnApplicationBootstrap {
   ): Promise<void> {
     await this.update(correlationId, {
       status,
-      decidedAt: status === 'PENDING' ? null : new Date(),
+      decidedAt: ['PENDING', 'AWAITING_APPROVAL'].includes(status)
+        ? null
+        : new Date(),
+    });
+  }
+
+  async setSessionDetails(
+    correlationId: string,
+    sessionId: string,
+    resource: Resource,
+  ): Promise<void> {
+    await this.update(correlationId, {
+      sessionId,
+      managedAccountId: resource.credentialReferenceId,
+      connectorType: resource.connectorType,
+      sessionOpenedAt: new Date(),
+    });
+  }
+
+  async recordSessionActivity(
+    correlationId: string,
+    failed: boolean,
+  ): Promise<void> {
+    const result = await this.accessRequestRepository
+      .createQueryBuilder()
+      .update(AccessRequest)
+      .set({
+        activityCount: () => 'activity_count + 1',
+        errorCount: failed ? () => 'error_count + 1' : () => 'error_count',
+        lastActivityAt: new Date(),
+      })
+      .where('correlation_id = :correlationId', { correlationId })
+      .andWhere('status = :status', { status: 'ACTIVE' })
+      .execute();
+
+    if (result.affected !== 1) {
+      throw new ServiceUnavailableException(
+        'Не удалось обновить сводку активности сессии',
+      );
+    }
+  }
+
+  async listSessionAccountability(limit = 200): Promise<AccessRequest[]> {
+    return this.accessRequestRepository.find({
+      where: { sessionId: Not(IsNull()) },
+      order: { requestedAt: 'DESC' },
+      take: Math.min(500, Math.max(1, limit)),
     });
   }
 
@@ -107,6 +164,7 @@ export class AccessRequestService implements OnApplicationBootstrap {
             {
               status: 'ERROR',
               decidedAt: new Date(),
+              terminationReason: 'REQUEST_RECOVERY',
             },
           );
 
@@ -157,7 +215,12 @@ export class AccessRequestService implements OnApplicationBootstrap {
         for (const request of activeRequests) {
           const updateResult = await repository.update(
             { correlationId: request.correlationId, status: 'ACTIVE' },
-            { status: 'CLOSED', decidedAt: new Date() },
+            {
+              status: 'CLOSED',
+              decidedAt: new Date(),
+              sessionClosedAt: new Date(),
+              terminationReason: 'BACKEND_RESTART',
+            },
           );
 
           if (updateResult.affected !== 1) {
@@ -199,7 +262,13 @@ export class AccessRequestService implements OnApplicationBootstrap {
 
         const updateResult = await repository.update(
           { correlationId, status: 'ACTIVE' },
-          { status: 'CLOSED', decidedAt: new Date() },
+          {
+            status: 'CLOSED',
+            decidedAt: new Date(),
+            sessionClosedAt: new Date(),
+            terminationReason:
+              eventType === 'SESSION_EXPIRED' ? 'TTL_EXPIRED' : 'USER_CLOSED',
+          },
         );
 
         if (updateResult.affected !== 1) {
@@ -249,6 +318,7 @@ export class AccessRequestService implements OnApplicationBootstrap {
     await this.auditService.record(
       {
         correlationId: request.correlationId,
+        sessionId: request.sessionId ?? undefined,
         eventTypeCode: eventType,
         resultCode: 'SUCCESS',
         severityCode: 'INFO',

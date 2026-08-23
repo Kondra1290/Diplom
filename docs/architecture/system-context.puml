@@ -1,0 +1,71 @@
+@startuml
+title Контекст системы управления привилегированным доступом
+left to right direction
+skinparam componentStyle rectangle
+skinparam shadowing false
+skinparam wrapWidth 220
+
+actor "Сотрудник" as Employee
+actor "Системный\nадминистратор PAM" as Admin
+actor "Аудитор" as Auditor
+
+rectangle "Рабочее место" {
+  component "Браузер\n+ клиентский сертификат" as Browser
+  component "Frontend\nДоступ / Консоль управления" as Frontend
+}
+
+rectangle "Контур PAM" {
+  component "Backend\nброкер доступа" as Backend
+  component "OPA\nрешения PBAC" as OPA
+  database "PostgreSQL\nметаданные, заявки, аудит" as MainDB
+  component "Vault KV / AppRole\nуправляемые секреты" as Vault
+  component "Vault Transit\nподпись контрольных точек" as Transit
+}
+
+database "OpenLDAP\nпользователи и группы" as LDAP
+component "Nginx\nmTLS-шлюз ресурсов" as Gateway
+
+rectangle "Целевые ресурсы" {
+  component "Grafana" as Grafana
+  component "Демо-приложение" as Demo
+  database "PostgreSQL demo\nзащищённые данные и JIT-роли" as TargetDB
+}
+
+database "Независимый приёмник\nконтрольных точек аудита\n(опционально развёртываемый)" as Checkpoint
+
+Employee --> Browser : выбирает ресурс
+Admin --> Browser : управляет PAM
+Browser --> Frontend : интерфейс
+Browser --> Backend : mTLS, сертификат, запрос
+
+Backend --> LDAP : LDAPS\nидентичность и группы
+Backend --> OPA : HTTPS/mTLS\nконтекст и решение
+Backend --> MainDB : каталог, права, заявки,\nсессии и аудит
+Backend --> Vault : HTTPS + AppRole\nсекрет только после allow
+Backend --> Gateway : mTLS\nброкерская сессия
+Backend --> TargetDB : локальное защищённое\nсоединение / JIT
+
+Gateway --> Grafana : внутренний канал
+Gateway --> Demo : внутренний канал
+
+Backend --> Transit : хэш вершины цепочки
+Transit --> Backend : цифровая подпись
+Backend ..> Checkpoint : mTLS, подписанная\nконтрольная точка
+Auditor --> MainDB : проверка журнала
+Auditor --> Checkpoint : независимая сверка
+
+note bottom of Backend
+  Пароли не возвращаются frontend.
+  Backend создаёт и контролирует сессию.
+end note
+
+note bottom of Vault
+  Только значения секретов.
+  Права пользователей находятся не здесь.
+end note
+
+note bottom of Checkpoint
+  Механизм предусмотрен реализацией.
+  Для независимости требуется отдельный узел.
+end note
+@enduml

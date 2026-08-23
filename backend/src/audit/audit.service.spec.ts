@@ -32,6 +32,7 @@ describe('AuditService', () => {
         id: '1',
         createdAt: new Date('2026-07-30T12:00:00Z'),
         correlationId: '00000000-0000-4000-8000-000000000001',
+        sessionId: '00000000-0000-4000-8000-000000000002',
         eventType: 'RESOURCE_UPDATED',
         result: 'SUCCESS',
         severity: 'INFO',

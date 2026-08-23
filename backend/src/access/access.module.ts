@@ -7,6 +7,11 @@ import { IntegrationsModule } from '../integrations/integrations.module';
 import { LdapModule } from '../ldap/ldap.module';
 import { ResourceModule } from '../resources/resource.module';
 import { AccessRequest } from './access-request.entity';
+import { AccessApproval } from './access-approval.entity';
+import { JitAccountLease } from './jit-account-lease.entity';
+import { AccessApprovalService } from './access-approval.service';
+import { AccessApprovalAdminController } from './access-approval-admin.controller';
+import { PostgresJitAccountService } from './postgres-jit-account.service';
 import { AccessRequestService } from './access-request.service';
 import { AccessSessionService } from './access-session.service';
 import { AccessController } from './access.controller';
@@ -19,10 +24,11 @@ import { PostgresResourceConnectorService } from './postgres-resource-connector.
 import { PostgresResourceController } from './postgres-resource.controller';
 import { TargetMtlsHttpService } from './target-mtls-http.service';
 import { WebResourceConnectorService } from './web-resource-connector.service';
+import { SessionAccountabilityAdminController } from './session-accountability-admin.controller';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([AccessRequest]),
+    TypeOrmModule.forFeature([AccessRequest, AccessApproval, JitAccountLease]),
     AuditModule,
     AuthModule,
     IntegrationsModule,
@@ -34,6 +40,8 @@ import { WebResourceConnectorService } from './web-resource-connector.service';
     DemoResourceProxyController,
     GrafanaProxyController,
     PostgresResourceController,
+    AccessApprovalAdminController,
+    SessionAccountabilityAdminController,
   ],
   providers: [
     AccessService,
@@ -44,12 +52,15 @@ import { WebResourceConnectorService } from './web-resource-connector.service';
     GrafanaConnectorService,
     PostgresResourceConnectorService,
     WebResourceConnectorService,
+    AccessApprovalService,
+    PostgresJitAccountService,
   ],
   exports: [
     AccessSessionService,
     DemoResourceConnectorService,
     GrafanaConnectorService,
     PostgresResourceConnectorService,
+    TargetMtlsHttpService,
   ],
 })
 export class AccessModule {}

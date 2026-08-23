@@ -74,7 +74,7 @@ class DemoApplicationState:
         credential_state_file: pathlib.Path | None = None,
     ) -> None:
         self.credentials = {
-            resource: CredentialRecord.create(username, password)
+            resource: {username: CredentialRecord.create(username, password)}
             for resource, (username, password) in credentials.items()
         }
         self.session_ttl_seconds = session_ttl_seconds
@@ -93,14 +93,33 @@ class DemoApplicationState:
     ) -> DemoApplicationState:
         payload = json.loads(credential_state_file.read_text(encoding="utf-8"))
         state = cls.__new__(cls)
-        state.credentials = {
-            resource: CredentialRecord(
-                username=record["username"],
-                salt=bytes.fromhex(record["salt"]),
-                password_hash=bytes.fromhex(record["passwordHash"]),
-            )
-            for resource, record in payload["credentials"].items()
-        }
+        version = payload.get("version", 1)
+
+        if version == 1:
+            state.credentials = {
+                resource: {
+                    record["username"]: CredentialRecord(
+                        username=record["username"],
+                        salt=bytes.fromhex(record["salt"]),
+                        password_hash=bytes.fromhex(record["passwordHash"]),
+                    )
+                }
+                for resource, record in payload["credentials"].items()
+            }
+        elif version == 2:
+            state.credentials = {
+                resource: {
+                    username: CredentialRecord(
+                        username=username,
+                        salt=bytes.fromhex(record["salt"]),
+                        password_hash=bytes.fromhex(record["passwordHash"]),
+                    )
+                    for username, record in accounts.items()
+                }
+                for resource, accounts in payload["credentials"].items()
+            }
+        else:
+            raise ValueError("Unsupported credential state version")
         state.session_ttl_seconds = session_ttl_seconds
         state.credential_state_file = credential_state_file
         state.sessions = {}
@@ -108,7 +127,7 @@ class DemoApplicationState:
         return state
 
     def authenticate(self, resource: str, username: str, password: str) -> str | None:
-        expected = self.credentials.get(resource)
+        expected = self.credentials.get(resource, {}).get(username)
 
         if expected is None or not expected.verify(username, password):
             return None
@@ -136,7 +155,8 @@ class DemoApplicationState:
             return False
 
         with self.lock:
-            expected = self.credentials.get(resource)
+            accounts = self.credentials.get(resource, {})
+            expected = accounts.get(username)
 
             if (
                 expected is None
@@ -144,7 +164,7 @@ class DemoApplicationState:
             ):
                 return False
 
-            self.credentials[resource] = CredentialRecord.create(username, new_password)
+            accounts[username] = CredentialRecord.create(username, new_password)
             self._save_credentials_locked()
             expired_tokens = [
                 token
@@ -156,6 +176,44 @@ class DemoApplicationState:
                 del self.sessions[token]
 
         return True
+
+    def add_account(
+        self,
+        resource: str,
+        username: str,
+        password: str,
+        replace: bool = False,
+    ) -> str:
+        if resource not in self.credentials:
+            return "resource_not_found"
+
+        normalized_username = username.replace("-", "").replace("_", "")
+
+        if not username or len(username) > 128 or not normalized_username.isalnum():
+            return "invalid_username"
+
+        if not password or len(password) < 20:
+            return "weak_password"
+
+        with self.lock:
+            accounts = self.credentials[resource]
+
+            if username in accounts and not replace:
+                return "account_exists"
+
+            accounts[username] = CredentialRecord.create(username, password)
+            expired_tokens = [
+                token
+                for token, session in self.sessions.items()
+                if session.resource == resource and session.username == username
+            ]
+
+            for token in expired_tokens:
+                del self.sessions[token]
+
+            self._save_credentials_locked()
+
+        return "created"
 
     def get_session(self, token: str | None, resource: str) -> DemoSession | None:
         if not token:
@@ -195,9 +253,10 @@ class DemoApplicationState:
         with self.lock:
             self.sessions.clear()
 
-        for resource, credential in list(self.credentials.items()):
-            credential.salt = b""
-            credential.password_hash = b""
+        for accounts in list(self.credentials.values()):
+            for credential in list(accounts.values()):
+                credential.salt = b""
+                credential.password_hash = b""
 
         self.credentials.clear()
 
@@ -209,14 +268,16 @@ class DemoApplicationState:
         path.parent.mkdir(mode=0o750, parents=True, exist_ok=True)
         temporary = path.with_name(f".{path.name}.{secrets.token_hex(8)}.tmp")
         payload = {
-            "version": 1,
+            "version": 2,
             "credentials": {
                 resource: {
-                    "username": record.username,
-                    "salt": record.salt.hex(),
-                    "passwordHash": record.password_hash.hex(),
+                    username: {
+                        "salt": record.salt.hex(),
+                        "passwordHash": record.password_hash.hex(),
+                    }
+                    for username, record in accounts.items()
                 }
-                for resource, record in self.credentials.items()
+                for resource, accounts in self.credentials.items()
             },
         }
         temporary.write_text(
@@ -423,6 +484,35 @@ def create_handler(state: DemoApplicationState):
                     return
 
                 self._send_json(200, {"status": "password_rotated"})
+                return
+
+            if relative_path == "api/accounts":
+                payload = self._read_json_body()
+
+                if payload is None:
+                    return
+
+                username = payload.get("username")
+                password = payload.get("password")
+                replace = payload.get("replace", False)
+
+                if (
+                    not isinstance(username, str)
+                    or not isinstance(password, str)
+                    or not isinstance(replace, bool)
+                ):
+                    self._send_json(400, {"error": "invalid_account"})
+                    return
+
+                result = state.add_account(resource, username, password, replace)
+                password = ""
+
+                if result == "created":
+                    self._send_json(201, {"status": "account_created"})
+                    return
+
+                status = 409 if result == "account_exists" else 400
+                self._send_json(status, {"error": result})
                 return
 
             token = self._read_session_token()

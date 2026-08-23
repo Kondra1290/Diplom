@@ -1,0 +1,58 @@
+@startuml
+title Работа системного администратора PAM
+left to right direction
+skinparam componentStyle rectangle
+skinparam shadowing false
+
+actor "Системный\nадминистратор" as Admin
+component "Консоль управления" as Console
+component "Backend\nпроверка canManageSystem" as Backend
+
+rectangle "Функции консоли" {
+  component "Заявки\nодобрить / отклонить / отменить" as Approvals
+  component "Пользователи\nсоздать / изменить / удалить" as Users
+  component "Индивидуальные права\nресурс + учётная запись\nIP + время + дни" as Rights
+  component "Каталог ресурсов\nрегистрация + включение" as Catalog
+  component "Сертификаты\nвыпуск + пауза + отзыв" as Certificates
+  component "Управляемые аккаунты\nротация + восстановление" as Accounts
+  component "Журнал аудита\nфильтр + экспорт" as Audit
+}
+
+database "OpenLDAP" as LDAP
+database "PostgreSQL PAM" as DB
+component "OPA" as OPA
+component "Vault" as Vault
+component "Коннекторы целей" as Connectors
+
+Admin --> Console : mTLS-сессия администратора
+Console --> Backend : административная операция
+Backend --> LDAP : подтвердить личность и группу admins
+
+Backend --> Approvals
+Backend --> Users
+Backend --> Rights
+Backend --> Catalog
+Backend --> Certificates
+Backend --> Accounts
+Backend --> Audit
+
+Users --> LDAP : пользователи и группы
+Rights --> DB : назначения и индивидуальные условия
+Rights --> OPA : используются при следующем решении
+Approvals --> DB : решения и сроки
+Catalog --> DB : метаданные и active/approval/JIT
+Certificates --> DB : состояние и серийный номер
+Accounts --> Vault : версия управляемого секрета
+Accounts --> Connectors : смена и проверка пароля цели
+Audit --> DB : чтение защищённого журнала
+
+note bottom of Backend
+  Административный URL не является полномочием.
+  Каждая операция заново проверяет системную роль.
+end note
+
+note bottom of Accounts
+  Пароли и внутренние пути Vault
+  не показываются администратору.
+end note
+@enduml

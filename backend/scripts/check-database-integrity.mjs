@@ -73,6 +73,9 @@ try {
     'audit_actions',
     'audit_object_types',
     'revoked_client_certificates',
+    'credential_references',
+    'credential_rotation_jobs',
+    'user_resource_access_policies',
     'schema_migrations',
   ];
   const missingTables = requiredTables.filter(
@@ -123,12 +126,29 @@ try {
       : migrationProblems.join('; '),
   );
 
+  const generatedUuidDefaultResult = await database.query(
+    `SELECT column_default
+       FROM information_schema.columns
+      WHERE table_schema = 'public'
+        AND table_name = 'user_resource_access_policies'
+        AND column_name = 'id'`,
+  );
+  const userPolicyUuidDefault =
+    generatedUuidDefaultResult.rows[0]?.column_default ?? '';
+  addCheck(
+    'user_access_policy_uuid_default',
+    /gen_random_uuid\(\)/i.test(userPolicyUuidDefault),
+    /gen_random_uuid\(\)/i.test(userPolicyUuidDefault)
+      ? 'database generates policy UUID values'
+      : 'user_resource_access_policies.id has no UUID default',
+  );
+
   const sensitiveColumnResult = await database.query(
     `SELECT table_name, column_name
        FROM information_schema.columns
       WHERE table_schema = 'public'
         AND column_name ~* '(password|secret|token|private.?key|credential)'
-        AND NOT (table_name = 'resources' AND column_name = 'credential_reference_id')
+        AND column_name <> 'credential_reference_id'
       ORDER BY table_name, column_name`,
   );
   addCheck(
@@ -144,7 +164,7 @@ try {
   const invalidStatusResult = await database.query(
     `SELECT count(*)::integer AS count
        FROM access_requests
-      WHERE status NOT IN ('PENDING', 'ALLOWED', 'DENIED', 'ISSUED', 'ACTIVE', 'CLOSED', 'ERROR')`,
+      WHERE status NOT IN ('PENDING', 'AWAITING_APPROVAL', 'ALLOWED', 'DENIED', 'ISSUED', 'ACTIVE', 'CLOSED', 'ERROR')`,
   );
   addCheck(
     'valid_access_request_statuses',
@@ -206,6 +226,7 @@ try {
     `SELECT count(*)::integer AS count
        FROM access_requests request
       WHERE request.status = 'CLOSED'
+        AND request.session_id IS NOT NULL
         AND NOT EXISTS (
           SELECT 1
             FROM audit_logs log
@@ -231,7 +252,7 @@ try {
             JOIN audit_event_types event_type
               ON event_type.id = log.event_type_id
            WHERE log.correlation_id = request.correlation_id
-             AND event_type.code = 'OPA_DENY'
+             AND event_type.code IN ('OPA_DENY', 'ACCESS_APPROVAL_REJECTED')
         )`,
   );
   addCheck(
@@ -259,19 +280,158 @@ try {
          ON reference.id = resource.credential_reference_id
       WHERE resource.active = true
         AND (
-          allowed_action <> 'open_session'
+          resource.allowed_action <> 'open_session'
           OR reference.id IS NULL
           OR reference.active = false
-          OR connector_type NOT IN ('http_basic', 'demo_cookie_proxy', 'grafana_basic_proxy', 'postgres_broker')
-          OR target_url IS NULL
-          OR target_url = ''
-          OR session_ttl_seconds NOT BETWEEN 60 AND 3600
+          OR resource.connector_type NOT IN ('http_basic', 'demo_cookie_proxy', 'grafana_basic_proxy', 'postgres_broker')
+          OR resource.target_url IS NULL
+          OR resource.target_url = ''
+          OR reference.connector_type IS DISTINCT FROM resource.connector_type
+          OR reference.target_url IS DISTINCT FROM resource.target_url
+          OR resource.session_ttl_seconds NOT BETWEEN 60 AND 3600
+          OR jsonb_typeof(resource.access_allowed_cidrs) <> 'array'
+          OR jsonb_array_length(resource.access_allowed_cidrs) = 0
+          OR resource.access_timezone = ''
+          OR resource.access_start_hour NOT BETWEEN 0 AND 23
+          OR resource.access_end_hour NOT BETWEEN 1 AND 24
+          OR resource.access_start_hour = resource.access_end_hour
+          OR jsonb_typeof(resource.access_allowed_weekdays) <> 'array'
+          OR jsonb_array_length(resource.access_allowed_weekdays) = 0
+          OR EXISTS (
+            SELECT 1
+              FROM jsonb_array_elements_text(resource.access_allowed_weekdays) AS weekday(value)
+             WHERE weekday.value NOT IN ('Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday')
+          )
         )`,
   );
   addCheck(
     'valid_active_resources',
     invalidResourceResult.rows[0].count === 0,
     `${invalidResourceResult.rows[0].count} invalid rows`,
+  );
+
+  const auditTriggerResult = await database.query(
+    `SELECT tgname
+       FROM pg_trigger
+      WHERE tgrelid = 'audit_logs'::regclass
+        AND NOT tgisinternal
+        AND tgname IN (
+          'trg_audit_logs_hash_chain',
+          'trg_audit_logs_no_update',
+          'trg_audit_logs_no_delete',
+          'trg_audit_logs_no_truncate'
+        )`,
+  );
+  addCheck(
+    'audit_logs_append_only_triggers',
+    auditTriggerResult.rows.length === 4,
+    `${auditTriggerResult.rows.length}/4 audit protection triggers found`,
+  );
+
+  const auditChainResult = await database.query(
+    `WITH ordered AS (
+       SELECT log.*,
+              lag(entry_hash) OVER (ORDER BY id) AS expected_previous_hash,
+              row_number() OVER (ORDER BY id) AS chain_position
+         FROM audit_logs log
+     )
+     SELECT count(*)::integer AS count
+       FROM ordered
+      WHERE entry_hash IS DISTINCT FROM CASE hash_schema_version
+              WHEN 1 THEN audit_log_calculate_hash(
+              previous_hash,
+              id,
+              created_at,
+              correlation_id,
+              event_type_id,
+              source_id,
+              result_id,
+              severity_id,
+              action_id,
+              object_type_id,
+              actor_username,
+              actor_role,
+              actor_groups,
+              object_name,
+              ip_address,
+              message
+              )
+              WHEN 2 THEN audit_log_calculate_hash_v2(
+                previous_hash,
+                id,
+                created_at,
+                correlation_id,
+                session_id,
+                event_type_id,
+                source_id,
+                result_id,
+                severity_id,
+                action_id,
+                object_type_id,
+                actor_username,
+                actor_role,
+                actor_groups,
+                object_name,
+                ip_address,
+                message
+              )
+            END
+         OR (chain_position = 1 AND previous_hash IS NOT NULL)
+         OR (chain_position > 1 AND previous_hash IS DISTINCT FROM expected_previous_hash)`,
+  );
+  addCheck(
+    'audit_logs_hash_chain',
+    auditChainResult.rows[0].count === 0,
+    `${auditChainResult.rows[0].count} invalid chain rows`,
+  );
+
+  const sessionAuditLinkResult = await database.query(
+    `SELECT count(*)::integer AS count
+       FROM audit_logs log
+       JOIN audit_event_types event_type
+         ON event_type.id = log.event_type_id
+       LEFT JOIN access_requests request
+         ON request.correlation_id = log.correlation_id
+      WHERE log.hash_schema_version = 2
+        AND event_type.code IN (
+          'SESSION_OPENED', 'SESSION_ACTIVITY', 'SESSION_CLOSED',
+          'SESSION_EXPIRED', 'RESOURCE_DISABLED_SESSION_CLOSED'
+        )
+        AND (
+          log.session_id IS NULL
+          OR request.session_id IS DISTINCT FROM log.session_id
+        )`,
+  );
+  addCheck(
+    'audit_session_links',
+    sessionAuditLinkResult.rows[0].count === 0,
+    `${sessionAuditLinkResult.rows[0].count} invalid session links`,
+  );
+
+  const invalidRotationResult = await database.query(
+    `SELECT count(*)::integer AS count
+       FROM credential_rotation_jobs
+      WHERE status NOT IN ('RUNNING', 'SUCCEEDED', 'FAILED', 'RECOVERY_REQUIRED', 'MANUAL_RECOVERY_REQUIRED', 'RECOVERED')
+         OR credential_reference_id IS NULL
+         OR recovery_attempts < 0
+         OR (recovery_context IS NOT NULL AND jsonb_typeof(recovery_context) <> 'array')`,
+  );
+  addCheck(
+    'valid_credential_rotation_jobs',
+    invalidRotationResult.rows[0].count === 0,
+    `${invalidRotationResult.rows[0].count} invalid rows`,
+  );
+
+  const staleRecoveryResult = await database.query(
+    `SELECT count(*)::integer AS count
+       FROM credential_rotation_jobs
+      WHERE status = 'RECOVERY_REQUIRED'
+        AND started_at < now() - interval '24 hours'`,
+  );
+  addCheck(
+    'no_stale_rotation_recovery_required',
+    staleRecoveryResult.rows[0].count === 0,
+    `${staleRecoveryResult.rows[0].count} stale rows`,
   );
 
   const allowedTargets = new Set(

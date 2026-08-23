@@ -1,18 +1,62 @@
 import {
   ArrayMaxSize,
+  ArrayMinSize,
   ArrayUnique,
   IsBoolean,
   IsArray,
   IsIn,
+  IsInt,
   IsNotEmpty,
   IsOptional,
   IsString,
   Matches,
   MaxLength,
+  Max,
+  Min,
   MinLength,
   ValidateNested,
 } from 'class-validator';
 import { Type } from 'class-transformer';
+
+export class LdapUserAccessPolicyDto {
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(32)
+  @IsString({ each: true })
+  @MaxLength(64, { each: true })
+  allowedCidrs!: string[];
+
+  @IsString()
+  @MaxLength(128)
+  timezone!: string;
+
+  @IsInt()
+  @Min(0)
+  @Max(23)
+  startHour!: number;
+
+  @IsInt()
+  @Min(1)
+  @Max(24)
+  endHour!: number;
+
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(7)
+  @IsIn(
+    [
+      'Monday',
+      'Tuesday',
+      'Wednesday',
+      'Thursday',
+      'Friday',
+      'Saturday',
+      'Sunday',
+    ],
+    { each: true },
+  )
+  allowedWeekdays!: string[];
+}
 
 export class LdapUserResourceAccessDto {
   @IsString()
@@ -22,6 +66,11 @@ export class LdapUserResourceAccessDto {
 
   @IsIn(['standard', 'read_only', 'read_write'])
   accessLevel!: 'standard' | 'read_only' | 'read_write';
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => LdapUserAccessPolicyDto)
+  accessPolicy?: LdapUserAccessPolicyDto;
 }
 
 export class CreateLdapUserDto {

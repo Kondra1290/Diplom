@@ -18,6 +18,10 @@ path "secret/data/resources/*" {
   capabilities = ["read", "update"]
 }
 
+path "secret/data/rotation-pending/*" {
+  capabilities = ["create", "read", "update", "delete"]
+}
+
 path "secret/data/ldap-service-account" {
   capabilities = ["read", "update"]
 }

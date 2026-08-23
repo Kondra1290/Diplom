@@ -183,6 +183,12 @@ if ($LASTEXITCODE -ne 0) {
   throw "Vault unseal failed with exit code $LASTEXITCODE."
 }
 
+& (Get-Command node.exe).Source (Join-Path $script:ProjectRoot 'vault\configure-audit.mjs')
+
+if ($LASTEXITCODE -ne 0) {
+  throw "Vault audit configuration failed with exit code $LASTEXITCODE."
+}
+
 $commandProcessor = $env:ComSpec
 
 if (-not (Test-TcpPort -HostName 'localhost' -Port 3000)) {

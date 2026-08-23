@@ -6,6 +6,7 @@ import {
   Get,
   Ip,
   Param,
+  ParseUUIDPipe,
   Patch,
   Post,
   UseGuards,
@@ -15,7 +16,10 @@ import { ClientCertificateGuard } from '../auth/client-certificate.guard';
 import { ClientIdentity } from '../auth/client-identity.decorator';
 import { LdapService, LdapUserIdentity } from '../ldap/ldap.service';
 import { CreateResourceDto } from './dto/create-resource.dto';
+import { AnalyzeResourceTargetDto } from './dto/analyze-resource-target.dto';
 import { UpdateResourceDto } from './dto/update-resource.dto';
+import { RotateCredentialDto } from './dto/rotate-credential.dto';
+import { UpdateManagedAccountLifecycleDto } from './dto/update-managed-account-lifecycle.dto';
 import { ResourceAdministrationService } from './resource-administration.service';
 import { CredentialRotationService } from './credential-rotation.service';
 
@@ -42,6 +46,16 @@ export class ResourceAdministrationController {
     return this.administrationService.listCredentialReferences();
   }
 
+  @Post('analyze-target')
+  async analyzeTarget(
+    @ClientIdentity() clientIdentity: string,
+    @Body() input: AnalyzeResourceTargetDto,
+  ) {
+    await this.requireAdministrator(clientIdentity);
+
+    return this.administrationService.analyzeTarget(input.targetUrl);
+  }
+
   @Get('rotations')
   async listRotations(@ClientIdentity() clientIdentity: string) {
     await this.requireAdministrator(clientIdentity);
@@ -49,11 +63,55 @@ export class ResourceAdministrationController {
     return this.credentialRotationService.list();
   }
 
+  @Patch('credential-references/:id/lifecycle')
+  async updateManagedAccountLifecycle(
+    @ClientIdentity() clientIdentity: string,
+    @Ip() ipAddress: string,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Body() input: UpdateManagedAccountLifecycleDto,
+  ) {
+    const actor = await this.requireAdministrator(clientIdentity);
+
+    return this.administrationService.updateManagedAccountLifecycle(id, input, {
+      actor,
+      ipAddress,
+    });
+  }
+
+  @Post('credential-references/:id/verify')
+  async verifyManagedAccount(
+    @ClientIdentity() clientIdentity: string,
+    @Ip() ipAddress: string,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+  ) {
+    const actor = await this.requireAdministrator(clientIdentity);
+
+    return this.credentialRotationService.verifyManagedAccount(id, {
+      actor,
+      ipAddress,
+    });
+  }
+
+  @Post('rotations/:jobId/retry')
+  async retryRotationRecovery(
+    @ClientIdentity() clientIdentity: string,
+    @Ip() ipAddress: string,
+    @Param('jobId', new ParseUUIDPipe({ version: '4' })) jobId: string,
+  ) {
+    const actor = await this.requireAdministrator(clientIdentity);
+
+    return this.credentialRotationService.retryRecovery(jobId, {
+      actor,
+      ipAddress,
+    });
+  }
+
   @Post(':code/rotate')
   async rotateCredential(
     @ClientIdentity() clientIdentity: string,
     @Ip() ipAddress: string,
     @Param('code') code: string,
+    @Body() input: RotateCredentialDto,
   ) {
     if (!/^[a-z0-9][a-z0-9._-]{1,127}$/.test(code)) {
       throw new BadRequestException('Некорректный код ресурса');
@@ -61,7 +119,11 @@ export class ResourceAdministrationController {
 
     const actor = await this.requireAdministrator(clientIdentity);
 
-    return this.credentialRotationService.rotate(code, { actor, ipAddress });
+    return this.credentialRotationService.rotate(code, {
+      actor,
+      ipAddress,
+      confirmPrivileged: input.confirmPrivileged === true,
+    });
   }
 
   @Post()

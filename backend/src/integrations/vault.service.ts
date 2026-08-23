@@ -5,6 +5,7 @@ import { HttpService } from '@nestjs/axios';
 import {
   Injectable,
   Logger,
+  OnModuleDestroy,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -37,13 +38,20 @@ interface CachedVaultToken {
   expiresAt: number;
 }
 
+interface VaultTransitSignResponse {
+  data: {
+    signature: string;
+    key_version: number;
+  };
+}
+
 export interface CredentialSecret {
   username: string;
   password: string;
 }
 
 @Injectable()
-export class VaultService {
+export class VaultService implements OnModuleDestroy {
   private readonly logger = new Logger(VaultService.name);
 
   private readonly vaultAddress: string;
@@ -88,6 +96,15 @@ export class VaultService {
     }
   }
 
+  onModuleDestroy(): void {
+    if (this.cachedToken) {
+      this.cachedToken.value = '';
+      this.cachedToken = undefined;
+    }
+    this.loginInFlight = undefined;
+    this.httpsAgent?.destroy();
+  }
+
   async readSecret<T = CredentialSecret>(
     secretPath = this.secretPath,
     secretMount = this.secretMount,
@@ -124,6 +141,68 @@ export class VaultService {
       throw new ServiceUnavailableException(
         'Не удалось получить секрет из Vault',
       );
+    }
+  }
+
+  async signAuditCheckpoint(
+    checkpoint: Buffer,
+    keyName = 'pam-audit-checkpoint',
+    transitMount = 'transit',
+  ): Promise<{ signature: string; keyVersion: number }> {
+    const mount = this.encodePath(transitMount);
+    const key = this.encodePath(keyName);
+    const url = `${this.vaultAddress}/v1/${mount}/sign/${key}`;
+
+    try {
+      const request = async (token: string) => {
+        const response = await firstValueFrom(
+          this.httpService.post<VaultTransitSignResponse>(
+            url,
+            {
+              input: checkpoint.toString('base64'),
+              hash_algorithm: 'sha2-256',
+            },
+            {
+              headers: { 'X-Vault-Token': token },
+              httpsAgent: this.httpsAgent,
+            },
+          ),
+        );
+        const signature = response.data.data?.signature;
+        const keyVersion = response.data.data?.key_version;
+
+        if (
+          typeof signature !== 'string' ||
+          !signature.startsWith('vault:v') ||
+          !Number.isInteger(keyVersion)
+        ) {
+          throw new Error('Vault Transit returned an invalid signature');
+        }
+
+        return { signature, keyVersion };
+      };
+
+      const token = await this.getToken();
+
+      try {
+        return await request(token);
+      } catch (error: unknown) {
+        if (this.getHttpStatus(error) !== 403) throw error;
+        this.cachedToken = undefined;
+        return await request(await this.getToken());
+      }
+    } catch (error: unknown) {
+      const status = this.getHttpStatus(error);
+      this.logger.error(
+        status === undefined
+          ? 'Vault Transit checkpoint signing failed'
+          : `Vault Transit checkpoint signing failed with HTTP ${status}`,
+      );
+      throw new ServiceUnavailableException(
+        'Не удалось подписать контрольную точку аудита',
+      );
+    } finally {
+      checkpoint.fill(0);
     }
   }
 

@@ -1,0 +1,65 @@
+@startuml
+title Компонентная архитектура Password Manager
+
+skinparam componentStyle rectangle
+skinparam shadowing false
+skinparam linetype ortho
+skinparam defaultTextAlignment center
+
+actor "Сотрудник" as Employee
+actor "Системный\nадминистратор" as Admin
+
+rectangle "Рабочее место" {
+  component "Браузер\nс клиентским сертификатом" as Browser
+  component "Frontend\nReact / Vite" as Frontend
+}
+
+rectangle "Контур управления доступом" {
+  component "Backend\nцентральный брокер" as Backend
+  component "OPA\nрешение allow / deny" as OPA
+  component "Vault\nсекреты и AppRole" as Vault
+  database "PostgreSQL\nкаталог, условия, заявки,\nсертификаты и аудит" as MainDB
+}
+
+rectangle "Каталог идентичностей" {
+  component "OpenLDAP\nпользователи и группы" as LDAP
+}
+
+rectangle "Контур целевых ресурсов" {
+  component "Nginx\nmTLS gateway" as Gateway
+  component "Grafana" as Grafana
+  component "Demo web resource" as Demo
+  database "PostgreSQL demo\nзащищённые данные" as TargetDB
+}
+
+Employee --> Browser : работает с ресурсами
+Admin --> Browser : управляет системой
+Browser --> Frontend : HTTPS
+Frontend --> Backend : mTLS API\nбез логинов и паролей
+
+Backend --> LDAP : LDAPS\nCN -> uid, группы
+Backend --> MainDB : каталог, условия,\nзаявки и аудит
+Backend --> OPA : пользователь + ресурс +\nIP + время + условия
+OPA --> Backend : allow / deny
+Backend --> Vault : HTTPS + AppRole\nчтение нужного секрета
+Vault --> Backend : служебные реквизиты
+
+Backend --> Gateway : HTTPS / mTLS
+Gateway --> Grafana : внутренний HTTP
+Gateway --> Demo : внутренний HTTP
+Backend --> TargetDB : брокерское\nподключение PostgreSQL
+
+Backend --> Frontend : launch URL + TTL\nбез секрета
+
+note right of Vault
+  Единственное хранилище
+  значений паролей
+end note
+
+note bottom of Backend
+  Создаёт и контролирует
+  короткоживущие сессии
+end note
+
+@enduml
+

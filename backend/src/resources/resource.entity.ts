@@ -54,8 +54,46 @@ export class Resource {
   })
   sessionTtlSeconds!: number;
 
+  @Column({ name: 'approval_required', type: 'boolean', default: false })
+  approvalRequired!: boolean;
+
+  @Column({ name: 'approval_ttl_seconds', type: 'integer', default: 900 })
+  approvalTtlSeconds!: number;
+
+  @Column({ name: 'dynamic_accounts', type: 'boolean', default: false })
+  dynamicAccounts!: boolean;
+
   @Column({ type: 'boolean', default: true })
   active!: boolean;
+
+  @Column({
+    name: 'access_allowed_cidrs',
+    type: 'jsonb',
+    default: () => `'["0.0.0.0/0", "::/0"]'::jsonb`,
+  })
+  accessAllowedCidrs!: string[];
+
+  @Column({
+    name: 'access_timezone',
+    type: 'varchar',
+    length: 128,
+    default: 'Europe/Moscow',
+  })
+  accessTimezone!: string;
+
+  @Column({ name: 'access_start_hour', type: 'integer', default: 0 })
+  accessStartHour!: number;
+
+  @Column({ name: 'access_end_hour', type: 'integer', default: 24 })
+  accessEndHour!: number;
+
+  @Column({
+    name: 'access_allowed_weekdays',
+    type: 'jsonb',
+    default: () =>
+      `'["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]'::jsonb`,
+  })
+  accessAllowedWeekdays!: string[];
 
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt!: Date;

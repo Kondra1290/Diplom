@@ -10,6 +10,8 @@ import { CredentialRotationService } from './credential-rotation.service';
 describe('ResourceAdministrationController', () => {
   const administrationService = {
     list: jest.fn(),
+    listCredentialReferences: jest.fn(),
+    analyzeTarget: jest.fn(),
     create: jest.fn(),
     update: jest.fn(),
   };
@@ -91,5 +93,24 @@ describe('ResourceAdministrationController', () => {
     await expect(controller.list('ivanov')).rejects.toBeInstanceOf(
       ForbiddenException,
     );
+  });
+
+  it('analyzes a target URL for a system administrator', async () => {
+    ldapService.findIdentity.mockResolvedValue({
+      username: 'admin1',
+      role: 'user',
+      groups: ['admins'],
+      canManageSystem: true,
+    });
+    administrationService.analyzeTarget.mockResolvedValue({
+      connectorType: 'grafana_basic_proxy',
+      credentialReferences: [],
+    });
+
+    await expect(
+      controller.analyzeTarget('admin1', {
+        targetUrl: 'https://192.168.56.11:8443/grafana/',
+      }),
+    ).resolves.toMatchObject({ connectorType: 'grafana_basic_proxy' });
   });
 });

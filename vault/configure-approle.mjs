@@ -13,6 +13,10 @@ const bootstrapPath = resolve(
 );
 const policyPath = resolve(import.meta.dirname, "backend-read.hcl");
 const backendEnvironmentPath = resolve(root, "backend/.env");
+const auditPublicKeyPath = resolve(
+  import.meta.dirname,
+  "runtime/audit-checkpoint-public-key.pem",
+);
 const roleName = "password-manager-backend";
 
 function readBootstrap() {
@@ -39,12 +43,17 @@ function readBootstrap() {
   );
   decipher.setAuthTag(Buffer.from(envelope.authenticationTag, "base64"));
 
-  const bootstrapJson = Buffer.concat([
+  const plaintext = Buffer.concat([
     decipher.update(Buffer.from(envelope.ciphertext, "base64")),
     decipher.final(),
-  ]).toString("utf8");
+  ]);
 
-  return JSON.parse(bootstrapJson);
+  try {
+    return JSON.parse(plaintext.toString("utf8"));
+  } finally {
+    encryptionKey.fill(0);
+    plaintext.fill(0);
+  }
 }
 
 function runVault(args, token, allowFailure = false) {
@@ -114,25 +123,47 @@ function configureAppRole(rootToken) {
     runVault(["auth", "enable", "approle"], rootToken);
   }
 
+  let previousSecretIdAccessors = listSecretIdAccessors(rootToken);
+  const existingRoleResult = runVault(
+    ["read", "-format=json", `auth/approle/role/${roleName}`],
+    rootToken,
+    true,
+  );
+  let roleExists = existingRoleResult.status === 0;
+
+  if (roleExists) {
+    const existingRole = JSON.parse(existingRoleResult.stdout).data ?? {};
+
+    if (existingRole.local_secret_ids !== true) {
+      runVault(["delete", `auth/approle/role/${roleName}`], rootToken);
+      previousSecretIdAccessors = [];
+      roleExists = false;
+    }
+  }
+
   runVault(["policy", "write", "backend-read", policyPath], rootToken);
+  const roleArguments = [
+    "write",
+    `auth/approle/role/${roleName}`,
+    "bind_secret_id=true",
+    "token_policies=backend-read",
+    "token_type=batch",
+    "token_ttl=15m",
+    "token_max_ttl=15m",
+    "token_no_default_policy=true",
+    "secret_id_ttl=720h",
+    "secret_id_num_uses=5000",
+    "secret_id_bound_cidrs=127.0.0.1/32",
+    "token_bound_cidrs=127.0.0.1/32",
+  ];
+
+  if (!roleExists) roleArguments.push("local_secret_ids=true");
+
   runVault(
-    [
-      "write",
-      `auth/approle/role/${roleName}`,
-      "bind_secret_id=true",
-      "token_policies=backend-read",
-      "token_type=batch",
-      "token_ttl=15m",
-      "token_max_ttl=15m",
-      "secret_id_ttl=720h",
-      "secret_id_num_uses=0",
-      "secret_id_bound_cidrs=127.0.0.1/32",
-      "token_bound_cidrs=127.0.0.1/32",
-    ],
+    roleArguments,
     rootToken,
   );
 
-  const previousSecretIdAccessors = listSecretIdAccessors(rootToken);
   const roleId = runVault(
     ["read", "-field=role_id", `auth/approle/role/${roleName}/role-id`],
     rootToken,
@@ -167,6 +198,43 @@ function configureAppRole(rootToken) {
     secretId,
     previousSecretIdAccessors,
   };
+}
+
+function configureAuditCheckpointSigning(rootToken) {
+  const mounts = JSON.parse(
+    runVault(["secrets", "list", "-format=json"], rootToken).stdout,
+  );
+
+  if (!mounts["transit/"]) {
+    runVault(["secrets", "enable", "transit"], rootToken);
+  }
+
+  const keyPath = "transit/keys/pam-audit-checkpoint";
+  let keyResult = runVault(["read", "-format=json", keyPath], rootToken, true);
+
+  if (keyResult.status !== 0) {
+    runVault(
+      [
+        "write",
+        keyPath,
+        "type=ecdsa-p256",
+        "exportable=false",
+        "allow_plaintext_backup=false",
+      ],
+      rootToken,
+    );
+    keyResult = runVault(["read", "-format=json", keyPath], rootToken);
+  }
+
+  const keyData = JSON.parse(keyResult.stdout).data ?? {};
+  const latestVersion = String(keyData.latest_version ?? "");
+  const publicKey = keyData.keys?.[latestVersion]?.public_key;
+
+  if (typeof publicKey !== "string" || !publicKey.includes("PUBLIC KEY")) {
+    throw new Error("Vault Transit did not return the checkpoint public key");
+  }
+
+  writeFileSync(auditPublicKeyPath, publicKey, "utf8");
 }
 
 function replaceBackendCredentials(roleId, secretId) {
@@ -208,6 +276,7 @@ function replaceBackendCredentials(roleId, secretId) {
 }
 
 const bootstrap = readBootstrap();
+configureAuditCheckpointSigning(bootstrap.root_token);
 const credentials = configureAppRole(bootstrap.root_token);
 const backupPath = replaceBackendCredentials(
   credentials.roleId,
@@ -219,8 +288,9 @@ process.stdout.write(
   [
     "Vault AppRole password-manager-backend configured.",
     "Short-lived batch token TTL: 15 minutes.",
-    "SecretID TTL: 30 days; login and issued tokens are bound to 127.0.0.1.",
+    "SecretID TTL: 30 days, maximum 5000 logins; login and issued tokens are bound to 127.0.0.1.",
     "Previous AppRole SecretIDs revoked.",
+    `Audit checkpoint public key exported: ${auditPublicKeyPath}`,
     `Environment backup created: ${backupPath}`,
     "",
   ].join("\n"),

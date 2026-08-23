@@ -20,6 +20,7 @@ import {
 @Entity({ name: 'audit_logs' })
 @Index('idx_audit_logs_correlation_id', ['correlationId'])
 @Index('idx_audit_logs_created_at', ['createdAt'])
+@Index('idx_audit_logs_session_id', ['sessionId'])
 export class AuditLog {
   @PrimaryGeneratedColumn({ type: 'bigint' })
   id!: string;
@@ -29,6 +30,9 @@ export class AuditLog {
 
   @Column({ name: 'correlation_id', type: 'uuid' })
   correlationId!: string;
+
+  @Column({ name: 'session_id', type: 'uuid', nullable: true })
+  sessionId!: string | null;
 
   @ManyToOne(() => AuditEventType, { eager: true, nullable: false })
   @JoinColumn({ name: 'event_type_id' })
@@ -86,4 +90,18 @@ export class AuditLog {
 
   @Column({ type: 'text', nullable: true })
   message!: string | null;
+
+  @Column({
+    name: 'previous_hash',
+    type: 'bytea',
+    nullable: true,
+    select: false,
+  })
+  previousHash!: Buffer | null;
+
+  @Column({ name: 'entry_hash', type: 'bytea', select: false })
+  entryHash!: Buffer;
+
+  @Column({ name: 'hash_schema_version', type: 'smallint', select: false })
+  hashSchemaVersion!: number;
 }

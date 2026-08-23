@@ -1,6 +1,8 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { Agent } from 'node:https';
+import { isIP } from 'node:net';
 import { isAbsolute, resolve } from 'node:path';
+import { domainToASCII } from 'node:url';
 
 import {
   Injectable,
@@ -13,6 +15,7 @@ import axios, { AxiosRequestConfig, AxiosResponse } from 'axios';
 @Injectable()
 export class TargetMtlsHttpService implements OnModuleDestroy {
   private readonly allowedTargets: Set<string>;
+  private readonly allowDnsHostnames: boolean;
   private readonly httpsAgent: Agent;
 
   constructor(private readonly configService: ConfigService) {
@@ -23,6 +26,9 @@ export class TargetMtlsHttpService implements OnModuleDestroy {
         .map((target) => target.trim().toLowerCase())
         .filter(Boolean),
     );
+    this.allowDnsHostnames =
+      this.configService.get<string>('ACCESS_TARGET_ALLOW_DNS_HOSTNAMES') ===
+      'true';
 
     if (this.allowedTargets.size === 0) {
       throw new Error(
@@ -66,13 +72,37 @@ export class TargetMtlsHttpService implements OnModuleDestroy {
   }
 
   validateTarget(target: URL): void {
-    if (target.protocol !== 'https:' || target.username || target.password) {
+    if (
+      target.protocol !== 'https:' ||
+      target.username ||
+      target.password ||
+      target.hash
+    ) {
       throw new ServiceUnavailableException(
         'Target resource must use HTTPS with no credentials in its URL',
       );
     }
 
-    const authority = `${target.hostname.toLowerCase()}:${target.port || '443'}`;
+    const normalizedHostname = domainToASCII(target.hostname).toLowerCase();
+
+    if (
+      !normalizedHostname ||
+      normalizedHostname !== target.hostname.toLowerCase()
+    ) {
+      throw new ServiceUnavailableException(
+        'Target resource hostname must be canonical ASCII',
+      );
+    }
+
+    const ipCandidate = normalizedHostname.replace(/^\[|\]$/g, '');
+
+    if (!this.allowDnsHostnames && isIP(ipCandidate) === 0) {
+      throw new ServiceUnavailableException(
+        'Target resource hostname must be a literal IP address to prevent DNS rebinding',
+      );
+    }
+
+    const authority = `${normalizedHostname}:${target.port || '443'}`;
 
     if (!this.allowedTargets.has(authority)) {
       throw new ServiceUnavailableException(

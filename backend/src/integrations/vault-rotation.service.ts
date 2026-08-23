@@ -2,7 +2,11 @@ import { existsSync, readFileSync } from 'node:fs';
 import { Agent } from 'node:https';
 
 import { HttpService } from '@nestjs/axios';
-import { Injectable, ServiceUnavailableException } from '@nestjs/common';
+import {
+  Injectable,
+  OnModuleDestroy,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { AxiosResponse } from 'axios';
 import { firstValueFrom } from 'rxjs';
@@ -36,7 +40,7 @@ export interface VersionedCredentialSecret {
 
 /** Uses a dedicated AppRole that can only read and update managed credentials. */
 @Injectable()
-export class VaultRotationService {
+export class VaultRotationService implements OnModuleDestroy {
   private readonly vaultAddress: string;
   private readonly roleId?: string;
   private readonly secretId?: string;
@@ -70,6 +74,14 @@ export class VaultRotationService {
 
   isConfigured(): boolean {
     return Boolean(this.roleId && this.secretId);
+  }
+
+  onModuleDestroy(): void {
+    if (this.cachedToken) {
+      this.cachedToken.value = '';
+      this.cachedToken = undefined;
+    }
+    this.httpsAgent?.destroy();
   }
 
   async readCredential(
@@ -125,19 +137,48 @@ export class VaultRotationService {
     return version;
   }
 
+  async deleteCredential(mount: string, path: string): Promise<void> {
+    await this.requestWithRetry(
+      'delete',
+      `${this.vaultAddress}/v1/${this.encodePath(mount)}/data/${this.encodePath(path)}`,
+      undefined,
+      true,
+    );
+  }
+
   private async requestWithRetry<T>(
-    method: 'get' | 'post',
+    method: 'get' | 'post' | 'delete',
     url: string,
     body?: unknown,
+    allowNotFound = false,
   ): Promise<AxiosResponse<T>> {
     this.requireConfigured();
 
     try {
       return await this.request<T>(method, url, body, await this.getToken());
     } catch (error: unknown) {
+      if (allowNotFound && this.getHttpStatus(error) === 404) {
+        return {} as AxiosResponse<T>;
+      }
+
       if (this.getHttpStatus(error) === 403) {
         this.cachedToken = undefined;
-        return this.request<T>(method, url, body, await this.getToken());
+        try {
+          return await this.request<T>(
+            method,
+            url,
+            body,
+            await this.getToken(),
+          );
+        } catch (retryError: unknown) {
+          if (allowNotFound && this.getHttpStatus(retryError) === 404) {
+            return {} as AxiosResponse<T>;
+          }
+
+          throw new ServiceUnavailableException(
+            'Credential rotation could not access Vault',
+          );
+        }
       }
 
       throw new ServiceUnavailableException(
@@ -147,7 +188,7 @@ export class VaultRotationService {
   }
 
   private async request<T>(
-    method: 'get' | 'post',
+    method: 'get' | 'post' | 'delete',
     url: string,
     body: unknown,
     token: string,
@@ -157,9 +198,15 @@ export class VaultRotationService {
       httpsAgent: this.httpsAgent,
     };
 
-    return method === 'get'
-      ? firstValueFrom(this.httpService.get<T>(url, configuration))
-      : firstValueFrom(this.httpService.post<T>(url, body, configuration));
+    if (method === 'get') {
+      return firstValueFrom(this.httpService.get<T>(url, configuration));
+    }
+
+    if (method === 'delete') {
+      return firstValueFrom(this.httpService.delete<T>(url, configuration));
+    }
+
+    return firstValueFrom(this.httpService.post<T>(url, body, configuration));
   }
 
   private async getToken(): Promise<string> {

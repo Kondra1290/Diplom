@@ -8,6 +8,7 @@ import {
 import { AxiosResponse } from 'axios';
 
 import { Resource } from '../resources/resource.entity';
+import { CONNECTOR_CONTRACTS } from './resource-connector-contract';
 import { SensitiveCredential } from './sensitive-credential';
 import { DemoCookieSessionState } from './target-session-state';
 import { TargetMtlsHttpService } from './target-mtls-http.service';
@@ -167,6 +168,19 @@ export class DemoResourceConnectorService {
     }
   }
 
+  async verifyCredential(
+    resource: Resource,
+    credential: SensitiveCredential,
+  ): Promise<void> {
+    const verification = await this.createSession(resource, credential);
+
+    try {
+      await this.closeSession(resource, verification);
+    } finally {
+      verification.cookie.fill(0);
+    }
+  }
+
   async proxy(
     resource: Resource,
     session: DemoCookieSessionState,
@@ -216,7 +230,9 @@ export class DemoResourceConnectorService {
   ): Promise<DemoProxyResponse> {
     const method = request.method.toUpperCase();
 
-    if (!['GET', 'HEAD', 'POST'].includes(method)) {
+    if (
+      !CONNECTOR_CONTRACTS.demo_cookie_proxy.allowedMethods.includes(method)
+    ) {
       throw new BadGatewayException('Demo resource method is not allowed');
     }
 
@@ -335,9 +351,31 @@ export class DemoResourceConnectorService {
       /\/{2,}/g,
       '/',
     );
-    baseUrl.search = query ? `?${query.replace(/^\?/, '')}` : '';
+    baseUrl.search = this.safeQuery(query);
 
     return baseUrl;
+  }
+
+  private safeQuery(query: string): string {
+    const normalized = query.replace(/^\?/, '');
+
+    if (normalized.length === 0) {
+      return '';
+    }
+
+    if (normalized.length > 2048 || this.hasControlCharacters(normalized)) {
+      throw new ServiceUnavailableException('Demo resource query is unsafe');
+    }
+
+    return `?${normalized}`;
+  }
+
+  private hasControlCharacters(value: string): boolean {
+    return [...value].some((character) => {
+      const code = character.charCodeAt(0);
+
+      return code <= 31 || code === 127;
+    });
   }
 
   private extractSessionCookie(response: AxiosResponse<ArrayBuffer>): string {

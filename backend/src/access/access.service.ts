@@ -5,18 +5,31 @@ import { ConfigService } from '@nestjs/config';
 
 import { AuditEventInput, AuditService } from '../audit/audit.service';
 import { createCertificateBoundSessionOwner } from '../auth/certificate-bound-session-owner';
-import { OpaAccessInput, OpaService } from '../integrations/opa.service';
+import {
+  createOpaResourcePolicy,
+  createOpaUserPolicy,
+  OpaAccessInput,
+  OpaService,
+} from '../integrations/opa.service';
 import { createPolicyRequestContext } from '../integrations/policy-request-context';
 import { CredentialSecret, VaultService } from '../integrations/vault.service';
 import { LdapService, LdapUserIdentity } from '../ldap/ldap.service';
 import { Resource } from '../resources/resource.entity';
-import { ResourceService } from '../resources/resource.service';
+import {
+  defaultUserAccessPolicy,
+  ResourceService,
+} from '../resources/resource.service';
 import { AccessRequestService } from './access-request.service';
 import {
   AccessSessionService,
   AccessSessionSummary,
 } from './access-session.service';
 import { AccessRequestDto } from './dto/access-request.dto';
+import {
+  AccessApprovalService,
+  AccessApprovalSummary,
+} from './access-approval.service';
+import { PostgresJitAccountService } from './postgres-jit-account.service';
 import {
   DemoProxyRequest,
   DemoProxyResponse,
@@ -56,7 +69,16 @@ export interface AccessAllowedResponse {
   session: AccessSessionSummary;
 }
 
-export type AccessResponse = AccessDeniedResponse | AccessAllowedResponse;
+export interface AccessPendingApprovalResponse {
+  allowed: false;
+  pendingApproval: true;
+  correlationId: string;
+  resource: string;
+  approval: AccessApprovalSummary;
+}
+
+export type AccessResponse =
+  AccessDeniedResponse | AccessAllowedResponse | AccessPendingApprovalResponse;
 
 export interface RestorableAccessSession {
   correlationId: string;
@@ -81,6 +103,8 @@ export class AccessService {
     private readonly grafanaConnectorService: GrafanaConnectorService,
     private readonly demoResourceConnectorService: DemoResourceConnectorService,
     private readonly postgresResourceConnectorService: PostgresResourceConnectorService,
+    private readonly accessApprovalService: AccessApprovalService,
+    private readonly postgresJitAccountService: PostgresJitAccountService,
   ) {
     const configuredCacheMs = Number(
       configService.get<string>(
@@ -128,6 +152,7 @@ export class AccessService {
       clientIdentity,
       dto.action,
       ipAddress,
+      certificateSerialNumber,
     );
 
     const baseAudit: Pick<
@@ -191,6 +216,13 @@ export class AccessService {
       resource: dto.resource,
       action: dto.action,
       request: policyRequest,
+      policy: createOpaResourcePolicy(resource),
+      user_policy: createOpaUserPolicy(
+        (await this.resourceService.findUserAccessPolicy(
+          identity.username,
+          resource.code,
+        )) ?? defaultUserAccessPolicy(),
+      ),
     };
 
     let allowed: boolean;
@@ -240,6 +272,35 @@ export class AccessService {
       severityCode: 'INFO',
       actionCode: 'check_access',
     });
+
+    if (resource.approvalRequired) {
+      if (dto.approvalId) {
+        await this.accessApprovalService.consume(
+          dto.approvalId,
+          identity.username,
+          resource.code,
+        );
+      } else {
+        const approval = await this.accessApprovalService.create(
+          correlationId,
+          identity,
+          resource,
+          dto.justification ?? '',
+          ipAddress,
+        );
+        await this.accessRequestService.setStatus(
+          correlationId,
+          'AWAITING_APPROVAL',
+        );
+        return {
+          allowed: false,
+          pendingApproval: true,
+          correlationId,
+          resource: resource.code,
+          approval,
+        };
+      }
+    }
     await this.accessRequestService.setStatus(correlationId, 'ALLOWED');
 
     let rawSecret: CredentialSecret | undefined;
@@ -247,13 +308,17 @@ export class AccessService {
     let targetSession: TargetSessionState | undefined;
 
     try {
-      const vaultPath = this.resolveVaultPath(resource, identity);
-      rawSecret = await this.vaultService.readSecret<CredentialSecret>(
-        vaultPath,
-        resource.vaultMount,
-      );
-      credentials = SensitiveCredential.consume(rawSecret);
-      rawSecret = undefined;
+      if (!(
+        resource.connectorType === 'postgres_broker' && resource.dynamicAccounts
+      )) {
+        const vaultPath = this.resolveVaultPath(resource, identity);
+        rawSecret = await this.vaultService.readSecret<CredentialSecret>(
+          vaultPath,
+          resource.vaultMount,
+        );
+        credentials = SensitiveCredential.consume(rawSecret);
+        rawSecret = undefined;
+      }
     } catch (error: unknown) {
       await this.accessRequestService.setStatus(correlationId, 'ERROR');
       await this.auditService.record({
@@ -286,27 +351,32 @@ export class AccessService {
     try {
       try {
         if (resource.connectorType === 'postgres_broker') {
-          targetSession =
-            await this.postgresResourceConnectorService.createSession(
-              resource,
-              identity.username,
-              identity.groups,
-              credentials,
-            );
+          targetSession = resource.dynamicAccounts
+            ? await this.postgresJitAccountService.create(
+                correlationId,
+                resource,
+                identity,
+              )
+            : await this.postgresResourceConnectorService.createSession(
+                resource,
+                identity.username,
+                identity.groups,
+                credentials!,
+              );
         } else if (resource.connectorType === 'grafana_basic_proxy') {
           targetSession = await this.grafanaConnectorService.createSession(
             resource,
-            credentials,
+            credentials!,
           );
         } else if (resource.connectorType === 'demo_cookie_proxy') {
           targetSession = await this.demoResourceConnectorService.createSession(
             resource,
-            credentials,
+            credentials!,
           );
         } else {
           targetSession = await this.webResourceConnectorService.createSession(
             resource,
-            credentials,
+            credentials!,
           );
         }
       } catch (error: unknown) {
@@ -321,7 +391,7 @@ export class AccessService {
         });
         throw error;
       } finally {
-        credentials.dispose();
+        credentials?.dispose();
         credentials = undefined;
       }
 
@@ -339,19 +409,18 @@ export class AccessService {
         actionCode: 'authenticate_target',
       });
 
-      await this.accessSessionService.closeOwnedResourceSessions(
-        sessionOwner,
-        resource.code,
-      );
+      if (resource.connectorType === 'grafana_basic_proxy') {
+        await this.accessSessionService.closeOwnedConnectorSessions(
+          sessionOwner,
+          resource.connectorType,
+        );
+      } else {
+        await this.accessSessionService.closeOwnedResourceSessions(
+          sessionOwner,
+          resource.code,
+        );
+      }
       await this.accessRequestService.setStatus(correlationId, 'ACTIVE');
-      await this.auditService.record({
-        ...identityAudit,
-        eventTypeCode: 'SESSION_OPENED',
-        resultCode: 'SUCCESS',
-        severityCode: 'INFO',
-        actionCode: 'open_session',
-      });
-
       const session = this.accessSessionService.create(
         sessionOwner,
         correlationId,
@@ -359,6 +428,20 @@ export class AccessService {
         targetSession,
       );
       targetSession = undefined;
+      await this.accessRequestService.setSessionDetails(
+        correlationId,
+        session.sessionId,
+        resource,
+      );
+      await this.auditService.record({
+        ...identityAudit,
+        sessionId: session.sessionId,
+        eventTypeCode: 'SESSION_OPENED',
+        resultCode: 'SUCCESS',
+        severityCode: 'INFO',
+        actionCode: 'open_session',
+        message: `Session ${session.sessionId} opened`,
+      });
 
       return {
         allowed: true,
@@ -373,12 +456,26 @@ export class AccessService {
     }
   }
 
+  resolveCurrentIdentity(clientIdentity: string): Promise<LdapUserIdentity> {
+    return this.ldapService.findIdentity(clientIdentity);
+  }
+
   private resolveVaultPath(
     resource: Resource,
     identity: LdapUserIdentity,
   ): string {
     if (resource.connectorType !== 'postgres_broker') {
       return resource.vaultPath;
+    }
+
+    if (resource.code === 'postgres-superuser-test') {
+      if (identity.groups.includes('resource-postgres-superuser-test-users')) {
+        return resource.vaultPath;
+      }
+
+      throw new ForbiddenException(
+        'Для пользователя не назначен тестовый профиль суперпользователя PostgreSQL',
+      );
     }
 
     if (identity.groups.includes('postgres-demo-editors')) {
@@ -488,9 +585,9 @@ export class AccessService {
       clientIdentity,
       certificateSerialNumber,
     );
-    const session = await this.accessSessionService.getOwnedForResource(
+    const session = await this.accessSessionService.getOwnedForConnector(
       sessionOwner,
-      'grafana',
+      'grafana_basic_proxy',
     );
     await this.requireActiveSessionAuthorization(
       session,
@@ -504,11 +601,22 @@ export class AccessService {
         'The active session is not a Grafana session',
       );
     }
+    const targetSession = session.targetSession;
 
-    return this.grafanaConnectorService.proxy(
-      session.resource,
-      session.targetSession,
-      request,
+    return this.runResourceOperation(
+      session.correlationId,
+      session.id,
+      clientIdentity,
+      session.resource.code,
+      request.method,
+      request.path || '/',
+      ipAddress,
+      () =>
+        this.grafanaConnectorService.proxy(
+          session.resource,
+          targetSession,
+          request,
+        ),
     );
   }
 
@@ -539,11 +647,22 @@ export class AccessService {
         'The active session is not a demo resource session',
       );
     }
+    const targetSession = session.targetSession;
 
-    return this.demoResourceConnectorService.proxy(
-      session.resource,
-      session.targetSession,
-      request,
+    return this.runResourceOperation(
+      session.correlationId,
+      session.id,
+      clientIdentity,
+      session.resource.code,
+      request.method,
+      request.path || '/',
+      ipAddress,
+      () =>
+        this.demoResourceConnectorService.proxy(
+          session.resource,
+          targetSession,
+          request,
+        ),
     );
   }
 
@@ -573,8 +692,16 @@ export class AccessService {
       sessionId,
       ipAddress,
     );
-    return this.postgresResourceConnectorService.listTables(
-      session.targetSession,
+    return this.runResourceOperation(
+      session.correlationId,
+      session.id,
+      clientIdentity,
+      session.resource.code,
+      'GET',
+      'postgres.tables',
+      ipAddress,
+      () =>
+        this.postgresResourceConnectorService.listTables(session.targetSession),
     );
   }
 
@@ -591,9 +718,19 @@ export class AccessService {
       sessionId,
       ipAddress,
     );
-    return this.postgresResourceConnectorService.readTable(
-      session.targetSession,
-      table,
+    return this.runResourceOperation(
+      session.correlationId,
+      session.id,
+      clientIdentity,
+      session.resource.code,
+      'GET',
+      `postgres.table.${table}`,
+      ipAddress,
+      () =>
+        this.postgresResourceConnectorService.readTable(
+          session.targetSession,
+          table,
+        ),
     );
   }
 
@@ -611,10 +748,20 @@ export class AccessService {
       sessionId,
       ipAddress,
     );
-    return this.postgresResourceConnectorService.insertRow(
-      session.targetSession,
-      table,
-      values,
+    return this.runResourceOperation(
+      session.correlationId,
+      session.id,
+      clientIdentity,
+      session.resource.code,
+      'POST',
+      `postgres.table.${table}`,
+      ipAddress,
+      () =>
+        this.postgresResourceConnectorService.insertRow(
+          session.targetSession,
+          table,
+          values,
+        ),
     );
   }
 
@@ -633,11 +780,21 @@ export class AccessService {
       sessionId,
       ipAddress,
     );
-    return this.postgresResourceConnectorService.updateRow(
-      session.targetSession,
-      table,
-      rowId,
-      values,
+    return this.runResourceOperation(
+      session.correlationId,
+      session.id,
+      clientIdentity,
+      session.resource.code,
+      'PATCH',
+      `postgres.table.${table}.${rowId}`,
+      ipAddress,
+      () =>
+        this.postgresResourceConnectorService.updateRow(
+          session.targetSession,
+          table,
+          rowId,
+          values,
+        ),
     );
   }
 
@@ -655,11 +812,107 @@ export class AccessService {
       sessionId,
       ipAddress,
     );
-    await this.postgresResourceConnectorService.deleteRow(
-      session.targetSession,
-      table,
-      rowId,
+    await this.runResourceOperation(
+      session.correlationId,
+      session.id,
+      clientIdentity,
+      session.resource.code,
+      'DELETE',
+      `postgres.table.${table}.${rowId}`,
+      ipAddress,
+      () =>
+        this.postgresResourceConnectorService.deleteRow(
+          session.targetSession,
+          table,
+          rowId,
+        ),
     );
+  }
+
+  private async runResourceOperation<T>(
+    correlationId: string,
+    sessionId: string,
+    username: string,
+    resourceCode: string,
+    method: string,
+    operation: string,
+    ipAddress: string | undefined,
+    execute: () => Promise<T>,
+  ): Promise<T> {
+    try {
+      const result = await execute();
+      await this.recordResourceActivity(
+        correlationId,
+        sessionId,
+        username,
+        resourceCode,
+        method,
+        operation,
+        ipAddress,
+        'SUCCESS',
+      );
+      await this.accessRequestService.recordSessionActivity(
+        correlationId,
+        false,
+      );
+      return result;
+    } catch (error: unknown) {
+      await this.recordResourceActivity(
+        correlationId,
+        sessionId,
+        username,
+        resourceCode,
+        method,
+        operation,
+        ipAddress,
+        'ERROR',
+      ).catch(() => undefined);
+      await this.accessRequestService
+        .recordSessionActivity(correlationId, true)
+        .catch(() => undefined);
+      throw error;
+    }
+  }
+
+  private async recordResourceActivity(
+    correlationId: string,
+    sessionId: string,
+    username: string,
+    resourceCode: string,
+    method: string,
+    operation: string,
+    ipAddress?: string,
+    resultCode: 'SUCCESS' | 'ERROR' = 'SUCCESS',
+  ): Promise<void> {
+    const normalizedMethod = method.toUpperCase();
+    const changesResource = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(
+      normalizedMethod,
+    );
+
+    if (
+      !changesResource &&
+      operation !== 'postgres.tables' &&
+      !operation.startsWith('postgres.table.') &&
+      !operation.startsWith('/api/')
+    ) {
+      return;
+    }
+
+    await this.auditService.record({
+      correlationId,
+      sessionId,
+      eventTypeCode: changesResource
+        ? 'TARGET_RESOURCE_CHANGED'
+        : 'TARGET_RESOURCE_READ',
+      resultCode,
+      severityCode: resultCode === 'SUCCESS' ? 'INFO' : 'WARN',
+      actionCode: 'use_resource_session',
+      objectTypeCode: 'TARGET_RESOURCE',
+      actorUsername: username,
+      objectName: resourceCode,
+      ipAddress,
+      message: `${normalizedMethod} ${operation} ${resultCode}`.slice(0, 500),
+    });
   }
 
   private async getPostgresSession(
@@ -750,6 +1003,11 @@ export class AccessService {
 
     try {
       const identity = await this.ldapService.findIdentity(clientIdentity);
+      const userPolicy =
+        (await this.resourceService.findUserAccessPolicy(
+          identity.username,
+          resource.code,
+        )) ?? defaultUserAccessPolicy();
       const allowed = await this.opaService.isAllowed({
         user: {
           username: identity.username,
@@ -759,11 +1017,14 @@ export class AccessService {
         resource: resource.code,
         action: resource.allowedAction,
         request: requestContext,
+        policy: createOpaResourcePolicy(resource),
+        user_policy: createOpaUserPolicy(userPolicy),
       });
 
       if (!allowed) {
         await this.auditService.record({
           correlationId: session.correlationId,
+          sessionId: session.id,
           eventTypeCode: 'OPA_DENY',
           resultCode: 'DENY',
           severityCode: 'WARN',

@@ -4,6 +4,7 @@ import { ConfigService } from '@nestjs/config';
 import { CertificateRevocationService } from '../auth/certificate-revocation.service';
 import { AccessController } from './access.controller';
 import { AccessService } from './access.service';
+import { AccessApprovalService } from './access-approval.service';
 
 describe('AccessController', () => {
   let controller: AccessController;
@@ -27,6 +28,10 @@ describe('AccessController', () => {
           useValue: {
             requestAccess: jest.fn(),
           },
+        },
+        {
+          provide: AccessApprovalService,
+          useValue: { listMine: jest.fn() },
         },
       ],
     }).compile();

@@ -5,6 +5,7 @@ import { CertificateRevocationService } from '../auth/certificate-revocation.ser
 import { LdapService } from '../ldap/ldap.service';
 import { AuditController } from './audit.controller';
 import { AuditService } from './audit.service';
+import { AuditCheckpointService } from './audit-checkpoint.service';
 import { AuditQueryDto } from './dto/audit-query.dto';
 
 describe('AuditController', () => {
@@ -12,6 +13,10 @@ describe('AuditController', () => {
   const auditService = {
     findRecent: jest.fn(),
     exportCsv: jest.fn(),
+  };
+  const checkpointService = {
+    status: jest.fn(),
+    createAndSend: jest.fn(),
   };
   const ldapService = {
     findIdentity: jest.fn(),
@@ -32,6 +37,10 @@ describe('AuditController', () => {
         {
           provide: AuditService,
           useValue: auditService,
+        },
+        {
+          provide: AuditCheckpointService,
+          useValue: checkpointService,
         },
         {
           provide: LdapService,

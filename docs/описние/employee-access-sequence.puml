@@ -1,0 +1,66 @@
+@startuml
+title Получение сотрудником доступа без раскрытия пароля
+
+skinparam shadowing false
+autonumber
+
+actor "Сотрудник" as User
+participant "Браузер / Frontend" as UI
+participant "Backend" as Backend
+database "PostgreSQL" as DB
+participant "OpenLDAP" as LDAP
+participant "OPA" as OPA
+participant "Vault" as Vault
+participant "Коннектор ресурса" as Connector
+participant "Целевой ресурс" as Target
+
+User -> UI : Открывает приложение
+UI -> Backend : HTTPS с клиентским сертификатом
+Backend -> DB : Проверить статус серийного номера
+Backend -> LDAP : Найти uid по CN, получить группы
+LDAP --> Backend : Личность и группы
+Backend -> DB : Получить активный каталог\nи индивидуальные условия
+Backend -> OPA : Проверить каждый ресурс\n(группы, IP, время, дни)
+OPA --> Backend : allow / deny
+Backend --> UI : Только доступные сейчас ресурсы
+
+User -> UI : Выбирает ресурс\nи нажимает «Получить доступ»
+UI -> Backend : Запрос открытия сессии
+Backend -> DB : Создать заявку PENDING\nи первое событие аудита
+Backend -> LDAP : Повторно проверить пользователя и группы
+Backend -> OPA : user + groups + resource + action\n+ IP + time + individual policy
+
+alt Доступ запрещён
+  OPA --> Backend : deny
+  Backend -> DB : DENIED + события аудита
+  Backend --> UI : Безопасное сообщение об отказе
+else Доступ разрешён
+  OPA --> Backend : allow
+  Backend -> DB : Проверить, что ресурс активен
+  Backend -> Vault : AppRole login и чтение\nодной служебной учётной записи
+  Vault --> Backend : Логин и пароль
+  Backend -> Connector : Передать реквизиты только\nна время создания доступа
+  Connector -> Target : Вход через защищённый канал
+  Target --> Connector : Cookie, соединение или содержимое
+  Connector --> Backend : Состояние целевой сессии
+  Backend -> Backend : Удалить ссылки на пароль\nи очистить контролируемые буферы
+  Backend -> DB : ACTIVE + аудит открытия
+  Backend --> UI : sessionId + launchUrl + expiresAt
+  User -> UI : Нажимает «Открыть ресурс»
+  UI -> Backend : Запрос по launchUrl\nс тем же сертификатом
+  Backend -> DB : Проверить активность ресурса\nи статус сертификата
+  Backend -> LDAP : Повторно подтвердить пользователя
+  Backend -> OPA : Повторно проверить текущие условия
+  Backend -> Target : Проксировать запрос\nс серверной сессией
+  Target --> Backend : Результат
+  Backend --> UI : Интерфейс ресурса без пароля
+end
+
+opt Завершение, истечение TTL или отзыв права
+  Backend -> Target : Logout / закрытие подключения
+  Backend -> DB : CLOSED или EXPIRED + аудит
+  Backend --> UI : Сессия больше недоступна
+end
+
+@enduml
+

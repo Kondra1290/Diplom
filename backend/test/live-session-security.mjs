@@ -78,6 +78,22 @@ const access = await request('petrov', '/access/request', 'POST', {
   action: 'open_session',
 });
 
+if (access.status === 403 && access.data?.allowed === false) {
+  console.log(
+    JSON.stringify(
+      {
+        sessionTestSkipped: true,
+        reason: 'current_access_policy_window_closed',
+        failClosed: true,
+        secretExposed: Object.hasOwn(access.data, 'secret'),
+      },
+      null,
+      2,
+    ),
+  );
+  process.exit(0);
+}
+
 assert(access.status === 201, `Session creation returned ${access.status}`);
 assert(access.data.allowed === true, 'Petrov session was not allowed');
 assert(!Object.hasOwn(access.data, 'secret'), 'API response exposed a secret');

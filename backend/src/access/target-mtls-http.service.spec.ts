@@ -3,6 +3,11 @@ import { AxiosRequestConfig } from 'axios';
 
 import { TargetMtlsHttpService } from './target-mtls-http.service';
 
+jest.mock('node:fs', () => ({
+  existsSync: jest.fn(() => true),
+  readFileSync: jest.fn(() => Buffer.from('mock-certificate-material')),
+}));
+
 const mockAxiosRequest =
   jest.fn<(configuration: AxiosRequestConfig) => Promise<unknown>>();
 
@@ -26,6 +31,7 @@ describe('TargetMtlsHttpService', () => {
     };
 
     return new TargetMtlsHttpService({
+      get: jest.fn(() => undefined),
       getOrThrow: jest.fn((name: string) => {
         const value = settings[name];
 
@@ -69,6 +75,30 @@ describe('TargetMtlsHttpService', () => {
         method: 'GET',
       }),
     ).rejects.toThrow('must use HTTPS');
+    expect(mockAxiosRequest).not.toHaveBeenCalled();
+    service.onModuleDestroy();
+  });
+
+  it('rejects targets with URL fragments before making a network request', async () => {
+    const service = createService();
+
+    await expect(
+      service.request(new URL('https://192.168.56.11:8443/health#secret'), {
+        method: 'GET',
+      }),
+    ).rejects.toThrow('must use HTTPS');
+    expect(mockAxiosRequest).not.toHaveBeenCalled();
+    service.onModuleDestroy();
+  });
+
+  it('rejects DNS hostnames by default to prevent DNS rebinding', async () => {
+    const service = createService();
+
+    await expect(
+      service.request(new URL('https://gateway.example:8443/health'), {
+        method: 'GET',
+      }),
+    ).rejects.toThrow('literal IP address');
     expect(mockAxiosRequest).not.toHaveBeenCalled();
     service.onModuleDestroy();
   });
