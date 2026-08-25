@@ -10,6 +10,44 @@ import { CertificateRevocationService } from './certificate-revocation.service';
 import { AuthenticatedRequest } from './client-identity.decorator';
 import { normalizeCertificateSerialNumber } from './certificate-revocation.service';
 
+interface HardwareCertificateEnvironment {
+  ADMIN_HARDWARE_CERTIFICATE_REQUIRED?: string;
+  ADMIN_HARDWARE_USERNAME?: string;
+  ADMIN_HARDWARE_CERTIFICATE_SERIALS?: string;
+}
+
+export function isHardwareAdminCertificateAllowed(
+  identity: string,
+  serialNumber: string,
+  environment: HardwareCertificateEnvironment = process.env,
+): boolean {
+  const required =
+    environment.ADMIN_HARDWARE_CERTIFICATE_REQUIRED?.trim().toLowerCase() ===
+    'true';
+
+  if (!required) {
+    return true;
+  }
+
+  const protectedUsername =
+    environment.ADMIN_HARDWARE_USERNAME?.trim() || 'admin1';
+
+  if (identity !== protectedUsername) {
+    return true;
+  }
+
+  const allowedSerialNumbers = new Set(
+    (environment.ADMIN_HARDWARE_CERTIFICATE_SERIALS ?? '')
+      .split(',')
+      .map((item) => normalizeCertificateSerialNumber(item))
+      .filter(Boolean),
+  );
+
+  return allowedSerialNumbers.has(
+    normalizeCertificateSerialNumber(serialNumber),
+  );
+}
+
 @Injectable()
 export class ClientCertificateGuard implements CanActivate {
   constructor(
@@ -48,6 +86,12 @@ export class ClientCertificateGuard implements CanActivate {
     ) {
       throw new UnauthorizedException(
         'Клиентский сертификат отозван, приостановлен или не содержит серийный номер',
+      );
+    }
+
+    if (!isHardwareAdminCertificateAllowed(identity, serialNumber)) {
+      throw new UnauthorizedException(
+        'Для системного администратора требуется разрешённый аппаратный сертификат Рутокен',
       );
     }
 

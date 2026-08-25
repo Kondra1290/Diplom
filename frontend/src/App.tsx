@@ -94,6 +94,68 @@ interface CurrentIdentity {
   canApproveAccess: boolean;
 }
 
+type LoginChoiceId = "admin1" | "approver" | "ivanov" | "petrov";
+
+interface LoginChoice {
+  id: LoginChoiceId;
+  expectedUsernames: string[];
+  title: string;
+  role: string;
+  description: string;
+  hardwareRequired?: boolean;
+}
+
+const LOGIN_CHOICES: LoginChoice[] = [
+  {
+    id: "admin1",
+    expectedUsernames: ["admin1"],
+    title: "admin1",
+    role: "Системный администратор",
+    description: "Управление пользователями, ресурсами и аудитом",
+    hardwareRequired: true,
+  },
+  {
+    id: "approver",
+    expectedUsernames: ["approver", "approver1"],
+    title: "approver",
+    role: "Согласующий доступа",
+    description: "Одобрение и отклонение заявок сотрудников",
+  },
+  {
+    id: "ivanov",
+    expectedUsernames: ["ivanov"],
+    title: "ivanov",
+    role: "Привилегированный пользователь",
+    description: "Доступ к назначенным привилегированным ресурсам",
+  },
+  {
+    id: "petrov",
+    expectedUsernames: ["petrov"],
+    title: "petrov",
+    role: "Пользователь",
+    description: "Доступ к назначенным рабочим ресурсам",
+  },
+];
+
+function loginChoiceMatchesIdentity(
+  choice: LoginChoice,
+  identity: CurrentIdentity,
+): boolean {
+  if (!choice.expectedUsernames.includes(identity.username)) {
+    return false;
+  }
+
+  if (choice.id === "admin1") {
+    return identity.canManageSystem;
+  }
+
+  if (choice.id === "approver") {
+    return identity.canApproveAccess && !identity.canManageSystem;
+  }
+
+  return !identity.canManageSystem && !identity.canApproveAccess;
+}
+
 interface AuditLogSummary {
   id: string;
   createdAt: string;
@@ -1049,6 +1111,10 @@ function App() {
   const isAdminConsole = normalizedPath === "/admin";
   const isApproverConsole = normalizedPath === "/approver";
   const isManagementConsole = isAdminConsole || isApproverConsole;
+  const requiresLoginChoice = normalizedPath === "/";
+  const [selectedLoginChoiceId, setSelectedLoginChoiceId] =
+    useState<LoginChoiceId>();
+  const [loginSelectionError, setLoginSelectionError] = useState<string>();
   const [resources, setResources] = useState<ResourceSummary[]>([]);
   const [resource, setResource] = useState("");
   const [action, setAction] = useState("open_session");
@@ -1162,13 +1228,38 @@ function App() {
   const hasOpenApprovalForSelectedResource =
     pendingApproval?.resourceCode === resource &&
     ["PENDING", "APPROVED"].includes(pendingApproval.status);
+  const selectedLoginChoice = LOGIN_CHOICES.find(
+    (choice) => choice.id === selectedLoginChoiceId,
+  );
+
+  function chooseLogin(choiceId: LoginChoiceId): void {
+    setLoginSelectionError(undefined);
+    setCatalogError(undefined);
+    setIsCatalogLoading(true);
+    setSelectedLoginChoiceId(choiceId);
+  }
 
   useEffect(() => {
     let cancelled = false;
 
+    if (requiresLoginChoice && !selectedLoginChoice) {
+      return () => {
+        cancelled = true;
+      };
+    }
+
     async function loadContext() {
       try {
         const currentIdentity = await getJson<CurrentIdentity>("/ldap/me");
+
+        if (
+          selectedLoginChoice &&
+          !loginChoiceMatchesIdentity(selectedLoginChoice, currentIdentity)
+        ) {
+          throw new Error(
+            `Браузер предъявил сертификат пользователя ${currentIdentity.username}, а выбран пользователь ${selectedLoginChoice.title}. Используйте отдельный профиль браузера и правильный сертификат.`,
+          );
+        }
 
         if (!isManagementConsole && currentIdentity.canManageSystem) {
           window.location.replace("/admin");
@@ -1359,13 +1450,21 @@ function App() {
         }
       } catch (loadError: unknown) {
         if (!cancelled) {
-          setCatalogError(
+          const message =
             loadError instanceof TypeError
-              ? "Не удалось подключиться к backend по mTLS."
+              ? selectedLoginChoice?.hardwareRequired
+                ? "TLS-проверка сертификата admin1 не завершилась. Подключите Рутокен Lite и убедитесь, что закрытый ключ сертификата привязан к аппаратному CSP/KSP, а не к Microsoft Software Key Storage Provider. Затем полностью перезапустите браузер и повторите вход."
+                : "Не удалось предъявить клиентский сертификат. Проверьте сертификат выбранного пользователя и повторите вход."
               : loadError instanceof Error
                 ? loadError.message
-                : "Не удалось загрузить контекст пользователя.",
-          );
+                : "Не удалось загрузить контекст пользователя.";
+
+          if (requiresLoginChoice && selectedLoginChoice) {
+            setLoginSelectionError(message);
+            setSelectedLoginChoiceId(undefined);
+          } else {
+            setCatalogError(message);
+          }
         }
       } finally {
         if (!cancelled) {
@@ -1379,7 +1478,13 @@ function App() {
     return () => {
       cancelled = true;
     };
-  }, [isAdminConsole, isApproverConsole, isManagementConsole]);
+  }, [
+    isAdminConsole,
+    isApproverConsole,
+    isManagementConsole,
+    requiresLoginChoice,
+    selectedLoginChoice,
+  ]);
 
   useEffect(() => {
     if (!isResourceModalOpen) {
@@ -2589,6 +2694,72 @@ function App() {
           : "Не удалось завершить сессию доступа.",
       );
     }
+  }
+
+  if (requiresLoginChoice && !selectedLoginChoice) {
+    return (
+      <main className="login-choice-shell">
+        <section className="login-choice-panel" aria-labelledby="login-choice-title">
+          <div className="login-choice-brand" aria-hidden="true">
+            PM
+          </div>
+          <p className="eyebrow">Password Manager</p>
+          <h1 id="login-choice-title">Выберите пользователя</h1>
+          <p className="login-choice-intro">
+            После выбора браузер запросит клиентский сертификат. Выбор роли не
+            заменяет сертификатную аутентификацию.
+          </p>
+
+          {loginSelectionError && (
+            <div className="message error-message login-choice-error" role="alert">
+              <strong>Вход не выполнен</strong>
+              <p>{loginSelectionError}</p>
+            </div>
+          )}
+
+          <div className="login-choice-grid">
+            {LOGIN_CHOICES.map((choice) => (
+              <button
+                className={`login-choice-card${choice.hardwareRequired ? " hardware-required" : ""}`}
+                type="button"
+                key={choice.id}
+                onClick={() => chooseLogin(choice.id)}
+              >
+                <span className="login-choice-title">{choice.title}</span>
+                <span className="login-choice-role">{choice.role}</span>
+                <span className="login-choice-description">
+                  {choice.description}
+                </span>
+                {choice.hardwareRequired && (
+                  <span className="login-choice-hardware">
+                    Требуется Рутокен Lite
+                  </span>
+                )}
+              </button>
+            ))}
+          </div>
+        </section>
+      </main>
+    );
+  }
+
+  if (requiresLoginChoice && selectedLoginChoice && isCatalogLoading) {
+    return (
+      <main className="login-choice-shell">
+        <section className="login-choice-panel login-verification" aria-live="polite">
+          <div className="login-choice-brand" aria-hidden="true">
+            PM
+          </div>
+          <p className="eyebrow">Проверка сертификата</p>
+          <h1>Проверяем пользователя {selectedLoginChoice.title}</h1>
+          <p className="login-choice-intro">
+            {selectedLoginChoice.hardwareRequired
+              ? "Подключите Рутокен Lite и подтвердите использование сертификата admin1."
+              : "Выберите соответствующий клиентский сертификат в системном окне браузера."}
+          </p>
+        </section>
+      </main>
+    );
   }
 
   return (
