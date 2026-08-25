@@ -809,12 +809,31 @@ export class PostgresResourceConnectorService {
 
     if (
       target.protocol !== 'postgresql:' ||
-      !['127.0.0.1', 'localhost', '::1'].includes(target.hostname) ||
       target.username ||
       target.password
     ) {
       throw new ServiceUnavailableException(
-        'The demonstration PostgreSQL resource must use a credential-free loopback URL',
+        'The demonstration PostgreSQL resource must use a credential-free PostgreSQL URL',
+      );
+    }
+
+    const port = Number(target.port || 5432);
+    const hostname = target.hostname.toLowerCase();
+    const loopback = ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(
+      hostname,
+    );
+    const allowedTargets = new Set(
+      this.configService
+        .get<string>('ACCESS_TARGET_ALLOWLIST', '')
+        .split(',')
+        .map((entry) => entry.trim().toLowerCase())
+        .filter(Boolean),
+    );
+    const authority = `${hostname}:${port}`;
+
+    if (!loopback && !allowedTargets.has(authority)) {
+      throw new ServiceUnavailableException(
+        'PostgreSQL target is absent from ACCESS_TARGET_ALLOWLIST',
       );
     }
 
@@ -830,7 +849,7 @@ export class PostgresResourceConnectorService {
 
     return {
       hostname: target.hostname,
-      port: Number(target.port || 5432),
+      port,
       database,
     };
   }

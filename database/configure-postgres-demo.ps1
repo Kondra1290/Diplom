@@ -4,6 +4,7 @@ param()
 $ErrorActionPreference = 'Stop'
 
 $projectRoot = Split-Path -Parent $PSScriptRoot
+. (Join-Path $projectRoot 'operations\common.ps1')
 $environmentPath = Join-Path $projectRoot 'backend\.env'
 $schemaPath = Join-Path $PSScriptRoot 'postgres-demo-schema.sql'
 $migrationScript = Join-Path $PSScriptRoot 'apply-schema.ps1'
@@ -120,6 +121,7 @@ $superuserPassword = ConvertFrom-ProtectedString $superuserSecurePassword
 $editorPassword = New-RolePassword
 $readerPassword = New-RolePassword
 $settings = Read-EnvironmentSettings
+Set-LibpqTlsEnvironment -Settings $settings
 
 New-Item -ItemType Directory -Path $temporaryDirectory | Out-Null
 

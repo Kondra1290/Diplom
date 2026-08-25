@@ -18,6 +18,7 @@ import { AccessSessionService } from './access-session.service';
 import { AccessController } from './access.controller';
 import { AccessService } from './access.service';
 import { DemoResourceConnectorService } from './demo-resource-connector.service';
+import { DemoResourceDependencyAdapterService } from './demo-resource-dependency-adapter.service';
 import { DemoResourceProxyController } from './demo-resource-proxy.controller';
 import { GrafanaConnectorService } from './grafana-connector.service';
 import { GrafanaProxyController } from './grafana-proxy.controller';
@@ -51,6 +52,7 @@ import { SessionAccountabilityAdminController } from './session-accountability-a
     AccessSessionService,
     TargetMtlsHttpService,
     DemoResourceConnectorService,
+    DemoResourceDependencyAdapterService,
     GrafanaConnectorService,
     PostgresResourceConnectorService,
     WebResourceConnectorService,
@@ -60,6 +62,7 @@ import { SessionAccountabilityAdminController } from './session-accountability-a
   exports: [
     AccessSessionService,
     DemoResourceConnectorService,
+    DemoResourceDependencyAdapterService,
     GrafanaConnectorService,
     PostgresResourceConnectorService,
     TargetMtlsHttpService,

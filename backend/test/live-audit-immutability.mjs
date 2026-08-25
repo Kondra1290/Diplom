@@ -1,5 +1,7 @@
 import pg from 'pg';
 
+import { createPostgresClientConfig } from '../scripts/postgres-client-config.mjs';
+
 process.loadEnvFile('.env');
 
 function requireSetting(name) {
@@ -9,14 +11,7 @@ function requireSetting(name) {
 }
 
 const { Client } = pg;
-const database = new Client({
-  host: requireSetting('PGHOST'),
-  port: Number(requireSetting('PGPORT')),
-  user: requireSetting('PGUSER'),
-  password: requireSetting('PGPASSWORD'),
-  database: requireSetting('PGDATABASE'),
-  connectionTimeoutMillis: 5000,
-});
+const database = new Client(createPostgresClientConfig());
 
 await database.connect();
 
@@ -68,6 +63,13 @@ try {
                 event_type_id, source_id, result_id, severity_id, action_id,
                 object_type_id, actor_username, actor_role, actor_groups,
                 object_name, ip_address, message
+              )
+              WHEN 3 THEN audit_log_calculate_hash_v3(
+                previous_hash, id, created_at, correlation_id, session_id,
+                event_type_id, source_id, result_id, severity_id, action_id,
+                object_type_id, actor_username, actor_role, actor_groups,
+                object_name, ip_address, message, target_operation,
+                target_status, duration_ms, rows_affected
               )
             END
          OR (chain_position = 1 AND previous_hash IS NOT NULL)

@@ -4,6 +4,8 @@ import process from 'node:process';
 
 import pg from 'pg';
 
+import { createPostgresClientConfig } from '../scripts/postgres-client-config.mjs';
+
 process.loadEnvFile('.env');
 
 const port = Number(process.env.PORT ?? 3000);
@@ -63,13 +65,7 @@ function assert(condition, message) {
   if (!condition) throw new Error(message);
 }
 
-const database = new pg.Client({
-  host: process.env.PGHOST,
-  port: Number(process.env.PGPORT),
-  user: process.env.PGUSER,
-  password: process.env.PGPASSWORD,
-  database: process.env.PGDATABASE,
-});
+const database = new pg.Client(createPostgresClientConfig());
 
 await database.connect();
 const resourceBefore = await database.query(

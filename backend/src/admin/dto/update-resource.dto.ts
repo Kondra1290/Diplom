@@ -58,8 +58,8 @@ export class UpdateResourceDto {
 
   @IsOptional()
   @IsInt()
-  @Min(60)
-  @Max(3600)
+  @Min(0)
+  @Max(86400)
   sessionTtlSeconds?: number;
 
   @IsOptional()

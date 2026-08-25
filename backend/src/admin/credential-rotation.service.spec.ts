@@ -9,6 +9,7 @@ import { DataSource } from 'typeorm';
 
 import { AccessSessionService } from '../access/access-session.service';
 import { DemoResourceConnectorService } from '../access/demo-resource-connector.service';
+import { DemoResourceDependencyAdapterService } from '../access/demo-resource-dependency-adapter.service';
 import { GrafanaConnectorService } from '../access/grafana-connector.service';
 import { PostgresResourceConnectorService } from '../access/postgres-resource-connector.service';
 import { AuditService } from '../audit/audit.service';
@@ -49,7 +50,11 @@ describe('CredentialRotationService', () => {
     save: jest.fn(),
   };
   const referenceRepository = { findOneBy: jest.fn(), save: jest.fn() };
-  const dependencyRepository = { countBy: jest.fn(), find: jest.fn() };
+  const dependencyRepository = {
+    countBy: jest.fn(),
+    find: jest.fn(),
+    save: jest.fn(),
+  };
   const jobRepository = {
     find: jest.fn(),
     findOne: jest.fn(),
@@ -88,6 +93,11 @@ describe('CredentialRotationService', () => {
     rotateCredential: jest.fn(),
     verifyCredential: jest.fn(),
   };
+  const demoDependencyAdapter = {
+    supports: jest.fn(() => true),
+    rotateCredential: jest.fn(),
+    verifyCredential: jest.fn(),
+  };
   const auditService = { record: jest.fn() };
   let capturedVaultWrite:
     | { mount: string; path: string; username: string; version: number }
@@ -107,6 +117,9 @@ describe('CredentialRotationService', () => {
     );
     dependencyRepository.countBy.mockResolvedValue(0);
     dependencyRepository.find.mockResolvedValue([]);
+    dependencyRepository.save.mockImplementation((value) =>
+      Promise.resolve(value),
+    );
     jobRepository.findOneBy.mockResolvedValue(null);
     jobRepository.findOne.mockResolvedValue(null);
     jobRepository.find.mockResolvedValue([]);
@@ -140,6 +153,8 @@ describe('CredentialRotationService', () => {
     grafanaConnector.verifyCredential.mockResolvedValue(undefined);
     postgresConnector.rotateCredential.mockResolvedValue(undefined);
     postgresConnector.verifyCredential.mockResolvedValue(undefined);
+    demoDependencyAdapter.rotateCredential.mockResolvedValue(undefined);
+    demoDependencyAdapter.verifyCredential.mockResolvedValue(undefined);
 
     const module = await Test.createTestingModule({
       providers: [
@@ -156,6 +171,10 @@ describe('CredentialRotationService', () => {
         {
           provide: PostgresResourceConnectorService,
           useValue: postgresConnector,
+        },
+        {
+          provide: DemoResourceDependencyAdapterService,
+          useValue: demoDependencyAdapter,
         },
         { provide: AuditService, useValue: auditService },
       ],
@@ -219,6 +238,49 @@ describe('CredentialRotationService', () => {
     );
     expect(resourceRepository.save).toHaveBeenLastCalledWith(
       expect.objectContaining({ active: true }),
+    );
+  });
+
+  it('updates, verifies and rolls back a registered dependency with the target', async () => {
+    const dependency = {
+      id: '55555555-5555-4555-8555-555555555555',
+      credentialReferenceId: reference.id,
+      dependencyType: 'demo_resource_password_consumer',
+      target: 'https://192.168.56.11:8443/dependencies/test-app-consumer/',
+      enabled: true,
+      lastVerifiedAt: null,
+      verificationStatus: 'UNKNOWN',
+      verificationError: null,
+    };
+    referenceRepository.findOneBy.mockResolvedValue({
+      ...reference,
+      accountType: 'SERVICE_DEPENDENT',
+      dependencyMode: 'REGISTERED',
+    });
+    dependencyRepository.find.mockResolvedValue([dependency]);
+    vaultRotationService.writeCredential
+      .mockResolvedValueOnce(1)
+      .mockRejectedValueOnce(new Error('Vault unavailable'));
+
+    await expect(
+      service.rotate('test-app', {
+        actor: {
+          username: 'admin1',
+          displayName: 'Admin User',
+          role: 'user',
+          groups: ['admins'],
+          canManageSystem: true,
+        },
+      }),
+    ).rejects.toBeInstanceOf(ServiceUnavailableException);
+
+    expect(demoDependencyAdapter.rotateCredential).toHaveBeenCalledTimes(2);
+    expect(demoDependencyAdapter.verifyCredential).toHaveBeenCalledTimes(2);
+    expect(dependencyRepository.save).toHaveBeenCalledWith(
+      expect.objectContaining({ verificationStatus: 'OK' }),
+    );
+    expect(jobRepository.save).toHaveBeenLastCalledWith(
+      expect.objectContaining({ status: 'FAILED' }),
     );
   });
 

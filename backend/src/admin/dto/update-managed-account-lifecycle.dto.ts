@@ -15,9 +15,7 @@ import {
 } from 'class-validator';
 
 export class ManagedAccountDependencyDto {
-  @IsString()
-  @MinLength(2)
-  @MaxLength(64)
+  @IsIn(['demo_resource_password_consumer'])
   dependencyType!: string;
 
   @IsString()

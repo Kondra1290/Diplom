@@ -12,6 +12,7 @@ import { DataSource, In } from 'typeorm';
 
 import { AuditService } from '../audit/audit.service';
 import { AccessSessionService } from '../access/access-session.service';
+import { DemoResourceDependencyAdapterService } from '../access/demo-resource-dependency-adapter.service';
 import {
   asConnectorType,
   CONNECTOR_CONTRACTS,
@@ -109,6 +110,7 @@ export class ResourceAdministrationService {
     private readonly configService: ConfigService,
     private readonly accessSessionService: AccessSessionService,
     private readonly targetMtlsHttpService: TargetMtlsHttpService,
+    private readonly demoDependencyAdapter: DemoResourceDependencyAdapterService,
   ) {}
 
   async list(): Promise<ResourceAdministrationSummary[]> {
@@ -183,6 +185,22 @@ export class ResourceAdministrationService {
       target: dependency.target.trim(),
       enabled: dependency.enabled ?? true,
     }));
+
+    for (const dependency of normalizedDependencies) {
+      if (!this.demoDependencyAdapter.supports(dependency.dependencyType)) {
+        throw new BadRequestException(
+          'Тип адаптера зависимости не поддерживается',
+        );
+      }
+
+      try {
+        this.demoDependencyAdapter.validateTarget(dependency.target);
+      } catch {
+        throw new BadRequestException(
+          'Цель зависимости должна быть разрешённым HTTPS URL вида /dependencies/<name>/',
+        );
+      }
+    }
     const uniqueDependencies = new Set(
       normalizedDependencies.map(
         (dependency) =>
@@ -276,10 +294,15 @@ export class ResourceAdministrationService {
 
   async analyzeTarget(
     target: string,
-    connectorType: ConnectorType,
+    connectorType?: ConnectorType,
   ): Promise<ResourceTargetAnalysis> {
     const normalizedTarget = this.normalizeTargetUrl(target);
-    this.requireAllowedTarget(normalizedTarget, connectorType);
+    const preliminaryConnectorType =
+      connectorType ??
+      (new URL(normalizedTarget).protocol === 'postgresql:'
+        ? 'postgres_broker'
+        : 'http_basic');
+    this.requireAllowedTarget(normalizedTarget, preliminaryConnectorType);
     const [references, resources] = await Promise.all([
       this.dataSource.getRepository(CredentialReference).find({
         where: { active: true },
@@ -348,18 +371,24 @@ export class ResourceAdministrationService {
     }
 
     const registeredConnector = [...registeredConnectors][0];
-    if (registeredConnector && registeredConnector !== connectorType) {
+    if (
+      registeredConnector &&
+      connectorType &&
+      registeredConnector !== connectorType
+    ) {
       throw new ConflictException(
         'Выбранный тип ресурса не соответствует зарегистрированным учётным записям URL',
       );
     }
-    const suggestedConnectorType =
+    const detectedConnectorType =
       registeredConnector ?? (await this.detectConnector(normalizedTarget));
+    const resolvedConnectorType = connectorType ?? detectedConnectorType;
+    this.requireAllowedTarget(normalizedTarget, resolvedConnectorType);
     const credentialReferences = references
       .filter((reference) =>
         (profiles.get(reference.id) ?? []).some(
           (profile) =>
-            profile.connectorType === connectorType &&
+            profile.connectorType === resolvedConnectorType &&
             profile.targetUrl === normalizedTarget,
         ),
       )
@@ -367,10 +396,10 @@ export class ResourceAdministrationService {
 
     return {
       targetUrl: normalizedTarget,
-      connectorType,
-      connectorLabel: this.connectorLabel(connectorType),
-      suggestedConnectorType,
-      suggestedConnectorLabel: this.connectorLabel(suggestedConnectorType),
+      connectorType: resolvedConnectorType,
+      connectorLabel: this.connectorLabel(resolvedConnectorType),
+      suggestedConnectorType: detectedConnectorType,
+      suggestedConnectorLabel: this.connectorLabel(detectedConnectorType),
       credentialReferences,
     };
   }
@@ -379,6 +408,13 @@ export class ResourceAdministrationService {
     input: CreateResourceDto,
     context: AdministrationContext,
   ): Promise<ResourceAdministrationSummary> {
+    const sessionTtlSeconds = this.normalizeSessionTtlSeconds(
+      input.sessionTtlSeconds ?? 300,
+    );
+    this.requireCompatibleSessionLifetime(
+      sessionTtlSeconds,
+      input.dynamicAccounts ?? false,
+    );
     const targetAnalysis = await this.analyzeTarget(
       input.targetUrl,
       input.connectorType,
@@ -425,7 +461,7 @@ export class ResourceAdministrationService {
         allowedAction: input.allowedAction ?? 'open_session',
         connectorType: targetAnalysis.connectorType,
         targetUrl: targetAnalysis.targetUrl,
-        sessionTtlSeconds: input.sessionTtlSeconds ?? 300,
+        sessionTtlSeconds,
         approvalRequired: input.approvalRequired ?? false,
         approvalTtlSeconds: input.approvalTtlSeconds ?? 900,
         dynamicAccounts: input.dynamicAccounts ?? false,
@@ -476,7 +512,12 @@ export class ResourceAdministrationService {
     context: AdministrationContext,
   ): Promise<ResourceAdministrationSummary> {
     let targetAnalysis: ResourceTargetAnalysis | undefined;
-    const accessPolicyChanged =
+    const sessionConfigurationChanged =
+      input.credentialReferenceId !== undefined ||
+      input.connectorType !== undefined ||
+      input.targetUrl !== undefined ||
+      input.sessionTtlSeconds !== undefined ||
+      input.approvalRequired !== undefined ||
       input.accessAllowedCidrs !== undefined ||
       input.accessTimezone !== undefined ||
       input.accessStartHour !== undefined ||
@@ -586,7 +627,9 @@ export class ResourceAdministrationService {
       }
 
       if (input.sessionTtlSeconds !== undefined) {
-        resource.sessionTtlSeconds = input.sessionTtlSeconds;
+        resource.sessionTtlSeconds = this.normalizeSessionTtlSeconds(
+          input.sessionTtlSeconds,
+        );
       }
 
       if (input.approvalRequired !== undefined) {
@@ -608,6 +651,11 @@ export class ResourceAdministrationService {
         }
         resource.dynamicAccounts = input.dynamicAccounts;
       }
+
+      this.requireCompatibleSessionLifetime(
+        resource.sessionTtlSeconds,
+        resource.dynamicAccounts,
+      );
 
       if (input.active !== undefined) {
         resource.active = input.active;
@@ -673,7 +721,7 @@ export class ResourceAdministrationService {
       return this.toSummary(saved, credentialReference);
     });
 
-    if (!updated.active || accessPolicyChanged) {
+    if (!updated.active || sessionConfigurationChanged) {
       await this.accessSessionService.closeResourceSessions(updated.code);
     }
 
@@ -741,6 +789,33 @@ export class ResourceAdministrationService {
     }
 
     return normalized;
+  }
+
+  private normalizeSessionTtlSeconds(value: number): number {
+    if (!Number.isInteger(value) || value < 0 || value > 86_400) {
+      throw new BadRequestException(
+        'TTL сессии должен быть равен 0 либо находиться в диапазоне от 60 до 86400 секунд',
+      );
+    }
+
+    if (value !== 0 && value < 60) {
+      throw new BadRequestException(
+        'Минимальный ограниченный TTL сессии — 60 секунд',
+      );
+    }
+
+    return value;
+  }
+
+  private requireCompatibleSessionLifetime(
+    sessionTtlSeconds: number,
+    dynamicAccounts: boolean,
+  ): void {
+    if (dynamicAccounts && sessionTtlSeconds === 0) {
+      throw new BadRequestException(
+        'Бессрочная сессия несовместима с временной динамической учётной записью PostgreSQL',
+      );
+    }
   }
 
   private normalizeTimezone(value: string): string {

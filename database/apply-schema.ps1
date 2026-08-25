@@ -5,6 +5,7 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $projectRoot = Split-Path -Parent $PSScriptRoot
+. (Join-Path $projectRoot 'operations\common.ps1')
 
 if (-not $EnvironmentPath) {
   $EnvironmentPath = Join-Path $projectRoot 'backend\.env'
@@ -32,6 +33,9 @@ foreach ($requiredVariable in @('PGHOST', 'PGPORT', 'PGUSER', 'PGPASSWORD', 'PGD
     throw "Required database setting is missing: $requiredVariable"
   }
 }
+
+$settings = Import-EnvironmentSettings -Path $resolvedEnvironmentPath
+Set-LibpqTlsEnvironment -Settings $settings
 
 try {
   $env:PGPASSWORD = [Environment]::GetEnvironmentVariable('PGPASSWORD', 'Process')

@@ -79,6 +79,31 @@ class DemoApplicationStateTest(unittest.TestCase):
             )
         )
 
+    def test_dependency_adapter_updates_and_verifies_the_consumer(self) -> None:
+        self.assertTrue(
+            self.state.verify_dependency_password(
+                "test-app-consumer", "demo-test", "test-password"
+            )
+        )
+        self.assertTrue(
+            self.state.rotate_dependency_password(
+                "test-app-consumer",
+                "demo-test",
+                "test-password",
+                "replacement-password-123!",
+            )
+        )
+        self.assertFalse(
+            self.state.verify_dependency_password(
+                "test-app-consumer", "demo-test", "test-password"
+            )
+        )
+        self.assertTrue(
+            self.state.verify_dependency_password(
+                "test-app-consumer", "demo-test", "replacement-password-123!"
+            )
+        )
+
     def test_rotated_password_survives_restart_without_plaintext_storage(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             state_file = pathlib.Path(directory) / "credentials.json"
@@ -100,6 +125,7 @@ class DemoApplicationStateTest(unittest.TestCase):
             serialized = state_file.read_text(encoding="utf-8")
             self.assertNotIn("test-password", serialized)
             self.assertNotIn("replacement-password-123!", serialized)
+            self.assertIn('"dependencies"', serialized)
 
             restored = demo_server.DemoApplicationState.load(state_file, 300)
             try:

@@ -77,6 +77,12 @@ class DemoApplicationState:
             resource: {username: CredentialRecord.create(username, password)}
             for resource, (username, password) in credentials.items()
         }
+        self.dependency_credentials = {
+            f"{resource}-consumer": {
+                username: CredentialRecord.create(username, password)
+            }
+            for resource, (username, password) in credentials.items()
+        }
         self.session_ttl_seconds = session_ttl_seconds
         self.credential_state_file = credential_state_file
         self.sessions: dict[str, DemoSession] = {}
@@ -106,7 +112,7 @@ class DemoApplicationState:
                 }
                 for resource, record in payload["credentials"].items()
             }
-        elif version == 2:
+        elif version in (2, 3):
             state.credentials = {
                 resource: {
                     username: CredentialRecord(
@@ -120,6 +126,30 @@ class DemoApplicationState:
             }
         else:
             raise ValueError("Unsupported credential state version")
+        if version == 3:
+            state.dependency_credentials = {
+                dependency: {
+                    username: CredentialRecord(
+                        username=username,
+                        salt=bytes.fromhex(record["salt"]),
+                        password_hash=bytes.fromhex(record["passwordHash"]),
+                    )
+                    for username, record in accounts.items()
+                }
+                for dependency, accounts in payload["dependencies"].items()
+            }
+        else:
+            state.dependency_credentials = {
+                f"{resource}-consumer": {
+                    username: CredentialRecord(
+                        username=username,
+                        salt=bytes(record.salt),
+                        password_hash=bytes(record.password_hash),
+                    )
+                    for username, record in accounts.items()
+                }
+                for resource, accounts in state.credentials.items()
+            }
         state.session_ttl_seconds = session_ttl_seconds
         state.credential_state_file = credential_state_file
         state.sessions = {}
@@ -215,6 +245,41 @@ class DemoApplicationState:
 
         return "created"
 
+    def rotate_dependency_password(
+        self,
+        dependency: str,
+        username: str,
+        current_password: str,
+        new_password: str,
+    ) -> bool:
+        if not new_password or len(new_password) < 20:
+            return False
+
+        with self.lock:
+            accounts = self.dependency_credentials.get(dependency, {})
+            expected = accounts.get(username)
+
+            if (
+                expected is None
+                or not expected.verify(username, current_password)
+            ):
+                return False
+
+            accounts[username] = CredentialRecord.create(username, new_password)
+            self._save_credentials_locked()
+
+        return True
+
+    def verify_dependency_password(
+        self,
+        dependency: str,
+        username: str,
+        password: str,
+    ) -> bool:
+        with self.lock:
+            expected = self.dependency_credentials.get(dependency, {}).get(username)
+            return expected is not None and expected.verify(username, password)
+
     def get_session(self, token: str | None, resource: str) -> DemoSession | None:
         if not token:
             return None
@@ -258,7 +323,13 @@ class DemoApplicationState:
                 credential.salt = b""
                 credential.password_hash = b""
 
+        for accounts in list(self.dependency_credentials.values()):
+            for credential in list(accounts.values()):
+                credential.salt = b""
+                credential.password_hash = b""
+
         self.credentials.clear()
+        self.dependency_credentials.clear()
 
     def _save_credentials_locked(self) -> None:
         if self.credential_state_file is None:
@@ -268,7 +339,7 @@ class DemoApplicationState:
         path.parent.mkdir(mode=0o750, parents=True, exist_ok=True)
         temporary = path.with_name(f".{path.name}.{secrets.token_hex(8)}.tmp")
         payload = {
-            "version": 2,
+            "version": 3,
             "credentials": {
                 resource: {
                     username: {
@@ -278,6 +349,16 @@ class DemoApplicationState:
                     for username, record in accounts.items()
                 }
                 for resource, accounts in self.credentials.items()
+            },
+            "dependencies": {
+                dependency: {
+                    username: {
+                        "salt": record.salt.hex(),
+                        "passwordHash": record.password_hash.hex(),
+                    }
+                    for username, record in accounts.items()
+                }
+                for dependency, accounts in self.dependency_credentials.items()
             },
         }
         temporary.write_text(
@@ -386,8 +467,16 @@ def create_handler(state: DemoApplicationState):
                         "status": "ok",
                         "sessionMode": "cookie",
                         "credentialRotation": True,
+                        "dependencyAdapters": [
+                            "demo_resource_password_consumer"
+                        ],
                     },
-                    headers={"X-Credential-Rotation": "supported"},
+                    headers={
+                        "X-Credential-Rotation": "supported",
+                        "X-Credential-Dependency-Adapter": (
+                            "demo_resource_password_consumer"
+                        ),
+                    },
                 )
                 return
 
@@ -416,6 +505,65 @@ def create_handler(state: DemoApplicationState):
 
         def do_POST(self) -> None:  # noqa: N802
             route = urlsplit(self.path).path
+            dependency, dependency_path = self._parse_dependency_path(route)
+
+            if dependency is not None:
+                payload = self._read_json_body()
+
+                if payload is None:
+                    return
+
+                username = payload.get("username")
+
+                if dependency_path == "api/password":
+                    current_password = payload.get("currentPassword")
+                    new_password = payload.get("newPassword")
+
+                    if not all(
+                        isinstance(value, str)
+                        for value in (username, current_password, new_password)
+                    ):
+                        self._send_json(400, {"error": "invalid_dependency_rotation"})
+                        return
+
+                    rotated = state.rotate_dependency_password(
+                        dependency,
+                        username,
+                        current_password,
+                        new_password,
+                    )
+                    current_password = ""
+                    new_password = ""
+
+                    if not rotated:
+                        self._send_json(401, {"error": "dependency_rotation_rejected"})
+                        return
+
+                    self._send_json(200, {"status": "dependency_updated"})
+                    return
+
+                if dependency_path == "api/verify":
+                    password = payload.get("password")
+
+                    if not isinstance(username, str) or not isinstance(password, str):
+                        self._send_json(400, {"error": "invalid_dependency_verification"})
+                        return
+
+                    verified = state.verify_dependency_password(
+                        dependency,
+                        username,
+                        password,
+                    )
+                    password = ""
+                    self._send_json(
+                        200 if verified else 401,
+                        {"status": "verified"} if verified else {"error": "rejected"},
+                    )
+                    return
+
+                self.send_error(404)
+                return
+
             resource, relative_path = self._parse_resource_path(route)
 
             if resource is None:
@@ -548,6 +696,18 @@ def create_handler(state: DemoApplicationState):
                 return None, ""
 
             return segments[0], "/".join(segments[1:])
+
+        def _parse_dependency_path(self, route: str) -> tuple[str | None, str]:
+            segments = [segment for segment in route.split("/") if segment]
+
+            if (
+                len(segments) < 2
+                or segments[0] != "dependencies"
+                or segments[1] not in state.dependency_credentials
+            ):
+                return None, ""
+
+            return segments[1], "/".join(segments[2:])
 
         def _read_session_token(self) -> str | None:
             cookie = SimpleCookie()

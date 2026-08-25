@@ -11,6 +11,42 @@ describe('PostgresResourceConnectorService SQL console', () => {
     service = new PostgresResourceConnectorService({} as ConfigService);
   });
 
+  it('allows an exact remote PostgreSQL target from the configured allowlist', () => {
+    const config = {
+      get: jest.fn((name: string, fallback: string) =>
+        name === 'ACCESS_TARGET_ALLOWLIST' ? '192.168.56.11:5432' : fallback,
+      ),
+    } as unknown as ConfigService;
+    const configuredService = new PostgresResourceConnectorService(config);
+
+    expect(
+      (
+        configuredService as unknown as {
+          parseTarget: (url: string) => unknown;
+        }
+      ).parseTarget('postgresql://192.168.56.11:5432/protected_resource_demo/'),
+    ).toEqual({
+      hostname: '192.168.56.11',
+      port: 5432,
+      database: 'protected_resource_demo',
+    });
+  });
+
+  it('rejects a remote PostgreSQL target outside the configured allowlist', () => {
+    const config = {
+      get: jest.fn((_name: string, fallback: string) => fallback),
+    } as unknown as ConfigService;
+    const configuredService = new PostgresResourceConnectorService(config);
+
+    expect(() =>
+      (
+        configuredService as unknown as {
+          parseTarget: (url: string) => unknown;
+        }
+      ).parseTarget('postgresql://192.168.56.99:5432/protected_resource_demo/'),
+    ).toThrow('absent from ACCESS_TARGET_ALLOWLIST');
+  });
+
   it('returns every command result, caps displayed rows, and normalizes values', async () => {
     const query = jest.fn().mockResolvedValue([
       {

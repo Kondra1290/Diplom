@@ -204,6 +204,7 @@ foreach ($requiredPath in @(
 }
 
 $settings = Import-EnvironmentSettings -Path $environmentPath
+Set-LibpqTlsEnvironment -Settings $settings
 
 foreach ($name in @('PGHOST', 'PGPORT', 'PGUSER', 'PGPASSWORD')) {
   if (-not $settings.ContainsKey($name) -or -not $settings[$name]) {

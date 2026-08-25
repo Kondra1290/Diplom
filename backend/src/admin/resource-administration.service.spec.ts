@@ -5,6 +5,7 @@ import { DataSource } from 'typeorm';
 
 import { AuditService } from '../audit/audit.service';
 import { AccessSessionService } from '../access/access-session.service';
+import { DemoResourceDependencyAdapterService } from '../access/demo-resource-dependency-adapter.service';
 import { TargetMtlsHttpService } from '../access/target-mtls-http.service';
 import { CredentialReference } from '../resources/credential-reference.entity';
 import { ManagedAccountDependency } from '../resources/managed-account-dependency.entity';
@@ -67,6 +68,10 @@ describe('ResourceAdministrationService', () => {
   const targetMtlsHttpService = {
     request: jest.fn(),
   };
+  const demoDependencyAdapter = {
+    supports: jest.fn(() => true),
+    validateTarget: jest.fn(),
+  };
   let service: ResourceAdministrationService;
 
   beforeEach(async () => {
@@ -115,6 +120,10 @@ describe('ResourceAdministrationService', () => {
         {
           provide: TargetMtlsHttpService,
           useValue: targetMtlsHttpService,
+        },
+        {
+          provide: DemoResourceDependencyAdapterService,
+          useValue: demoDependencyAdapter,
         },
         {
           provide: ConfigService,
@@ -201,7 +210,7 @@ describe('ResourceAdministrationService', () => {
 
   it('detects a connector and exposes only accounts registered for the URL', async () => {
     await expect(
-      service.analyzeTarget('https://192.168.56.11:8443/reports', 'http_basic'),
+      service.analyzeTarget('https://192.168.56.11:8443/reports'),
     ).resolves.toEqual({
       targetUrl: 'https://192.168.56.11:8443/reports/',
       connectorType: 'http_basic',
@@ -219,7 +228,6 @@ describe('ResourceAdministrationService', () => {
     await expect(
       service.analyzeTarget(
         'postgresql://127.0.0.1:5432/protected_resource_demo/',
-        'postgres_broker',
       ),
     ).resolves.toMatchObject({
       connectorType: 'postgres_broker',
@@ -238,10 +246,7 @@ describe('ResourceAdministrationService', () => {
       });
 
     await expect(
-      service.analyzeTarget(
-        'https://192.168.56.11:8443/grafana/',
-        'grafana_basic_proxy',
-      ),
+      service.analyzeTarget('https://192.168.56.11:8443/grafana/'),
     ).resolves.toMatchObject({
       connectorType: 'grafana_basic_proxy',
       connectorLabel: 'Grafana',

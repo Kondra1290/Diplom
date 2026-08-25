@@ -53,6 +53,33 @@ describe('AccessSessionService', () => {
     await service.onModuleDestroy();
   });
 
+  it('keeps an explicitly unlimited session until it is closed', async () => {
+    const service = new AccessSessionService(
+      accessRequestService as unknown as AccessRequestService,
+      demoResourceConnectorService as unknown as DemoResourceConnectorService,
+    );
+    const summary = service.create(
+      'petrov:serial-a1',
+      'unlimited-correlation',
+      {
+        code: 'reports',
+        connectorType: 'static-content',
+        sessionTtlSeconds: 0,
+      } as Resource,
+      {
+        kind: 'static-content',
+        response: { body: Buffer.from('ok'), contentType: 'text/plain' },
+      },
+    );
+
+    expect(summary.expiresAt).toBeNull();
+    await expect(
+      service.getOwned(summary.sessionId, 'petrov:serial-a1'),
+    ).resolves.toMatchObject({ expiresAt: null });
+    await service.closeOwned(summary.sessionId, 'petrov:serial-a1');
+    await service.onModuleDestroy();
+  });
+
   it('logs out and wipes an upstream demo cookie when closing', async () => {
     const service = new AccessSessionService(
       accessRequestService as unknown as AccessRequestService,

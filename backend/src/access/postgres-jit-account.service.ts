@@ -62,7 +62,7 @@ export class PostgresJitAccountService implements OnApplicationBootstrap {
     const targetUsername = `pm_jit_${normalizedOwner}_${suffix}`;
     const expiresAt = new Date(
       Date.now() +
-        Math.min(3600, Math.max(60, resource.sessionTtlSeconds)) * 1000,
+        Math.min(86_400, Math.max(60, resource.sessionTtlSeconds)) * 1000,
     );
     const managerResource = await this.resourceService.findByCode(
       'postgres-superuser-test',

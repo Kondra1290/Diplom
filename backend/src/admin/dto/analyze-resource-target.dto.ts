@@ -1,13 +1,20 @@
-import { IsIn, IsString, Matches, MaxLength } from 'class-validator';
+import {
+  IsIn,
+  IsOptional,
+  IsString,
+  Matches,
+  MaxLength,
+} from 'class-validator';
 
 export class AnalyzeResourceTargetDto {
+  @IsOptional()
   @IsIn([
     'http_basic',
     'demo_cookie_proxy',
     'grafana_basic_proxy',
     'postgres_broker',
   ])
-  connectorType!:
+  connectorType?:
     | 'http_basic'
     | 'demo_cookie_proxy'
     | 'grafana_basic_proxy'

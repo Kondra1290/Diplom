@@ -5,6 +5,8 @@ import process from 'node:process';
 
 import pg from 'pg';
 
+import { createPostgresClientConfig } from './postgres-client-config.mjs';
+
 process.loadEnvFile('.env');
 
 function requireSetting(name) {
@@ -39,14 +41,7 @@ const expectedMigrations = new Map(
 );
 
 const { Client } = pg;
-const database = new Client({
-  host: requireSetting('PGHOST'),
-  port: Number(requireSetting('PGPORT')),
-  user: requireSetting('PGUSER'),
-  password: requireSetting('PGPASSWORD'),
-  database: requireSetting('PGDATABASE'),
-  connectionTimeoutMillis: 5000,
-});
+const database = new Client(createPostgresClientConfig());
 const checks = [];
 
 function addCheck(name, passed, details) {
@@ -288,7 +283,9 @@ try {
           OR resource.target_url = ''
           OR reference.connector_type IS DISTINCT FROM resource.connector_type
           OR reference.target_url IS DISTINCT FROM resource.target_url
-          OR resource.session_ttl_seconds NOT BETWEEN 60 AND 3600
+          OR resource.session_ttl_seconds < 0
+          OR resource.session_ttl_seconds > 86400
+          OR resource.session_ttl_seconds BETWEEN 1 AND 59
           OR jsonb_typeof(resource.access_allowed_cidrs) <> 'array'
           OR jsonb_array_length(resource.access_allowed_cidrs) = 0
           OR resource.access_timezone = ''
@@ -473,10 +470,8 @@ try {
       const url = new URL(resource.target_url);
 
       if (resource.connector_type === 'postgres_broker') {
-        return !(
-          url.protocol === 'postgresql:' &&
-          ['127.0.0.1', 'localhost', '::1'].includes(url.hostname)
-        );
+        const authority = `${url.hostname.toLowerCase()}:${url.port || '5432'}`;
+        return url.protocol !== 'postgresql:' || !allowedTargets.has(authority);
       }
 
       const authority = `${url.hostname.toLowerCase()}:${

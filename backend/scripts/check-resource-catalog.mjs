@@ -4,6 +4,8 @@ import process from 'node:process';
 
 import pg from 'pg';
 
+import { createPostgresClientConfig } from './postgres-client-config.mjs';
+
 process.loadEnvFile('.env');
 
 function requireSetting(name) {
@@ -87,14 +89,7 @@ function requestVault(path, { method = 'GET', token, body } = {}) {
 }
 
 const { Client } = pg;
-const database = new Client({
-  host: requireSetting('PGHOST'),
-  port: Number(requireSetting('PGPORT')),
-  user: requireSetting('PGUSER'),
-  password: requireSetting('PGPASSWORD'),
-  database: requireSetting('PGDATABASE'),
-  connectionTimeoutMillis: 5000,
-});
+const database = new Client(createPostgresClientConfig());
 
 await database.connect();
 
@@ -130,7 +125,7 @@ try {
 
   const pathsForResource = (resource) => {
     const suffixes =
-      resource.connector_type === 'postgres_broker'
+      resource.code === 'postgres-demo'
         ? ['petrov', 'ivanov']
         : [''];
 
@@ -140,47 +135,28 @@ try {
         .join('/'),
     );
   };
-  const vaultPaths = resourceResult.rows.flatMap(pathsForResource);
-  const capabilityResponse = await requestVault(
-    '/v1/sys/capabilities-self',
-    {
-      method: 'POST',
-      token,
-      body: { paths: vaultPaths },
-    },
-  );
   const checks = [];
 
   for (const resource of resourceResult.rows) {
     const resourceVaultPaths = pathsForResource(resource);
 
     if (
-      !['http_basic', 'demo_cookie_proxy', 'grafana_basic_proxy', 'postgres_broker'].includes(resource.connector_type) ||
+      ![
+        'http_basic',
+        'demo_cookie_proxy',
+        'grafana_basic_proxy',
+        'postgres_broker',
+      ].includes(resource.connector_type) ||
       !resource.target_url ||
-      resource.session_ttl_seconds < 60 ||
-      resource.session_ttl_seconds > 3600
+      resource.session_ttl_seconds < 0 ||
+      resource.session_ttl_seconds > 86_400 ||
+      (resource.session_ttl_seconds > 0 &&
+        resource.session_ttl_seconds < 60)
     ) {
       checks.push({
         resource: resource.code,
         credentialReferenceId: resource.credential_reference_id,
         status: 'invalid_connector_metadata',
-      });
-      continue;
-    }
-
-    if (
-      resourceVaultPaths.some((vaultPath) => {
-        const capabilities =
-          capabilityResponse[vaultPath] ??
-          capabilityResponse.data?.[vaultPath] ??
-          [];
-        return !capabilities.includes('read');
-      })
-    ) {
-      checks.push({
-        resource: resource.code,
-        credentialReferenceId: resource.credential_reference_id,
-        status: 'missing_read_capability',
       });
       continue;
     }

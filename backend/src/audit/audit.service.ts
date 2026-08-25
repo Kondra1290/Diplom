@@ -60,6 +60,8 @@ export type AuditEventTypeCode =
   | 'CREDENTIAL_ROTATION_SUCCEEDED'
   | 'CREDENTIAL_ROTATION_FAILED'
   | 'CREDENTIAL_ROTATION_RECOVERED'
+  | 'CREDENTIAL_DEPENDENCY_UPDATED'
+  | 'CREDENTIAL_DEPENDENCY_UPDATE_FAILED'
   | 'TARGET_RESOURCE_READ'
   | 'TARGET_RESOURCE_CHANGED'
   | 'ACCESS_APPROVAL_REQUESTED'
@@ -188,6 +190,9 @@ const EVENT_TYPES: Record<AuditEventTypeCode, string> = {
   CREDENTIAL_ROTATION_SUCCEEDED: 'Ротация учётных данных завершена',
   CREDENTIAL_ROTATION_FAILED: 'Ошибка ротации учётных данных',
   CREDENTIAL_ROTATION_RECOVERED: 'Сбой ротации автоматически восстановлен',
+  CREDENTIAL_DEPENDENCY_UPDATED: 'Зависимая конфигурация обновлена',
+  CREDENTIAL_DEPENDENCY_UPDATE_FAILED:
+    'Ошибка обновления зависимой конфигурации',
   TARGET_RESOURCE_READ: 'Чтение данных целевого ресурса',
   TARGET_RESOURCE_CHANGED: 'Изменение данных целевого ресурса',
   ACCESS_APPROVAL_REQUESTED: 'Запрошено согласование доступа',

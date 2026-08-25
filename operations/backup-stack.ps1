@@ -23,6 +23,7 @@ if (-not $DatabaseOnly -and (Test-TcpPort -HostName '127.0.0.1' -Port 8300)) {
 }
 
 $settings = Import-EnvironmentSettings -Path $environmentPath
+Set-LibpqTlsEnvironment -Settings $settings
 
 foreach ($name in @('PGHOST', 'PGPORT', 'PGUSER', 'PGPASSWORD', 'PGDATABASE')) {
   if (-not $settings.ContainsKey($name) -or -not $settings[$name]) {

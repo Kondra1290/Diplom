@@ -15,6 +15,7 @@ Repair-DuplicatePathEnvironmentVariable
 
 $backendRoot = Join-Path $script:ProjectRoot 'backend'
 $frontendRoot = Join-Path $script:ProjectRoot 'frontend'
+$databaseSettings = Get-PostgresRuntimeSettings
 
 if ($Production) {
   Push-Location $backendRoot
@@ -99,14 +100,18 @@ function Start-TrackedProcess {
   }
 }
 
-$postgresqlService = Get-Service -Name 'postgresql-x64-18' -ErrorAction Stop
+$databaseIsLocal = $databaseSettings.Host.Trim().ToLowerInvariant() -in @('127.0.0.1', 'localhost', '::1')
 
-if ($postgresqlService.Status -ne 'Running') {
-  Start-Service -Name $postgresqlService.Name
-  $postgreSqlStartedByScript = $true
+if ($databaseIsLocal) {
+  $postgresqlService = Get-Service -Name 'postgresql-x64-18' -ErrorAction Stop
+
+  if ($postgresqlService.Status -ne 'Running') {
+    Start-Service -Name $postgresqlService.Name
+    $postgreSqlStartedByScript = $true
+  }
 }
 
-Wait-TcpPort -HostName '127.0.0.1' -Port 5432 -ServiceName 'PostgreSQL'
+Wait-TcpPort -HostName $databaseSettings.Host -Port $databaseSettings.Port -ServiceName 'PostgreSQL'
 
 $ldapSettings = Get-LdapRuntimeSettings
 

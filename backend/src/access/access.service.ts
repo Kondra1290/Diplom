@@ -572,8 +572,12 @@ export class AccessService {
 
     return active.sort(
       (left, right) =>
-        new Date(right.session.expiresAt).getTime() -
-        new Date(left.session.expiresAt).getTime(),
+        (right.session.expiresAt
+          ? new Date(right.session.expiresAt).getTime()
+          : Number.MAX_SAFE_INTEGER) -
+        (left.session.expiresAt
+          ? new Date(left.session.expiresAt).getTime()
+          : Number.MAX_SAFE_INTEGER),
     );
   }
 

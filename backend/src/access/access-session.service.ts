@@ -22,14 +22,14 @@ export interface ActiveAccessSession {
   correlationId: string;
   resource: Resource;
   targetSession: TargetSessionState;
-  expiresAt: Date;
+  expiresAt: Date | null;
   authorizationValidUntil: number;
   authorizationIp: string | null;
 }
 
 export interface AccessSessionSummary {
   sessionId: string;
-  expiresAt: string;
+  expiresAt: string | null;
   launchUrl: string;
 }
 
@@ -57,11 +57,13 @@ export class AccessSessionService implements OnModuleDestroy {
     targetSession: TargetSessionState,
   ): AccessSessionSummary {
     const sessionId = randomUUID();
-    const ttlSeconds = Math.min(
-      3600,
-      Math.max(60, resource.sessionTtlSeconds || 300),
-    );
-    const expiresAt = new Date(Date.now() + ttlSeconds * 1000);
+    const ttlSeconds = resource.sessionTtlSeconds ?? 300;
+    const expiresAt =
+      ttlSeconds === 0
+        ? null
+        : new Date(
+            Date.now() + Math.min(86_400, Math.max(60, ttlSeconds)) * 1000,
+          );
 
     this.sessions.set(sessionId, {
       id: sessionId,
@@ -228,7 +230,7 @@ export class AccessSessionService implements OnModuleDestroy {
       throw new NotFoundException('Сессия доступа не найдена');
     }
 
-    if (session.expiresAt.getTime() <= Date.now()) {
+    if (session.expiresAt && session.expiresAt.getTime() <= Date.now()) {
       await this.finalize(session, 'SESSION_EXPIRED');
       throw new NotFoundException('Сессия доступа истекла');
     }
@@ -263,7 +265,8 @@ export class AccessSessionService implements OnModuleDestroy {
   private async expireSessions(): Promise<void> {
     const now = Date.now();
     const expired = [...this.sessions.values()].filter(
-      (session) => session.expiresAt.getTime() <= now,
+      (session) =>
+        session.expiresAt !== null && session.expiresAt.getTime() <= now,
     );
 
     for (const session of expired) {
@@ -325,7 +328,7 @@ export class AccessSessionService implements OnModuleDestroy {
   private toSummary(session: ActiveAccessSession): AccessSessionSummary {
     return {
       sessionId: session.id,
-      expiresAt: session.expiresAt.toISOString(),
+      expiresAt: session.expiresAt?.toISOString() ?? null,
       launchUrl:
         session.resource.connectorType === 'grafana_basic_proxy'
           ? '/grafana/'

@@ -37,6 +37,7 @@
     "test:resource-disable": "node ./test/live-resource-disable.mjs",
     "test:postgres-demo": "node ./test/live-postgres-demo.mjs",
     "test:catalog": "node ./scripts/check-resource-catalog.mjs",
+    "test:secret-persistence": "node ./scripts/check-secret-persistence.mjs",
     "test:credential-references": "node ./test/live-credential-reference-security.mjs",
     "test:rotation-status": "node ./test/live-credential-rotation-status.mjs",
     "test:rotation-postgres": "node ./test/live-credential-rotation-postgres.mjs",

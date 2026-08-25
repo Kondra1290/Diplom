@@ -5,6 +5,8 @@ import process from 'node:process';
 
 import pg from 'pg';
 
+import { createPostgresClientConfig } from '../scripts/postgres-client-config.mjs';
+
 process.loadEnvFile('.env');
 
 const certificatePath = 'certs/petrov-cert.pem';
@@ -52,13 +54,7 @@ function requestIdentity() {
 }
 
 const { Client } = pg;
-const database = new Client({
-  host: process.env.PGHOST,
-  port: Number(process.env.PGPORT),
-  user: process.env.PGUSER,
-  password: process.env.PGPASSWORD,
-  database: process.env.PGDATABASE,
-});
+const database = new Client(createPostgresClientConfig());
 
 await database.connect();
 

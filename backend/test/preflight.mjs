@@ -7,6 +7,8 @@ import tls from 'node:tls';
 
 import pg from 'pg';
 
+import { createPostgresClientConfig } from '../scripts/postgres-client-config.mjs';
+
 process.loadEnvFile('.env');
 
 function checkTcp(name, host, port) {
@@ -125,7 +127,11 @@ const checks = await Promise.all([
     'Brokered demo resource',
     new URL('https://192.168.56.11:8443/health/demo'),
     targetMtls,
-    { 'x-credential-rotation': 'supported' },
+    {
+      'x-credential-rotation': 'supported',
+      'x-credential-dependency-adapter':
+        'demo_resource_password_consumer',
+    },
   ),
   checkHttp(
     'Grafana',
@@ -152,14 +158,7 @@ const checks = await Promise.all([
 ]);
 
 const { Client } = pg;
-const database = new Client({
-  host: process.env.PGHOST,
-  port: Number(process.env.PGPORT),
-  user: process.env.PGUSER,
-  password: process.env.PGPASSWORD,
-  database: process.env.PGDATABASE,
-  connectionTimeoutMillis: 5000,
-});
+const database = new Client(createPostgresClientConfig());
 
 try {
   await database.connect();

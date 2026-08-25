@@ -4,6 +4,9 @@ param()
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $backendRoot = Join-Path $projectRoot 'backend'
+. (Join-Path $PSScriptRoot 'common.ps1')
+$environmentSettings = Import-EnvironmentSettings -Path (Join-Path $backendRoot '.env')
+$postgresTargetUrl = "postgresql://$($environmentSettings.PGHOST):$($environmentSettings.PGPORT)/protected_resource_demo/"
 $provisionReferenceScript = Join-Path $backendRoot 'scripts\provision-credential-reference.mjs'
 $verifyGrafanaScript = Join-Path $PSScriptRoot 'verify-privileged-target-accounts.mjs'
 $psqlPath = 'C:\Program Files\PostgreSQL\18\bin\psql.exe'
@@ -62,7 +65,8 @@ function Test-PostgresSuperuser {
   try {
     $env:PGPASSWORD = $Password
     $ErrorActionPreference = 'Continue'
-    $output = @(& $psqlPath -X -A -t -q -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 5432 -U $Username -d protected_resource_demo -c "SELECT CASE WHEN rolsuper THEN 'SUPERUSER_OK' ELSE 'NOT_SUPERUSER' END FROM pg_roles WHERE rolname = current_user;" 2>&1)
+    Set-LibpqTlsEnvironment -Settings $environmentSettings -Prefix 'POSTGRES_RESOURCE_SSL' -BaseDirectory $backendRoot
+    $output = @(& $psqlPath -X -A -t -q -v ON_ERROR_STOP=1 -h $environmentSettings.PGHOST -p $environmentSettings.PGPORT -U $Username -d protected_resource_demo -c "SELECT CASE WHEN rolsuper THEN 'SUPERUSER_OK' ELSE 'NOT_SUPERUSER' END FROM pg_roles WHERE rolname = current_user;" 2>&1)
     $exitCode = $LASTEXITCODE
     if ($exitCode -ne 0) {
       throw "PostgreSQL rejected the supplied administrative credentials.`n$($output -join [Environment]::NewLine)"
@@ -129,7 +133,7 @@ try {
   Write-SecretFile -Path $postgresSecret -Username $postgresSuperuser -Password $postgresSuperuserPassword
 
   Register-CredentialReference -Label 'Grafana — административная тестовая учётная запись' -ConnectorType 'grafana_basic_proxy' -TargetUrl 'https://192.168.56.11:8443/grafana/' -SecretFile $grafanaSecret
-  Register-CredentialReference -Label 'PostgreSQL — тестовая учётная запись суперпользователя' -ConnectorType 'postgres_broker' -TargetUrl 'postgresql://127.0.0.1:5432/protected_resource_demo' -SecretFile $postgresSecret
+  Register-CredentialReference -Label 'PostgreSQL — тестовая учётная запись суперпользователя' -ConnectorType 'postgres_broker' -TargetUrl $postgresTargetUrl -SecretFile $postgresSecret
 
   Write-Output 'Privileged Grafana and PostgreSQL credential references are ready.'
   Write-Output 'No target account was created: the supplied administrator and superuser accounts are used directly.'

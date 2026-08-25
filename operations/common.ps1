@@ -73,6 +73,22 @@ function Get-LdapRuntimeSettings {
   }
 }
 
+function Get-PostgresRuntimeSettings {
+  $environmentPath = Join-Path $script:ProjectRoot 'backend\.env'
+  $settings = Import-EnvironmentSettings -Path $environmentPath
+
+  foreach ($requiredKey in @('PGHOST', 'PGPORT')) {
+    if (-not $settings.ContainsKey($requiredKey) -or [string]::IsNullOrWhiteSpace($settings[$requiredKey])) {
+      throw "Missing $requiredKey in $environmentPath."
+    }
+  }
+
+  return [pscustomobject]@{
+    Host = $settings.PGHOST.Trim()
+    Port = [int]$settings.PGPORT
+  }
+}
+
 function Test-LdapsEndpoint {
   param(
     [Parameter(Mandatory)]
@@ -169,6 +185,15 @@ function Test-TargetMtlsEndpoint {
 
 function Get-StackServiceStatus {
   try {
+    $postgresSettings = Get-PostgresRuntimeSettings
+    $postgresEndpoint = "$($postgresSettings.Host):$($postgresSettings.Port)"
+    $postgresAvailable = Test-TcpPort -HostName $postgresSettings.Host -Port $postgresSettings.Port
+  } catch {
+    $postgresEndpoint = 'not configured'
+    $postgresAvailable = $false
+  }
+
+  try {
     $ldapSettings = Get-LdapRuntimeSettings
     $ldapUri = [Uri]$ldapSettings.Url
     $ldapEndpoint = "$($ldapUri.Host):$($ldapUri.Port)"
@@ -184,8 +209,8 @@ function Get-StackServiceStatus {
   $services = @(
     [pscustomobject]@{
       Service = 'PostgreSQL'
-      Endpoint = '127.0.0.1:5432'
-      Available = Test-TcpPort -HostName '127.0.0.1' -Port 5432
+      Endpoint = $postgresEndpoint
+      Available = $postgresAvailable
     },
     [pscustomobject]@{
       Service = 'OpenLDAP'
@@ -273,6 +298,80 @@ function Import-EnvironmentSettings {
   }
 
   return $settings
+}
+
+function Set-LibpqTlsEnvironment {
+  param(
+    [Parameter(Mandatory)]
+    [hashtable]$Settings,
+
+    [string]$Prefix = 'PGSSL',
+
+    [string]$BaseDirectory = (Join-Path $script:ProjectRoot 'backend')
+  )
+
+  $modeKey = "${Prefix}_MODE"
+  $mode = if ($Settings.ContainsKey($modeKey)) {
+    $Settings[$modeKey].Trim().ToLowerInvariant()
+  } else {
+    'disable'
+  }
+
+  if ($mode -eq 'disable') {
+    $env:PGSSLMODE = 'disable'
+    foreach ($name in @('PGSSLROOTCERT', 'PGSSLCERT', 'PGSSLKEY')) {
+      Remove-Item "Env:$name" -ErrorAction SilentlyContinue
+    }
+    return
+  }
+
+  if ($mode -ne 'verify-full') {
+    throw "$modeKey must be disable or verify-full."
+  }
+
+  $pathMap = [ordered]@{
+    "${Prefix}_CA_PATH" = 'PGSSLROOTCERT'
+    "${Prefix}_CERT_PATH" = 'PGSSLCERT'
+    "${Prefix}_KEY_PATH" = 'PGSSLKEY'
+  }
+
+  $resolved = @{}
+  foreach ($entry in $pathMap.GetEnumerator()) {
+    $configuredPath = if ($Settings.ContainsKey($entry.Key)) {
+      $Settings[$entry.Key].Trim()
+    } else {
+      ''
+    }
+
+    if (-not $configuredPath) {
+      if ($entry.Key -eq "${Prefix}_CA_PATH") {
+        throw "$($entry.Key) is required for verify-full."
+      }
+      continue
+    }
+
+    $path = if ([IO.Path]::IsPathRooted($configuredPath)) {
+      $configuredPath
+    } else {
+      Join-Path $BaseDirectory $configuredPath
+    }
+
+    $path = (Resolve-Path -LiteralPath $path).Path
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+      throw "$($entry.Key) file was not found: $path"
+    }
+
+    $resolved[$entry.Value] = $path
+  }
+
+  if ($resolved.ContainsKey('PGSSLCERT') -xor $resolved.ContainsKey('PGSSLKEY')) {
+    throw "${Prefix}_CERT_PATH and ${Prefix}_KEY_PATH must be configured together."
+  }
+
+  $env:PGSSLMODE = 'verify-full'
+  foreach ($entry in $resolved.GetEnumerator()) {
+    [Environment]::SetEnvironmentVariable($entry.Key, $entry.Value, 'Process')
+  }
 }
 
 function Repair-DuplicatePathEnvironmentVariable {

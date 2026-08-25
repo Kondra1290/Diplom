@@ -13,7 +13,7 @@ interface AccessAllowedResponse {
   resource: string;
   session: {
     sessionId: string;
-    expiresAt: string;
+    expiresAt: string | null;
     launchUrl: string;
   };
 }
@@ -155,15 +155,38 @@ interface ResourceTargetAnalysis {
   credentialReferences: CredentialReferenceSummary[];
 }
 
-const CONNECTOR_OPTIONS: Array<{
-  value: ResourceTargetAnalysis["connectorType"];
+type SessionTtlUnit = "seconds" | "minutes" | "hours";
+
+const SESSION_TTL_UNITS: Array<{
+  value: SessionTtlUnit;
   label: string;
+  multiplier: number;
+  min: number;
+  max: number;
 }> = [
-  { value: "grafana_basic_proxy", label: "Grafana" },
-  { value: "postgres_broker", label: "PostgreSQL" },
-  { value: "demo_cookie_proxy", label: "Демонстрационное приложение" },
-  { value: "http_basic", label: "Универсальный HTTPS Basic" },
+  { value: "seconds", label: "секунд", multiplier: 1, min: 60, max: 86400 },
+  { value: "minutes", label: "минут", multiplier: 60, min: 1, max: 1440 },
+  { value: "hours", label: "часов", multiplier: 3600, min: 1, max: 24 },
 ];
+
+function sessionTtlUnitFor(seconds: number): SessionTtlUnit {
+  if (seconds > 0 && seconds % 3600 === 0) {
+    return "hours";
+  }
+  if (seconds > 0 && seconds % 60 === 0) {
+    return "minutes";
+  }
+  return "seconds";
+}
+
+function sessionTtlLabel(seconds: number): string {
+  if (seconds === 0) {
+    return "Без ограничения времени";
+  }
+  const unit = sessionTtlUnitFor(seconds);
+  const definition = SESSION_TTL_UNITS.find((item) => item.value === unit)!;
+  return `${seconds / definition.multiplier} ${definition.label}`;
+}
 
 interface CredentialRotationSummary {
   id: string;
@@ -1079,6 +1102,7 @@ function App() {
     useState<ResourceAccessAssignment[]>([]);
   const [newResourceCode, setNewResourceCode] = useState("");
   const [newResourceName, setNewResourceName] = useState("");
+  const [newResourceDescription, setNewResourceDescription] = useState("");
   const [
     newResourceCredentialReferenceId,
     setNewResourceCredentialReferenceId,
@@ -1088,11 +1112,16 @@ function App() {
   >("");
   const [newResourceTargetUrl, setNewResourceTargetUrl] = useState("");
   const [newResourceSessionTtl, setNewResourceSessionTtl] = useState(300);
+  const [newResourceSessionTtlUnit, setNewResourceSessionTtlUnit] =
+    useState<SessionTtlUnit>("minutes");
+  const [newResourceSessionUnlimited, setNewResourceSessionUnlimited] =
+    useState(false);
   const [newResourceApprovalRequired, setNewResourceApprovalRequired] =
     useState(false);
   const [newResourceDynamicAccounts, setNewResourceDynamicAccounts] =
     useState(false);
   const [isResourceModalOpen, setIsResourceModalOpen] = useState(false);
+  const [editingResourceCode, setEditingResourceCode] = useState<string>();
   const [isTargetAnalysisLoading, setIsTargetAnalysisLoading] = useState(false);
   const [targetAnalysisLabel, setTargetAnalysisLabel] = useState("");
   const [targetAnalysisError, setTargetAnalysisError] = useState<string>();
@@ -1121,6 +1150,15 @@ function App() {
     (user) => user.username === accessDetailsUsername,
   );
   const selectedResource = resources.find((item) => item.code === resource);
+  const newResourceTtlDefinition = SESSION_TTL_UNITS.find(
+    (item) => item.value === newResourceSessionTtlUnit,
+  )!;
+  const newResourceSessionTtlValue = Math.max(
+    newResourceTtlDefinition.min,
+    Math.round(
+      newResourceSessionTtl / newResourceTtlDefinition.multiplier,
+    ),
+  );
   const hasOpenApprovalForSelectedResource =
     pendingApproval?.resourceCode === resource &&
     ["PENDING", "APPROVED"].includes(pendingApproval.status);
@@ -1383,7 +1421,7 @@ function App() {
 
     const targetUrl = newResourceTargetUrl.trim();
 
-    if (!targetUrl || !newResourceConnectorType) {
+    if (!targetUrl) {
       return;
     }
 
@@ -1405,7 +1443,6 @@ function App() {
       setIsTargetAnalysisLoading(true);
       void postJson<ResourceTargetAnalysis>("/admin/resources/analyze-target", {
         targetUrl,
-        connectorType: newResourceConnectorType,
       })
         .then((analysis) => {
           if (cancelled) {
@@ -1413,14 +1450,15 @@ function App() {
           }
 
           setNewResourceTargetUrl(analysis.targetUrl);
-          setTargetAnalysisLabel(
-            analysis.suggestedConnectorType === analysis.connectorType
-              ? `Проверено: ${analysis.connectorLabel}`
-              : `Выбрано: ${analysis.connectorLabel}; подсказка проверки: ${analysis.suggestedConnectorLabel}`,
-          );
+          setNewResourceConnectorType(analysis.connectorType);
+          setTargetAnalysisLabel(`Определено автоматически: ${analysis.connectorLabel}`);
           setCredentialReferences(analysis.credentialReferences);
-          setNewResourceCredentialReferenceId(
-            analysis.credentialReferences[0]?.id ?? "",
+          setNewResourceCredentialReferenceId((current) =>
+            analysis.credentialReferences.some(
+              (reference) => reference.id === current,
+            )
+              ? current
+              : (analysis.credentialReferences[0]?.id ?? ""),
           );
           setTargetAnalysisError(
             analysis.credentialReferences.length === 0
@@ -1448,31 +1486,68 @@ function App() {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [
-    isResourceModalOpen,
-    newResourceConnectorType,
-    newResourceTargetUrl,
-  ]);
+  }, [isResourceModalOpen, newResourceTargetUrl]);
 
   function changeNewResourceTargetUrl(value: string): void {
     setNewResourceTargetUrl(value);
+    setNewResourceConnectorType("");
     setCredentialReferences([]);
     setNewResourceCredentialReferenceId("");
-    setNewResourceConnectorType("");
     setTargetAnalysisLabel("");
     setTargetAnalysisError(undefined);
   }
 
+  function changeResourceSessionTtlUnit(unit: SessionTtlUnit): void {
+    const definition = SESSION_TTL_UNITS.find((item) => item.value === unit)!;
+    const value = Math.min(
+      definition.max,
+      Math.max(
+        definition.min,
+        Math.ceil(newResourceSessionTtl / definition.multiplier),
+      ),
+    );
+    setNewResourceSessionTtl(value * definition.multiplier);
+    setNewResourceSessionTtlUnit(unit);
+  }
+
   function openResourceModal(): void {
+    setEditingResourceCode(undefined);
     setNewResourceCode("");
     setNewResourceName("");
+    setNewResourceDescription("");
     setNewResourceCredentialReferenceId("");
     setNewResourceConnectorType("");
     setNewResourceTargetUrl("");
     setNewResourceApprovalRequired(false);
     setNewResourceDynamicAccounts(false);
     setNewResourceSessionTtl(300);
+    setNewResourceSessionTtlUnit("minutes");
+    setNewResourceSessionUnlimited(false);
     setCredentialReferences([]);
+    setTargetAnalysisLabel("");
+    setTargetAnalysisError(undefined);
+    setResourceAdminError(undefined);
+    setResourceAdminMessage(undefined);
+    setIsResourceModalOpen(true);
+  }
+
+  function openEditResourceModal(item: ResourceAdministrationSummary): void {
+    const ttlUnit = sessionTtlUnitFor(item.sessionTtlSeconds);
+    setEditingResourceCode(item.code);
+    setNewResourceCode(item.code);
+    setNewResourceName(item.name);
+    setNewResourceDescription(item.description ?? "");
+    setNewResourceCredentialReferenceId(item.credentialReference.id);
+    setNewResourceConnectorType(
+      item.connectorType as ResourceTargetAnalysis["connectorType"],
+    );
+    setNewResourceTargetUrl(item.targetUrl ?? "");
+    setNewResourceApprovalRequired(item.approvalRequired);
+    setNewResourceDynamicAccounts(item.dynamicAccounts);
+    setNewResourceSessionTtl(item.sessionTtlSeconds || 300);
+    setNewResourceSessionTtlUnit(ttlUnit);
+    setNewResourceSessionUnlimited(item.sessionTtlSeconds === 0);
+    setCredentialReferences([item.credentialReference]);
     setTargetAnalysisLabel("");
     setTargetAnalysisError(undefined);
     setResourceAdminError(undefined);
@@ -1483,6 +1558,7 @@ function App() {
   function closeResourceModal(): void {
     if (!isResourceActionLoading) {
       setIsResourceModalOpen(false);
+      setEditingResourceCode(undefined);
     }
   }
 
@@ -1504,11 +1580,16 @@ function App() {
       return;
     }
 
+    const expiresAt = result.session.expiresAt;
+    if (expiresAt === null) {
+      return;
+    }
+
     const updateRemainingTime = () => {
       const seconds = Math.max(
         0,
         Math.ceil(
-          (new Date(result.session.expiresAt).getTime() - Date.now()) / 1000,
+          (new Date(expiresAt).getTime() - Date.now()) / 1000,
         ),
       );
       setSessionSecondsRemaining(seconds);
@@ -1967,19 +2048,28 @@ function App() {
     setResourceAdminMessage(undefined);
 
     try {
-      const created = await postJson<ResourceAdministrationSummary>(
-        "/admin/resources",
-        {
+      const resourceInput = {
+        name: newResourceName,
+        description: newResourceDescription,
+        credentialReferenceId: newResourceCredentialReferenceId,
+        allowedAction: "open_session",
+        connectorType: newResourceConnectorType,
+        targetUrl: newResourceTargetUrl,
+        sessionTtlSeconds: newResourceSessionUnlimited
+          ? 0
+          : newResourceSessionTtl,
+        approvalRequired: newResourceApprovalRequired,
+        approvalTtlSeconds: 900,
+        dynamicAccounts: newResourceDynamicAccounts,
+      };
+      const saved = editingResourceCode
+        ? await patchJson<ResourceAdministrationSummary>(
+            `/admin/resources/${encodeURIComponent(editingResourceCode)}`,
+            resourceInput,
+          )
+        : await postJson<ResourceAdministrationSummary>("/admin/resources", {
           code: newResourceCode,
-          name: newResourceName,
-          credentialReferenceId: newResourceCredentialReferenceId,
-          allowedAction: "open_session",
-          connectorType: newResourceConnectorType,
-          targetUrl: newResourceTargetUrl,
-          sessionTtlSeconds: newResourceSessionTtl,
-          approvalRequired: newResourceApprovalRequired,
-          approvalTtlSeconds: 900,
-          dynamicAccounts: newResourceDynamicAccounts,
+          ...resourceInput,
           active: true,
           accessAllowedCidrs: ["0.0.0.0/0", "::/0"],
           accessTimezone: "Europe/Moscow",
@@ -1988,16 +2078,23 @@ function App() {
           accessAllowedWeekdays: ACCESS_WEEKDAY_OPTIONS.map(
             (option) => option.value,
           ),
-        },
-      );
+        });
 
-      setResourceAdminMessage(`Ресурс ${created.code} добавлен в каталог.`);
+      setResourceAdminMessage(
+        editingResourceCode
+          ? `Параметры ресурса ${saved.code} обновлены.`
+          : `Ресурс ${saved.code} добавлен в каталог.`,
+      );
+      setEditingResourceCode(undefined);
       setNewResourceCode("");
       setNewResourceName("");
+      setNewResourceDescription("");
       setNewResourceCredentialReferenceId("");
       setNewResourceConnectorType("");
       setNewResourceTargetUrl("");
       setNewResourceSessionTtl(300);
+      setNewResourceSessionTtlUnit("minutes");
+      setNewResourceSessionUnlimited(false);
       setNewResourceApprovalRequired(false);
       setNewResourceDynamicAccounts(false);
       setCredentialReferences([]);
@@ -2012,7 +2109,9 @@ function App() {
       setResourceAdminError(
         requestError instanceof Error
           ? requestError.message
-          : "Не удалось добавить ресурс.",
+          : editingResourceCode
+            ? "Не удалось изменить ресурс."
+            : "Не удалось добавить ресурс.",
       );
     } finally {
       setIsResourceActionLoading(false);
@@ -2937,7 +3036,11 @@ function App() {
                 <div className="session-card">
                   <div className="message success-message">
                     <strong>Сессия доступа готова</strong>
-                    <p>До завершения сессии: {sessionSecondsRemaining} сек.</p>
+                    <p>
+                      {result.session.expiresAt === null
+                        ? "Сессия действует без ограничения времени."
+                        : `До завершения сессии: ${sessionSecondsRemaining} сек.`}
+                    </p>
                   </div>
                   {sessionActionError && (
                     <div className="message error-message">
@@ -3455,6 +3558,7 @@ function App() {
                   <th>Название</th>
                   <th>Учётные данные</th>
                   <th>Целевой URL</th>
+                  <th>TTL сессии</th>
                   <th>Статус</th>
                   <th>Режим доступа</th>
                   <th>Ротация</th>
@@ -3481,6 +3585,7 @@ function App() {
                           {item.targetUrl ?? "не настроен"}
                         </code>
                       </td>
+                      <td>{sessionTtlLabel(item.sessionTtlSeconds)}</td>
                       <td>
                         <span
                           className={`result-tag ${
@@ -3492,6 +3597,14 @@ function App() {
                       </td>
                       <td>
                         <div className="table-action-group">
+                          <button
+                            className="secondary table-action"
+                            type="button"
+                            disabled={isResourceActionLoading}
+                            onClick={() => openEditResourceModal(item)}
+                          >
+                            Изменить
+                          </button>
                           <button
                             className="secondary table-action"
                             type="button"
@@ -3602,7 +3715,7 @@ function App() {
                 })}
                 {adminResources.length === 0 && (
                   <tr>
-                    <td colSpan={8}>Каталог ресурсов пуст.</td>
+                    <td colSpan={9}>Каталог ресурсов пуст.</td>
                   </tr>
                 )}
               </tbody>
@@ -3630,7 +3743,9 @@ function App() {
             <div className="access-details-heading">
               <div>
                 <p className="eyebrow">Каталог ресурсов</p>
-                <h2 id="resource-create-title">Добавить ресурс</h2>
+                <h2 id="resource-create-title">
+                  {editingResourceCode ? "Изменить ресурс" : "Добавить ресурс"}
+                </h2>
               </div>
               <button
                 className="secondary modal-close"
@@ -3654,6 +3769,7 @@ function App() {
                   minLength={2}
                   maxLength={128}
                   placeholder="reports"
+                  disabled={Boolean(editingResourceCode)}
                   required
                 />
               </label>
@@ -3669,28 +3785,17 @@ function App() {
                   required
                 />
               </label>
-              <label>
-                Тип ресурса
-                <select
-                  value={newResourceConnectorType}
-                  onChange={(event) => {
-                    setNewResourceConnectorType(
-                      event.target.value as ResourceTargetAnalysis["connectorType"] | "",
-                    );
-                    setCredentialReferences([]);
-                    setNewResourceCredentialReferenceId("");
-                    setTargetAnalysisLabel("");
-                    setTargetAnalysisError(undefined);
-                  }}
-                  required
-                >
-                  <option value="">Выберите тип ресурса</option>
-                  {CONNECTOR_OPTIONS.map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
+              <label className="resource-modal-wide-field">
+                Описание (необязательно)
+                <textarea
+                  value={newResourceDescription}
+                  onChange={(event) =>
+                    setNewResourceDescription(event.target.value)
+                  }
+                  maxLength={2000}
+                  rows={3}
+                  placeholder="Назначение ресурса"
+                />
               </label>
               <label className="resource-modal-wide-field">
                 URL ресурса
@@ -3710,12 +3815,19 @@ function App() {
                     ? "Проверка URL и служебных учётных записей…"
                     : targetAnalysisLabel
                       ? targetAnalysisLabel
-                      : newResourceConnectorType
-                        ? "Введите URL для проверки выбранного типа"
-                        : "Сначала выберите тип ресурса"}
+                      : "Введите URL — тип ресурса определится автоматически"}
                 </span>
               </label>
-              <label>
+              <label className="resource-modal-wide-field">
+                Тип ресурса
+                <input
+                  type="text"
+                  value={targetAnalysisLabel.replace("Определено автоматически: ", "")}
+                  placeholder="Определяется автоматически по URL"
+                  readOnly
+                />
+              </label>
+              <label className="resource-modal-wide-field">
                 Учётная запись
                 <ScrollableSelect
                   value={newResourceCredentialReferenceId}
@@ -3735,22 +3847,62 @@ function App() {
                   }
                 />
               </label>
-              <label>
-                TTL сессии, сек.
-                <input
-                  type="number"
-                  min={60}
-                  max={3600}
-                  value={newResourceSessionTtl}
-                  onChange={(event) =>
-                    setNewResourceSessionTtl(Number(event.target.value))
-                  }
-                  disabled={isResourceActionLoading}
-                  required
-                />
-              </label>
+              <fieldset className="resource-ttl-fields resource-modal-wide-field">
+                <legend>TTL сессии</legend>
+                <div className="resource-ttl-value">
+                  <input
+                    aria-label="Значение TTL сессии"
+                    type="number"
+                    min={newResourceTtlDefinition.min}
+                    max={newResourceTtlDefinition.max}
+                    value={newResourceSessionTtlValue}
+                    onChange={(event) =>
+                      setNewResourceSessionTtl(
+                        Number(event.target.value) *
+                          newResourceTtlDefinition.multiplier,
+                      )
+                    }
+                    disabled={
+                      isResourceActionLoading || newResourceSessionUnlimited
+                    }
+                    required={!newResourceSessionUnlimited}
+                  />
+                  <select
+                    aria-label="Единица измерения TTL сессии"
+                    value={newResourceSessionTtlUnit}
+                    onChange={(event) =>
+                      changeResourceSessionTtlUnit(
+                        event.target.value as SessionTtlUnit,
+                      )
+                    }
+                    disabled={
+                      isResourceActionLoading || newResourceSessionUnlimited
+                    }
+                  >
+                    {SESSION_TTL_UNITS.map((unit) => (
+                      <option key={unit.value} value={unit.value}>
+                        {unit.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <label className="resource-modal-checkbox resource-ttl-unlimited">
+                  <span>Без ограничения времени</span>
+                  <input
+                    type="checkbox"
+                    checked={newResourceSessionUnlimited}
+                    onChange={(event) =>
+                      setNewResourceSessionUnlimited(event.target.checked)
+                    }
+                    disabled={
+                      isResourceActionLoading || newResourceDynamicAccounts
+                    }
+                  />
+                </label>
+              </fieldset>
 
-              <label className="resource-modal-checkbox">
+              <label className="resource-modal-checkbox resource-setting-row resource-modal-wide-field">
+                <span>Требуется согласование администратора</span>
                 <input
                   type="checkbox"
                   checked={newResourceApprovalRequired}
@@ -3758,19 +3910,21 @@ function App() {
                     setNewResourceApprovalRequired(event.target.checked)
                   }
                 />
-                Требуется согласование администратора
               </label>
 
               {newResourceConnectorType === "postgres_broker" && (
-                <label className="resource-modal-checkbox">
+                <label className="resource-modal-checkbox resource-setting-row resource-modal-wide-field">
+                  <span>Создавать индивидуальную учётную запись на время сессии</span>
                   <input
                     type="checkbox"
                     checked={newResourceDynamicAccounts}
-                    onChange={(event) =>
-                      setNewResourceDynamicAccounts(event.target.checked)
-                    }
+                    onChange={(event) => {
+                      setNewResourceDynamicAccounts(event.target.checked);
+                      if (event.target.checked) {
+                        setNewResourceSessionUnlimited(false);
+                      }
+                    }}
                   />
-                  Создавать индивидуальную учётную запись на время сессии
                 </label>
               )}
 
@@ -3804,7 +3958,11 @@ function App() {
                     !newResourceTargetUrl
                   }
                 >
-                  {isResourceActionLoading ? "Выполняется…" : "Добавить"}
+                  {isResourceActionLoading
+                    ? "Выполняется…"
+                    : editingResourceCode
+                      ? "Сохранить"
+                      : "Добавить"}
                 </button>
               </div>
             </form>

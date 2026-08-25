@@ -6,6 +6,8 @@ import process from 'node:process';
 
 import pg from 'pg';
 
+import { createPostgresClientConfig } from './postgres-client-config.mjs';
+
 const backendRoot = resolve(import.meta.dirname, '..');
 const projectRoot = resolve(backendRoot, '..');
 const configureResourcePath = resolve(
@@ -107,13 +109,7 @@ if (label.length < 2 || label.length > 255) {
 let id = randomUUID();
 const vaultMount = 'secret';
 let vaultPath = `resources/${id}`;
-const client = new pg.Client({
-  host: process.env.PGHOST,
-  port: Number(process.env.PGPORT),
-  user: process.env.PGUSER,
-  password: process.env.PGPASSWORD,
-  database: process.env.PGDATABASE,
-});
+const client = new pg.Client(createPostgresClientConfig());
 
 await client.connect();
 

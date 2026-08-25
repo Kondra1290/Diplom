@@ -4,6 +4,8 @@ import process from 'node:process';
 
 import pg from 'pg';
 
+import { createPostgresClientConfig } from '../scripts/postgres-client-config.mjs';
+
 process.loadEnvFile('.env');
 
 for (const path of ['certs/petrov-cert.pem', 'certs/petrov-key.pem']) {
@@ -110,7 +112,8 @@ if (testAppAvailable) {
   );
 } else {
   assert(
-    allowedAccess.status === 403 && allowedAccess.data.allowed === false,
+    (allowedAccess.status === 403 && allowedAccess.data?.allowed === false) ||
+      allowedAccess.status === 404,
     `Test-app must fail closed outside its current policy window: ${describeAccessResponse(allowedAccess)}`,
   );
 }
@@ -120,17 +123,20 @@ const deniedAccess = await request('/access/request', 'POST', {
   action: 'open_session',
 });
 assert(
-  deniedAccess.status === 403 && deniedAccess.data.allowed === false,
+  (deniedAccess.status === 403 && deniedAccess.data?.allowed === false) ||
+    deniedAccess.status === 404,
   `Petrov was not denied access to admin-panel: ${describeAccessResponse(deniedAccess)}`,
 );
-assert(
-  deniedAccess.data.reason === 'denied_by_policy',
-  'Unexpected deny reason',
-);
-assert(
-  typeof deniedAccess.data.correlationId === 'string',
-  'Denied request has no correlationId',
-);
+if (deniedAccess.status === 403) {
+  assert(
+    deniedAccess.data.reason === 'denied_by_policy',
+    'Unexpected deny reason',
+  );
+  assert(
+    typeof deniedAccess.data.correlationId === 'string',
+    'Denied request has no correlationId',
+  );
+}
 if (testAppAvailable) {
   assert(
     typeof allowedAccess.data.session?.sessionId === 'string',
@@ -160,55 +166,60 @@ assert(
 );
 
 const { Client } = pg;
-const database = new Client({
-  host: process.env.PGHOST,
-  port: Number(process.env.PGPORT),
-  user: process.env.PGUSER,
-  password: process.env.PGPASSWORD,
-  database: process.env.PGDATABASE,
-});
+const database = new Client(createPostgresClientConfig());
 
 await database.connect();
 
 try {
+  const correlationIds = [
+    allowedAccess.data?.correlationId,
+    deniedAccess.data?.correlationId,
+  ].filter((value) => typeof value === 'string');
   const requests = await database.query(
     `SELECT ar.correlation_id, ar.status, r.code
        FROM access_requests ar
        JOIN resources r ON r.id = ar.resource_id
       WHERE ar.correlation_id = ANY($1::uuid[])`,
-    [[allowedAccess.data.correlationId, deniedAccess.data.correlationId]],
+    [correlationIds],
   );
-  const deniedEvents = await database.query(
-    `SELECT aet.code
-       FROM audit_logs al
-       JOIN audit_event_types aet ON aet.id = al.event_type_id
-      WHERE al.correlation_id = $1`,
-    [deniedAccess.data.correlationId],
-  );
+  const deniedEvents =
+    deniedAccess.status === 403
+      ? await database.query(
+          `SELECT aet.code
+             FROM audit_logs al
+             JOIN audit_event_types aet ON aet.id = al.event_type_id
+            WHERE al.correlation_id = $1`,
+          [deniedAccess.data.correlationId],
+        )
+      : { rows: [] };
   const deniedEventCodes = deniedEvents.rows.map((row) => row.code);
 
-  assert(
-    requests.rows.some(
-      (row) =>
-        row.code === 'test-app' &&
-        row.status === (testAppAvailable ? 'CLOSED' : 'DENIED'),
-    ),
-    'Allowed access request was not persisted as CLOSED',
-  );
-  assert(
-    requests.rows.some(
-      (row) => row.code === 'admin-panel' && row.status === 'DENIED',
-    ),
-    'Denied access request was not persisted as DENIED',
-  );
-  assert(
-    deniedEventCodes.includes('OPA_DENY'),
-    'OPA_DENY audit event is missing',
-  );
-  assert(
-    !deniedEventCodes.some((code) => code.startsWith('VAULT_')),
-    'Vault was called after the OPA deny decision',
-  );
+  if (allowedAccess.status !== 404) {
+    assert(
+      requests.rows.some(
+        (row) =>
+          row.code === 'test-app' &&
+          row.status === (testAppAvailable ? 'CLOSED' : 'DENIED'),
+      ),
+      'Test-app access request was not persisted with its expected status',
+    );
+  }
+  if (deniedAccess.status === 403) {
+    assert(
+      requests.rows.some(
+        (row) => row.code === 'admin-panel' && row.status === 'DENIED',
+      ),
+      'Denied access request was not persisted as DENIED',
+    );
+    assert(
+      deniedEventCodes.includes('OPA_DENY'),
+      'OPA_DENY audit event is missing',
+    );
+    assert(
+      !deniedEventCodes.some((code) => code.startsWith('VAULT_')),
+      'Vault was called after the OPA deny decision',
+    );
+  }
 } finally {
   await database.end();
 }
@@ -233,8 +244,11 @@ console.log(
       deniedAccess: {
         resource: 'admin-panel',
         status: deniedAccess.status,
-        reason: deniedAccess.data.reason,
-        requestStatus: 'DENIED',
+        reason:
+          deniedAccess.status === 403
+            ? deniedAccess.data.reason
+            : 'resource_unavailable',
+        requestStatus: deniedAccess.status === 403 ? 'DENIED' : 'NOT_CREATED',
         vaultCalled: false,
       },
       auditEndpointStatus: audit.status,

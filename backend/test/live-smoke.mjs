@@ -4,6 +4,8 @@ import process from 'node:process';
 
 import pg from 'pg';
 
+import { createPostgresClientConfig } from '../scripts/postgres-client-config.mjs';
+
 process.loadEnvFile('.env');
 
 const port = Number(process.env.PORT ?? 3000);
@@ -90,8 +92,13 @@ if (!adminPanelAvailable) {
     action: 'open_session',
   });
   assert(
-    policyDenied.status === 403 && policyDenied.data?.allowed === false,
-    `Admin-panel must fail closed outside its current policy window: ${policyDenied.status}`,
+    (policyDenied.status === 403 && policyDenied.data?.allowed === false) ||
+      policyDenied.status === 404,
+    `Unavailable admin-panel must fail closed: ${policyDenied.status}`,
+  );
+  assert(
+    !Object.hasOwn(policyDenied.data ?? {}, 'secret'),
+    'Unavailable admin-panel response exposed a secret',
   );
 }
 
@@ -177,13 +184,7 @@ assert(
 );
 
 const { Client } = pg;
-const database = new Client({
-  host: process.env.PGHOST,
-  port: Number(process.env.PGPORT),
-  user: process.env.PGUSER,
-  password: process.env.PGPASSWORD,
-  database: process.env.PGDATABASE,
-});
+const database = new Client(createPostgresClientConfig());
 
 await database.connect();
 

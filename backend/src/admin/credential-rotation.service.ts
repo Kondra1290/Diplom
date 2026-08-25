@@ -15,6 +15,7 @@ import { DataSource, In } from 'typeorm';
 
 import { AccessSessionService } from '../access/access-session.service';
 import { DemoResourceConnectorService } from '../access/demo-resource-connector.service';
+import { DemoResourceDependencyAdapterService } from '../access/demo-resource-dependency-adapter.service';
 import { GrafanaConnectorService } from '../access/grafana-connector.service';
 import { PostgresResourceConnectorService } from '../access/postgres-resource-connector.service';
 import {
@@ -95,6 +96,7 @@ export class CredentialRotationService
     private readonly demoConnector: DemoResourceConnectorService,
     private readonly grafanaConnector: GrafanaConnectorService,
     private readonly postgresConnector: PostgresResourceConnectorService,
+    private readonly demoDependencyAdapter: DemoResourceDependencyAdapterService,
     private readonly auditService: AuditService,
   ) {
     this.automaticRotationEnabled =
@@ -280,6 +282,34 @@ export class CredentialRotationService
       );
     }
 
+    const dependencyRepository = this.dataSource.getRepository(
+      ManagedAccountDependency,
+    );
+    const dependencies = await dependencyRepository.find({
+      where: { credentialReferenceId: reference.id, enabled: true },
+      order: { target: 'ASC' },
+    });
+
+    if (
+      reference.accountType === 'SERVICE_DEPENDENT' &&
+      (reference.dependencyMode !== 'REGISTERED' || dependencies.length === 0)
+    ) {
+      throw new ServiceUnavailableException(
+        'Для зависимой учётной записи не зарегистрирован dependency adapter',
+      );
+    }
+
+    if (
+      dependencies.some(
+        (dependency) =>
+          !this.demoDependencyAdapter.supports(dependency.dependencyType),
+      )
+    ) {
+      throw new ServiceUnavailableException(
+        'Для зарегистрированной зависимости отсутствует исполняемый adapter',
+      );
+    }
+
     const unresolved = await jobRepository.findOne({
       where: {
         credentialReferenceId: reference.id,
@@ -338,6 +368,10 @@ export class CredentialRotationService
     await this.accessSessionService.closeResourceSessions(resource.code);
 
     const items: RotationItem[] = [];
+    const changedDependencies: Array<{
+      dependency: ManagedAccountDependency;
+      item: RotationItem;
+    }> = [];
     let vaultCommitCompleted = false;
 
     try {
@@ -405,6 +439,62 @@ export class CredentialRotationService
 
       for (const item of items) {
         await this.verifyTarget(resource, item.replacement);
+      }
+
+      for (const dependency of dependencies) {
+        const item = items[0];
+        try {
+          await this.demoDependencyAdapter.rotateCredential(
+            dependency,
+            item.current,
+            item.replacement,
+          );
+          changedDependencies.push({ dependency, item });
+          await this.demoDependencyAdapter.verifyCredential(
+            dependency,
+            item.replacement,
+          );
+          dependency.lastVerifiedAt = new Date();
+          dependency.verificationStatus = 'OK';
+          dependency.verificationError = null;
+          await dependencyRepository.save(dependency);
+          await this.auditService.record({
+            correlationId,
+            eventTypeCode: 'CREDENTIAL_DEPENDENCY_UPDATED',
+            resultCode: 'SUCCESS',
+            severityCode: 'INFO',
+            actionCode: 'rotate_credential',
+            objectTypeCode: 'TARGET_RESOURCE',
+            actorUsername: context.actor.username,
+            actorRole: context.actor.role,
+            actorGroups: context.actor.groups,
+            objectName: dependency.target,
+            ipAddress: context.ipAddress,
+            message: 'Зависимая конфигурация обновлена и проверена',
+          });
+        } catch (dependencyError: unknown) {
+          dependency.lastVerifiedAt = new Date();
+          dependency.verificationStatus = 'FAILED';
+          dependency.verificationError = this.failureReason(dependencyError);
+          await dependencyRepository.save(dependency).catch(() => undefined);
+          await this.auditService
+            .record({
+              correlationId,
+              eventTypeCode: 'CREDENTIAL_DEPENDENCY_UPDATE_FAILED',
+              resultCode: 'ERROR',
+              severityCode: 'ERROR',
+              actionCode: 'rotate_credential',
+              objectTypeCode: 'TARGET_RESOURCE',
+              actorUsername: context.actor.username,
+              actorRole: context.actor.role,
+              actorGroups: context.actor.groups,
+              objectName: dependency.target,
+              ipAddress: context.ipAddress,
+              message: 'Не удалось обновить зависимую конфигурацию',
+            })
+            .catch(() => undefined);
+          throw dependencyError;
+        }
       }
       job.phase = 'VERIFIED';
       await jobRepository.save(job);
@@ -476,6 +566,22 @@ export class CredentialRotationService
       let recovered = !vaultCommitCompleted;
 
       if (!vaultCommitCompleted) {
+        for (const { dependency, item } of [...changedDependencies].reverse()) {
+          try {
+            await this.demoDependencyAdapter.rotateCredential(
+              dependency,
+              item.replacement,
+              item.current,
+            );
+            await this.demoDependencyAdapter.verifyCredential(
+              dependency,
+              item.current,
+            );
+          } catch {
+            recovered = false;
+          }
+        }
+
         for (const item of [...items].reverse()) {
           if (!item.targetChanged) continue;
 
