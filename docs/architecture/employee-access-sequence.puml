@@ -6,74 +6,73 @@ skinparam shadowing false
 actor "Сотрудник" as Employee
 participant "Frontend" as Frontend
 participant "Backend" as Backend
-database "Состояние\nсертификатов" as CertState
+database "Реестр сертификатов" as CertState
 database "OpenLDAP" as LDAP
-database "PostgreSQL\nкаталог и аудит" as DB
+database "PostgreSQL PAM" as DB
 participant "OPA" as OPA
 participant "Vault" as Vault
 participant "Коннектор" as Connector
 participant "Целевой ресурс" as Target
 
-Employee -> Frontend : открывает приложение
-Frontend -> Backend : запрос каталога + клиентский сертификат
-Backend -> CertState : проверить приостановку/отзыв
-Backend -> LDAP : найти CN, получить группы
-Backend -> DB : получить назначения и активные ресурсы
-loop для назначенных ресурсов
-  Backend -> OPA : пользователь + ресурс + IP + время + политика
+Employee -> Frontend : открыть приложение
+Frontend -> Backend : запрос каталога + mTLS-сертификат
+Backend -> CertState : срок / пауза / отзыв
+Backend -> LDAP : CN -> uid, группы и роль
+Backend -> DB : назначения и активные ресурсы
+loop каждый назначенный ресурс
+  Backend -> OPA : пользователь + ресурс + IP + время + policy
   OPA --> Backend : allow / deny
 end
-Backend --> Frontend : только доступный сейчас каталог
+Backend --> Frontend : доступный сейчас каталог
 
-Employee -> Frontend : выбирает ресурс и получает доступ
+Employee -> Frontend : выбрать ресурс
 Frontend -> Backend : запрос доступа
-Backend -> DB : создать запрос и correlation ID
-Backend -> CertState : повторная проверка сертификата
-Backend -> LDAP : повторная проверка пользователя и групп
-Backend -> DB : активность, назначение, условия, согласование
-Backend -> OPA : актуальный контекст
+Backend -> DB : создать correlation ID и запрос
+Backend -> CertState : повторная проверка
+Backend -> LDAP : повторная проверка пользователя
+Backend -> DB : active + назначение + согласование
+Backend -> OPA : актуальная авторизация
 
-alt доступ запрещён или обязательная проверка недоступна
-  OPA --> Backend : deny / error
+alt проверка не пройдена
+  OPA --> Backend : deny / ошибка
   Backend -> DB : DENIED + аудит
   Backend --> Frontend : безопасный отказ
+else требуется согласование без одобрения
+  Backend -> DB : PENDING, без чтения Vault
+  Backend --> Frontend : заявка ожидает approver1
 else доступ разрешён
   OPA --> Backend : allow
-  alt требуется согласование, но разрешения нет
-    Backend -> DB : AWAITING_APPROVAL
-    Backend --> Frontend : показать форму/состояние заявки
-  else разрешение не требуется либо уже одобрено
-    Backend -> Vault : получить ровно один нужный секрет
-    Vault --> Backend : логин и пароль
-    Backend -> Connector : создать целевую сессию
-    Connector -> Target : вход от имени управляемой учётной записи
-    Target --> Connector : cookie / соединение
-    Connector --> Backend : непрозрачное состояние сессии
-    Backend -> Backend : удалить ссылки, очистить временные буферы
-    Backend -> DB : ISSUED + session ID + аудит
-    Backend --> Frontend : launch URL, TTL, correlation ID
-    Frontend --> Employee : «Открыть ресурс»
-  end
+  Backend -> Vault : получить один назначенный секрет
+  Vault --> Backend : реквизиты во временном буфере
+  Backend -> Connector : создать целевую сессию
+  Connector -> Target : вход от управляемого аккаунта
+  Target --> Connector : cookie / PostgreSQL connection
+  Connector --> Backend : непрозрачное состояние
+  Backend -> Backend : удалить ссылки и очистить буферы
+  Backend -> DB : ACTIVE + session ID + аудит
+  Backend --> Frontend : launch URL + TTL
+  Frontend --> Employee : кнопка «Открыть ресурс»
 end
 
-loop каждое действие в активной сессии
-  Employee -> Frontend : действие с ресурсом
+loop действие в активной сессии
+  Employee -> Frontend : действие
   Frontend -> Backend : session ID + запрос
-  Backend -> DB : проверить активность ресурса и назначение
-  Backend -> CertState : проверить сертификат
-  Backend -> LDAP : проверить существование пользователя
-  Backend -> OPA : повторно проверить IP/время/права
-  alt всё ещё разрешено
-    Backend -> Connector : проксировать действие
-    Connector -> Target : действие
+  Backend -> CertState : сертификат всё ещё действителен?
+  Backend -> LDAP : пользователь существует?
+  Backend -> DB : ресурс и назначение активны?
+  Backend -> OPA : IP / время / дни / права
+  alt всё разрешено
+    Backend -> Connector : выполнить действие
+    Connector -> Target : запрос
     Target --> Connector : результат
     Connector --> Backend : безопасный ответ
     Backend -> DB : аудит действия с session ID
     Backend --> Frontend : результат без секрета
   else право утрачено
     Backend -> Connector : закрыть целевую сессию
-    Backend -> DB : закрыть сессию и записать причину
+    Backend -> DB : CLOSED + причина + аудит
     Backend --> Frontend : доступ прекращён
   end
 end
 @enduml
+

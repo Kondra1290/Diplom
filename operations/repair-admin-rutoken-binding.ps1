@@ -203,7 +203,21 @@ function Set-KeyProviderBinding {
   )
 }
 
-$originalBinding = Get-KeyBinding -Certificate $certificate
+$originalBinding = try {
+  Get-KeyBinding -Certificate $certificate
+} catch {
+  # A software duplicate may have been intentionally removed before this
+  # repair. Keep a metadata-only backup and continue with the verified
+  # hardware container instead of requiring the removed key to be usable.
+  [pscustomobject]@{
+    Provider = $null
+    ProviderType = 0
+    Container = $null
+    KeySpec = 0
+    HardwareBacked = $false
+    PreviousBindingError = $_.Exception.Message
+  }
+}
 $backupDirectory = Join-Path `
   (Join-Path $certificateDirectory 'archive') `
   "admin1-rutoken-binding-$(Get-Date -Format 'yyyyMMdd-HHmmss')"

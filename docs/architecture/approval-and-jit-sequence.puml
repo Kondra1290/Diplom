@@ -1,72 +1,62 @@
 @startuml
-title Согласование доступа и выпуск JIT-учётной записи PostgreSQL
+title Согласование и JIT-учётная запись PostgreSQL
 autonumber
 skinparam shadowing false
 
 actor "Сотрудник" as Employee
-participant "Frontend сотрудника" as EmployeeUI
+participant "Интерфейс сотрудника" as EmployeeUI
 participant "Backend" as Backend
 database "PostgreSQL PAM" as DB
-actor "Системный администратор" as Admin
-participant "Консоль управления" as AdminUI
+actor "approver1" as Approver
+participant "Консоль согласования" as ApproverUI
 participant "OPA" as OPA
 participant "Vault" as Vault
 database "Целевой PostgreSQL" as TargetDB
 
-Employee -> EmployeeUI : выбирает ресурс с согласованием
-Employee -> EmployeeUI : вводит обоснование
+Employee -> EmployeeUI : выбрать ресурс с согласованием
+Employee -> EmployeeUI : указать обоснование
 EmployeeUI -> Backend : отправить заявку
-Backend -> OPA : предварительная проверка допустимости
+Backend -> OPA : предварительная допустимость
 OPA --> Backend : allow
-Backend -> DB : PENDING / AWAITING_APPROVAL
+Backend -> DB : PENDING + аудит
 Backend --> EmployeeUI : заявка создана
 
-Admin -> AdminUI : открывает ожидающие заявки
-AdminUI -> Backend : загрузить заявки
-Backend -> DB : проверить роль и получить список
-DB --> Backend : заявка сотрудника
-Backend --> AdminUI : ресурс, обоснование, срок
+Approver -> ApproverUI : открыть очередь
+ApproverUI -> Backend : получить заявки
+Backend -> DB : проверить роль и загрузить очередь
+DB --> Backend : заявка
+Backend --> ApproverUI : инициатор, ресурс, обоснование
 
-alt администратор отклоняет
-  Admin -> AdminUI : отклонить
-  AdminUI -> Backend : решение reject
+alt заявка отклонена
+  Approver -> ApproverUI : отклонить
+  ApproverUI -> Backend : reject
   Backend -> DB : REJECTED + аудит
-  Backend --> EmployeeUI : конечный отказ после обновления
-else администратор одобряет
-  Admin -> AdminUI : одобрить на ограниченный срок
-  AdminUI -> Backend : решение approve
-  Backend -> DB : APPROVED + срок + аудит
-  Employee -> EmployeeUI : проверить решение
-  EmployeeUI -> Backend : получить состояние
-  Backend --> EmployeeUI : доступ можно активировать
-  Employee -> EmployeeUI : создать доступ
+  Backend --> EmployeeUI : отказ после обновления
+else заявка одобрена
+  Approver -> ApproverUI : одобрить
+  ApproverUI -> Backend : approve
+  Backend -> DB : APPROVED + ограниченный срок + аудит
+  Employee -> EmployeeUI : нажать «Создать доступ»
   EmployeeUI -> Backend : запрос + approval ID
-  Backend -> DB : атомарно проверить и потребить одобрение
+  Backend -> DB : атомарно проверить одноразовое одобрение
   Backend -> OPA : повторная актуальная проверка
   OPA --> Backend : allow
-
-  alt ресурс использует JIT PostgreSQL
-    Backend -> Vault : получить управляющую учётную запись
-    Vault --> Backend : временно вернуть секрет
-    Backend -> TargetDB : создать случайную роль на TTL\nи назначить reader/editor
-    TargetDB --> Backend : временная роль готова
-    Backend -> DB : связать JIT-роль с session ID
-  else ресурс использует постоянную управляемую учётную запись
-    Backend -> Vault : получить назначенный секрет
-    Vault --> Backend : секрет
-  end
-
-  Backend -> DB : APPROVAL_CONSUMED + ISSUED + аудит
-  Backend --> EmployeeUI : активная сессия
+  Backend -> Vault : получить управляющий PostgreSQL-профиль
+  Vault --> Backend : временные реквизиты
+  Backend -> TargetDB : создать pm_jit_* с VALID UNTIL
+  Backend -> TargetDB : назначить reader/editor
+  TargetDB --> Backend : JIT-роль готова
+  Backend -> DB : lease + session ID + CONSUMED
+  Backend --> EmployeeUI : активная сессия SQL-консоли
 end
 
-... завершение или истечение TTL ...
-Backend -> TargetDB : удалить JIT-роль, если она выпускалась
-Backend -> DB : CLOSED / EXPIRED + аудит
+... завершение, отзыв или истечение TTL ...
+Backend -> TargetDB : удалить JIT-роль
+Backend -> DB : CLOSED/EXPIRED + аудит
 
 note over Backend,DB
-  Одобрение используется один раз.
-  Оно не заменяет повторную проверку сертификата,
-  пользователя, ресурса и OPA.
+  Одобрение не заменяет mTLS, LDAP и OPA.
+  Секрет JIT-роли не сохраняется в PAM.
 end note
 @enduml
+

@@ -1,58 +1,55 @@
 @startuml
-title Демонстрационное размещение и каналы связи
+title Демонстрационное размещение и защищённые каналы
 left to right direction
 skinparam componentStyle rectangle
 skinparam shadowing false
 
-node "Рабочая станция сотрудника" as Workstation {
-  artifact "Клиентский сертификат" as ClientCert
+node "Рабочая станция Windows" as Workstation {
   component "Браузер" as Browser
-}
-
-node "Windows-хост" as Windows {
+  artifact "Клиентские сертификаты" as ClientCerts
+  device "Рутокен Lite\nadmin1" as Token
   component "Frontend\nHTTPS :5173" as Frontend
-  component "Backend\nmTLS :3000" as Backend
+  component "Backend\nmTLS 1.2 :3000" as Backend
   component "OPA\nHTTPS/mTLS :8181" as OPA
-  component "Vault\nHTTPS :8300" as Vault
-  database "PostgreSQL\n:5432" as PostgreSQL
+  component "Vault\nHTTPS TLS 1.3 :8300" as Vault
 }
 
-node "Ubuntu Server\n192.168.56.12" as UbuntuServer {
+node "Ubuntu Server\n192.168.56.12" as DirectoryVM {
   database "OpenLDAP\nLDAPS :636" as LDAP
 }
 
-node "Ubuntu Desktop\n192.168.56.11" as UbuntuDesktop {
+node "Ubuntu Desktop\n192.168.56.11" as ResourceVM {
   component "Nginx gateway\nmTLS :8443" as Gateway
-  component "Grafana\nвнутренний :3000" as Grafana
-  component "Демо-ресурс\nвнутренний :8080" as Demo
+  component "Grafana\nloopback :3000" as Grafana
+  component "Демо-ресурс\nloopback :8080" as Demo
+  database "PostgreSQL TLS :5432\npassword_manager\nprotected_resource_demo" as PostgreSQL
 }
 
-node "Независимый аудиторский узел\n(опциональный production-контур)" as AuditHost {
-  database "Приёмник подписанных\nконтрольных точек" as Receiver
+node "Независимый аудиторский узел\nопционально" as AuditVM {
+  database "Append-only checkpoint receiver\nmTLS :9443" as Receiver
 }
 
-ClientCert - Browser
+ClientCerts -- Browser
+Token -- Browser : CSP/KSP подпись
 Browser --> Frontend : HTTPS
 Browser --> Backend : mTLS
-Backend --> LDAP : LDAPS
-Backend --> OPA : HTTPS + взаимные сертификаты
+Backend --> LDAP : LDAPS\nпроверка CA и имени
+Backend --> OPA : HTTPS/mTLS
 Backend --> Vault : HTTPS + AppRole
-Backend --> PostgreSQL : loopback в демо
-Backend --> Gateway : mTLS
-Gateway --> Grafana : внутренний HTTP
-Gateway --> Demo : внутренний HTTP
-Backend ..> Receiver : mTLS, когда контур развёрнут
+Backend --> PostgreSQL : TLS verify-full\n+ клиентский сертификат
+Backend --> Gateway : HTTPS/mTLS
+Gateway --> Grafana : loopback HTTP
+Gateway --> Demo : loopback HTTP
+Backend ..> Receiver : HTTPS/mTLS\nподписанный checkpoint
 
 note right of PostgreSQL
-  password_manager:
-  метаданные и аудит
-
-  protected_resource_demo:
-  целевой демонстрационный ресурс
+  password_manager — состояние PAM и аудит.
+  protected_resource_demo — целевой ресурс.
 end note
 
-note bottom of UbuntuDesktop
-  Внешний стандартный путь к веб-ресурсам
-  проходит через mTLS-шлюз.
+note bottom of Gateway
+  Grafana и демо-ресурс не публикуются
+  как доверенный прямой путь для backend.
 end note
 @enduml
+

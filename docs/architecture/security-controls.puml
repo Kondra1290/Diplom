@@ -1,0 +1,76 @@
+@startuml
+title Многоуровневая защита Lightweight PAM
+top to bottom direction
+skinparam componentStyle rectangle
+skinparam shadowing false
+
+rectangle "1. Идентификация" {
+  component "mTLS клиентский сертификат" as MTLS
+  component "OpenLDAP CN -> uid" as Identity
+  component "Пауза / окончательный отзыв" as CertState
+  component "Рутокен + continuous presence\nдля admin1" as Hardware
+}
+
+rectangle "2. Авторизация" {
+  component "LDAP-группы" as Groups
+  component "OPA deny-by-default" as Policy
+  component "IP + время + дни" as Context
+  component "Разделение admin / approver" as SoD
+}
+
+rectangle "3. Секреты" {
+  component "Vault KV v2" as KV
+  component "AppRole least privilege" as AppRole
+  component "Секрет только после allow" as LateSecret
+  component "CAS + staging ротации" as CAS
+}
+
+rectangle "4. Сессии и ресурсы" {
+  component "TTL + session ID" as TTL
+  component "Повторная проверка" as Recheck
+  component "mTLS gateway / PostgreSQL verify-full" as Transport
+  component "Allowlist + контракт коннектора" as SSRF
+  component "JIT PostgreSQL roles" as JIT
+}
+
+rectangle "5. Аудит и восстановление" {
+  component "Append-only PostgreSQL" as AppendOnly
+  component "SHA-256 hash-chain" as HashChain
+  component "Vault Transit checkpoint" as Checkpoint
+  component "Signed backup + restore drill" as Backup
+  component "Break-glass" as BreakGlass
+}
+
+MTLS --> Identity
+Identity --> CertState
+CertState --> Hardware
+Hardware --> Groups
+Groups --> Policy
+Context --> Policy
+SoD --> Policy
+Policy --> LateSecret : allow
+LateSecret --> AppRole
+AppRole --> KV
+KV --> CAS
+CAS --> TTL
+TTL --> Recheck
+Recheck --> Transport
+Transport --> SSRF
+SSRF --> JIT
+JIT --> AppendOnly
+AppendOnly --> HashChain
+HashChain --> Checkpoint
+HashChain --> Backup
+Backup --> BreakGlass
+
+note right of Policy
+  Ошибка обязательной проверки
+  приводит к отказу.
+end note
+
+note right of KV
+  Значения не передаются браузеру
+  и не записываются в аудит.
+end note
+@enduml
+

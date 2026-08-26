@@ -2,9 +2,37 @@ import { useEffect, useId, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import "./App.css";
 
-const API_URL = (
+const CONFIGURED_API_URL = (
   import.meta.env.VITE_API_URL ?? "https://localhost:3000"
 ).replace(/\/+$/, "");
+const FRONTEND_URL = (
+  import.meta.env.VITE_FRONTEND_URL ?? "https://localhost:5173"
+).replace(/\/+$/, "");
+const ADMIN_API_URL = (() => {
+  const url = new URL(CONFIGURED_API_URL);
+  if (url.hostname === "localhost") {
+    url.hostname = "127.0.0.1";
+  }
+  return url.toString().replace(/\/+$/, "");
+})();
+const initialNormalizedPath =
+  window.location.pathname.replace(/\/+$/, "") || "/";
+if (
+  initialNormalizedPath === "/admin" ||
+  initialNormalizedPath === "/approver"
+) {
+  window.location.replace(`${ADMIN_API_URL}/ldap/login`);
+}
+const isBackendHostedConsole = [
+  "/ldap/admin-console",
+  "/ldap/approver-console",
+  "/ldap/access-console",
+].includes(initialNormalizedPath);
+const API_URL = isBackendHostedConsole
+  ? window.location.origin
+  : initialNormalizedPath === "/admin"
+    ? ADMIN_API_URL
+    : CONFIGURED_API_URL;
 const AUDIT_PAGE_SIZE = 30;
 
 interface AccessAllowedResponse {
@@ -1108,8 +1136,11 @@ async function deleteRequest(path: string): Promise<void> {
 
 function App() {
   const normalizedPath = window.location.pathname.replace(/\/+$/, "") || "/";
-  const isAdminConsole = normalizedPath === "/admin";
-  const isApproverConsole = normalizedPath === "/approver";
+  const isAdminConsole =
+    normalizedPath === "/admin" || normalizedPath === "/ldap/admin-console";
+  const isApproverConsole =
+    normalizedPath === "/approver" ||
+    normalizedPath === "/ldap/approver-console";
   const isManagementConsole = isAdminConsole || isApproverConsole;
   const requiresLoginChoice = normalizedPath === "/";
   const [selectedLoginChoiceId, setSelectedLoginChoiceId] =
@@ -1235,6 +1266,13 @@ function App() {
   function chooseLogin(choiceId: LoginChoiceId): void {
     setLoginSelectionError(undefined);
     setCatalogError(undefined);
+
+    const choice = LOGIN_CHOICES.find((item) => item.id === choiceId);
+    if (choice?.hardwareRequired) {
+      window.location.assign(`${ADMIN_API_URL}/ldap/admin-login`);
+      return;
+    }
+
     setIsCatalogLoading(true);
     setSelectedLoginChoiceId(choiceId);
   }
@@ -1485,6 +1523,69 @@ function App() {
     requiresLoginChoice,
     selectedLoginChoice,
   ]);
+
+  useEffect(() => {
+    if (!isAdminConsole || !identity?.canManageSystem) {
+      return;
+    }
+
+    let disposed = false;
+    let checking = false;
+    let activeController: AbortController | undefined;
+
+    async function verifyHardwarePresence(): Promise<void> {
+      if (checking || disposed) {
+        return;
+      }
+
+      checking = true;
+      const controller = new AbortController();
+      activeController = controller;
+      const timeout = window.setTimeout(() => controller.abort(), 2500);
+
+      try {
+        const response = await fetch(
+          `${API_URL}/ldap/admin-presence?nonce=${Date.now()}`,
+          {
+            cache: "no-store",
+            signal: controller.signal,
+          },
+        );
+        if (!response.ok) {
+          throw new Error("Hardware administrator presence check failed");
+        }
+      } catch {
+        if (!disposed) {
+          window.location.replace(`${FRONTEND_URL}/token-required`);
+        }
+      } finally {
+        window.clearTimeout(timeout);
+        if (activeController === controller) {
+          activeController = undefined;
+        }
+        checking = false;
+      }
+    }
+
+    void verifyHardwarePresence();
+    const interval = window.setInterval(
+      () => void verifyHardwarePresence(),
+      2000,
+    );
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        void verifyHardwarePresence();
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+
+    return () => {
+      disposed = true;
+      activeController?.abort();
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
+  }, [identity?.canManageSystem, isAdminConsole]);
 
   useEffect(() => {
     if (!isResourceModalOpen) {

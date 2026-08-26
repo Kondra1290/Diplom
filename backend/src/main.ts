@@ -1,10 +1,13 @@
 import { existsSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { constants as cryptoConstants } from 'node:crypto';
 
 import { Logger, ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { NestExpressApplication } from '@nestjs/platform-express';
 
 import { AppModule } from './app.module';
+import { administratorConnectionIsolationMiddleware } from './auth/administrator-connection-isolation.middleware';
 import {
   browserOriginProtectionMiddleware,
   securityHeadersMiddleware,
@@ -24,6 +27,9 @@ function createHttpsOptions():
       requestCert: true;
       rejectUnauthorized: true;
       minVersion: 'TLSv1.2';
+      maxVersion: 'TLSv1.2';
+      secureOptions: number;
+      sessionTimeout: number;
     }
   | undefined {
   const keyPath = process.env.HTTPS_KEY_PATH;
@@ -48,6 +54,12 @@ function createHttpsOptions():
     requestCert: true,
     rejectUnauthorized: true,
     minVersion: 'TLSv1.2',
+    // Aktiv ruToken CSP v1.0 exposes a legacy CryptoAPI RSA key. TLS 1.3
+    // requires RSA-PSS for CertificateVerify, while this provider supports
+    // the TLS 1.2 RSA PKCS#1 client-certificate flow used by Windows/Chrome.
+    maxVersion: 'TLSv1.2',
+    secureOptions: cryptoConstants.SSL_OP_NO_TICKET,
+    sessionTimeout: 1,
   };
 }
 
@@ -94,6 +106,16 @@ async function bootstrap(): Promise<void> {
     ),
   );
   app.use(securityHeadersMiddleware);
+  app.use(administratorConnectionIsolationMiddleware);
+
+  const frontendDistPath = resolve(
+    process.env.FRONTEND_DIST_PATH ?? '../frontend/dist',
+  );
+  if (existsSync(frontendDistPath)) {
+    app.useStaticAssets(frontendDistPath, {
+      index: false,
+    });
+  }
 
   app.enableCors({
     origin: frontendOrigins,
@@ -107,7 +129,14 @@ async function bootstrap(): Promise<void> {
     }),
   );
 
-  await app.listen(port);
+  const server = await app.listen(port);
+  server.on(
+    'resumeSession',
+    (
+      _sessionId: Buffer,
+      callback: (error: Error | null, sessionData: Buffer | null) => void,
+    ) => callback(null, null),
+  );
 }
 
 void bootstrap();

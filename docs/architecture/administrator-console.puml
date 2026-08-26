@@ -1,58 +1,76 @@
 @startuml
-title Работа системного администратора PAM
+title Разделение полномочий администратора и согласующего
 left to right direction
 skinparam componentStyle rectangle
 skinparam shadowing false
 
-actor "Системный\nадминистратор" as Admin
-component "Консоль управления" as Console
-component "Backend\nпроверка canManageSystem" as Backend
-
-rectangle "Функции консоли" {
-  component "Заявки\nодобрить / отклонить / отменить" as Approvals
-  component "Пользователи\nсоздать / изменить / удалить" as Users
-  component "Индивидуальные права\nресурс + учётная запись\nIP + время + дни" as Rights
-  component "Каталог ресурсов\nрегистрация + включение" as Catalog
-  component "Сертификаты\nвыпуск + пауза + отзыв" as Certificates
-  component "Управляемые аккаунты\nротация + восстановление" as Accounts
-  component "Журнал аудита\nфильтр + экспорт" as Audit
-}
-
+actor "admin1\n+ Рутокен Lite" as Admin
+actor "approver1" as Approver
+component "Консоль управления" as AdminUI
+component "Консоль согласования" as ApproverUI
+component "Backend\nповторная проверка роли" as Backend
 database "OpenLDAP" as LDAP
 database "PostgreSQL PAM" as DB
-component "OPA" as OPA
 component "Vault" as Vault
+component "OPA" as OPA
 component "Коннекторы целей" as Connectors
 
-Admin --> Console : mTLS-сессия администратора
-Console --> Backend : административная операция
-Backend --> LDAP : подтвердить личность и группу admins
+rectangle "Операции admin1" {
+  component "Пользователи\nсоздать / изменить / удалить" as Users
+  component "Назначения\nаккаунт + IP + время + дни" as Rights
+  component "Каталог ресурсов\nдобавить / изменить / отключить" as Catalog
+  component "Сертификаты\nвыпуск / пауза / отзыв" as Certificates
+  component "Управляемые аккаунты\nротация / восстановление" as Accounts
+  component "Аудит\nфильтр / экспорт / checkpoint" as Audit
+  component "Заявки\nтолько наблюдение" as ApprovalView
+}
 
-Backend --> Approvals
+rectangle "Операции approver1" {
+  component "Ожидающие заявки" as ApprovalQueue
+  component "Одобрить на срок" as Approve
+  component "Отклонить или отозвать" as Reject
+}
+
+Admin --> AdminUI : mTLS + аппаратная подпись
+AdminUI --> Backend : административная операция
+Backend --> LDAP : CN=admin1 + группа admins
+Backend --> AdminUI : heartbeat admin-presence
+
+Approver --> ApproverUI : mTLS
+ApproverUI --> Backend : решение по заявке
+Backend --> LDAP : группа access-approvers
+
 Backend --> Users
 Backend --> Rights
 Backend --> Catalog
 Backend --> Certificates
 Backend --> Accounts
 Backend --> Audit
+Backend --> ApprovalView
+Backend --> ApprovalQueue
+ApprovalQueue --> Approve
+ApprovalQueue --> Reject
 
-Users --> LDAP : пользователи и группы
-Rights --> DB : назначения и индивидуальные условия
-Rights --> OPA : используются при следующем решении
-Approvals --> DB : решения и сроки
-Catalog --> DB : метаданные и active/approval/JIT
-Certificates --> DB : состояние и серийный номер
-Accounts --> Vault : версия управляемого секрета
-Accounts --> Connectors : смена и проверка пароля цели
-Audit --> DB : чтение защищённого журнала
+Users --> LDAP : люди и прикладные группы
+Rights --> DB : назначения и личные условия
+Rights --> OPA : доверенный policy input
+Catalog --> DB : метаданные и active
+Certificates --> DB : состояние сертификата
+Accounts --> Vault : версии секретов
+Accounts --> Connectors : смена и проверка пароля
+Audit --> DB : защищённый журнал
+ApprovalView --> DB : чтение истории
+Approve --> DB : APPROVED + срок + аудит
+Reject --> DB : REJECTED/отзыв + аудит
+
+note bottom of AdminUI
+  Извлечение Рутокена нарушает следующую
+  TLS-проверку и закрывает консоль.
+end note
 
 note bottom of Backend
-  Административный URL не является полномочием.
-  Каждая операция заново проверяет системную роль.
-end note
-
-note bottom of Accounts
-  Пароли и внутренние пути Vault
-  не показываются администратору.
+  admin1 не может approve/reject.
+  approver1 не может управлять PAM.
 end note
 @enduml
+

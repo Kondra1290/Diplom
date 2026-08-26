@@ -1,71 +1,71 @@
 @startuml
-title Контекст системы управления привилегированным доступом
+title Контекст Lightweight PAM
 left to right direction
 skinparam componentStyle rectangle
 skinparam shadowing false
 skinparam wrapWidth 220
 
-actor "Сотрудник" as Employee
-actor "Системный\nадминистратор PAM" as Admin
+actor "Сотрудник\nivanov / petrov" as Employee
+actor "Согласующий\napprover1" as Approver
+actor "Системный администратор\nadmin1 + Рутокен Lite" as Admin
 actor "Аудитор" as Auditor
 
 rectangle "Рабочее место" {
-  component "Браузер\n+ клиентский сертификат" as Browser
-  component "Frontend\nДоступ / Консоль управления" as Frontend
+  component "Браузер\n+ системный выбор сертификата" as Browser
+  component "React frontend\nтри ролевых интерфейса" as Frontend
+  component "Рутокен Lite\nзакрытый ключ admin1" as Rutoken
 }
 
 rectangle "Контур PAM" {
-  component "Backend\nброкер доступа" as Backend
-  component "OPA\nрешения PBAC" as OPA
-  database "PostgreSQL\nметаданные, заявки, аудит" as MainDB
-  component "Vault KV / AppRole\nуправляемые секреты" as Vault
-  component "Vault Transit\nподпись контрольных точек" as Transit
+  component "NestJS backend\nброкер доступа" as Backend
+  component "OPA\nPBAC-решения" as OPA
+  component "Vault KV v2 / AppRole\nуправляемые секреты" as Vault
+  component "Vault Transit\nподпись checkpoint" as Transit
+  database "PostgreSQL password_manager\nсостояние и аудит" as MainDB
 }
 
 database "OpenLDAP\nпользователи и группы" as LDAP
-component "Nginx\nmTLS-шлюз ресурсов" as Gateway
+component "Nginx\nmTLS resource gateway" as Gateway
 
-rectangle "Целевые ресурсы" {
+rectangle "Защищённые ресурсы" {
   component "Grafana" as Grafana
   component "Демо-приложение" as Demo
-  database "PostgreSQL demo\nзащищённые данные и JIT-роли" as TargetDB
+  database "PostgreSQL\nprotected_resource_demo" as TargetDB
 }
 
-database "Независимый приёмник\nконтрольных точек аудита\n(опционально развёртываемый)" as Checkpoint
+database "Независимый receiver\nконтрольных точек\nопциональный контур" as Receiver
 
-Employee --> Browser : выбирает ресурс
-Admin --> Browser : управляет PAM
-Browser --> Frontend : интерфейс
-Browser --> Backend : mTLS, сертификат, запрос
+Employee --> Browser : запрос доступа
+Approver --> Browser : решение по заявке
+Admin --> Browser : управление PAM
+Rutoken -- Browser : аппаратная подпись TLS
+Browser --> Frontend : HTTPS
+Browser --> Backend : mTLS + запрос
 
-Backend --> LDAP : LDAPS\nидентичность и группы
-Backend --> OPA : HTTPS/mTLS\nконтекст и решение
-Backend --> MainDB : каталог, права, заявки,\nсессии и аудит
-Backend --> Vault : HTTPS + AppRole\nсекрет только после allow
-Backend --> Gateway : mTLS\nброкерская сессия
-Backend --> TargetDB : локальное защищённое\nсоединение / JIT
+Frontend --> Backend : только PAM API
+Backend --> LDAP : LDAPS\nличность и группы
+Backend --> OPA : HTTPS/mTLS\nконтекст и allow/deny
+Backend --> MainDB : ресурсы, назначения,\nзаявки, сессии, аудит
+Backend --> Vault : HTTPS + AppRole\nсекрет после allow
+Backend --> Gateway : HTTPS/mTLS\nweb-сессии
+Backend --> TargetDB : PostgreSQL TLS verify-full\nобычная или JIT-роль
+Gateway --> Grafana : внутренний loopback
+Gateway --> Demo : внутренний loopback
 
-Gateway --> Grafana : внутренний канал
-Gateway --> Demo : внутренний канал
-
-Backend --> Transit : хэш вершины цепочки
-Transit --> Backend : цифровая подпись
-Backend ..> Checkpoint : mTLS, подписанная\nконтрольная точка
+Backend --> Transit : подписать вершину hash-chain
+Transit --> Backend : подпись
+Backend ..> Receiver : mTLS checkpoint\nесли контур развёрнут
 Auditor --> MainDB : проверка журнала
-Auditor --> Checkpoint : независимая сверка
+Auditor --> Receiver : независимая сверка
 
 note bottom of Backend
-  Пароли не возвращаются frontend.
-  Backend создаёт и контролирует сессию.
+  Backend принимает доверенные решения.
+  Секрет не возвращается frontend.
 end note
 
-note bottom of Vault
-  Только значения секретов.
-  Права пользователей находятся не здесь.
-end note
-
-note bottom of Checkpoint
-  Механизм предусмотрен реализацией.
-  Для независимости требуется отдельный узел.
+note bottom of Admin
+  Администратор наблюдает заявки,
+  но решение принимает только approver1.
 end note
 @enduml
+
