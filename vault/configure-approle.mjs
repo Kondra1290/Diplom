@@ -2,10 +2,11 @@ import { createDecipheriv, privateDecrypt } from "node:crypto";
 import { copyFileSync, readFileSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
+import { getVaultRuntimeConfiguration } from "./runtime-config.mjs";
 
 const root = resolve(import.meta.dirname, "..");
 const vaultExecutable = resolve(import.meta.dirname, "vault.exe");
-const caPath = resolve(root, "backend/certs/ca-cert.pem");
+const vaultRuntime = getVaultRuntimeConfiguration();
 const privateKeyPath = resolve(root, "backend/certs/server-key.pem");
 const bootstrapPath = resolve(
   import.meta.dirname,
@@ -62,8 +63,7 @@ function runVault(args, token, allowFailure = false) {
     encoding: "utf8",
     env: {
       ...process.env,
-      VAULT_ADDR: "https://localhost:8300",
-      VAULT_CACERT: caPath,
+      ...vaultRuntime.clientEnvironment,
       VAULT_TOKEN: token,
     },
   });
@@ -151,10 +151,10 @@ function configureAppRole(rootToken) {
     "token_ttl=15m",
     "token_max_ttl=15m",
     "token_no_default_policy=true",
-    "secret_id_ttl=168h",
-    "secret_id_num_uses=1000",
-    "secret_id_bound_cidrs=127.0.0.1/32,::1/128",
-    "token_bound_cidrs=127.0.0.1/32,::1/128",
+    "secret_id_ttl=10m",
+    "secret_id_num_uses=1",
+    `secret_id_bound_cidrs=${vaultRuntime.clientCidrsValue}`,
+    `token_bound_cidrs=${vaultRuntime.clientCidrsValue}`,
   ];
 
   if (!roleExists) roleArguments.push("local_secret_ids=true");
@@ -168,34 +168,10 @@ function configureAppRole(rootToken) {
     ["read", "-field=role_id", `auth/approle/role/${roleName}/role-id`],
     rootToken,
   ).stdout.trim();
-  const secretIdResponse = JSON.parse(
-    runVault(
-      [
-        "write",
-        "-f",
-        "-format=json",
-        `auth/approle/role/${roleName}/secret-id`,
-      ],
-      rootToken,
-    ).stdout,
-  );
-  const secretIdData = secretIdResponse.data ?? secretIdResponse;
-  const secretId = secretIdData.secret_id;
-  const secretIdAccessor = secretIdData.secret_id_accessor;
-
-  if (
-    !roleId ||
-    typeof secretId !== "string" ||
-    !secretId ||
-    typeof secretIdAccessor !== "string" ||
-    !secretIdAccessor
-  ) {
-    throw new Error("Vault did not return AppRole credentials");
-  }
+  if (!roleId) throw new Error("Vault did not return the AppRole RoleID");
 
   return {
     roleId,
-    secretId,
     previousSecretIdAccessors,
   };
 }
@@ -237,7 +213,7 @@ function configureAuditCheckpointSigning(rootToken) {
   writeFileSync(auditPublicKeyPath, publicKey, "utf8");
 }
 
-function replaceBackendCredentials(roleId, secretId) {
+function replaceBackendCredentials(roleId) {
   const backupTimestamp = new Date()
     .toISOString()
     .replaceAll(":", "")
@@ -254,7 +230,8 @@ function replaceBackendCredentials(roleId, secretId) {
       (line) =>
         !line.startsWith("VAULT_TOKEN=") &&
         !line.startsWith("VAULT_ROLE_ID=") &&
-        !line.startsWith("VAULT_SECRET_ID="),
+        !line.startsWith("VAULT_SECRET_ID=") &&
+        !line.startsWith("VAULT_WRAPPED_SECRET_ID="),
     );
   const addressIndex = lines.findLastIndex((line) =>
     line.startsWith("VAULT_ADDR="),
@@ -268,7 +245,6 @@ function replaceBackendCredentials(roleId, secretId) {
     addressIndex + 1,
     0,
     `VAULT_ROLE_ID=${roleId}`,
-    `VAULT_SECRET_ID=${secretId}`,
   );
   writeFileSync(backendEnvironmentPath, `${lines.join("\n")}\n`, "utf8");
 
@@ -280,7 +256,6 @@ configureAuditCheckpointSigning(bootstrap.root_token);
 const credentials = configureAppRole(bootstrap.root_token);
 const backupPath = replaceBackendCredentials(
   credentials.roleId,
-  credentials.secretId,
 );
 revokeSecretIds(bootstrap.root_token, credentials.previousSecretIdAccessors);
 
@@ -288,7 +263,7 @@ process.stdout.write(
   [
     "Vault AppRole password-manager-backend configured.",
     "Short-lived batch token TTL: 15 minutes.",
-    "SecretID TTL: 7 days, maximum 1000 logins; login and issued tokens are bound to IPv4/IPv6 loopback.",
+    "SecretID is no longer stored in backend/.env. project.ps1 issues a single-use 5-minute wrapping token for every backend start.",
     "Previous AppRole SecretIDs revoked.",
     `Audit checkpoint public key exported: ${auditPublicKeyPath}`,
     `Environment backup created: ${backupPath}`,

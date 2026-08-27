@@ -22,6 +22,10 @@ path "secret/data/postgres-demo/ivanov" {
   capabilities = ["read"]
 }
 
+path "secret/data/postgres-demo/jit-manager" {
+  capabilities = ["read"]
+}
+
 path "secret/data/resources/706fcaf8-7faa-426d-aa74-f39c8720084f" {
   capabilities = ["read"]
 }

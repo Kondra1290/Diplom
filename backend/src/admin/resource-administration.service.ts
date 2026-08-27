@@ -60,6 +60,8 @@ export interface ResourceAdministrationSummary {
   targetUrl: string | null;
   sessionTtlSeconds: number;
   approvalRequired: boolean;
+  criticalResource: boolean;
+  approvalPolicyLocked: boolean;
   approvalTtlSeconds: number;
   dynamicAccounts: boolean;
   active: boolean;
@@ -451,6 +453,10 @@ export class ResourceAdministrationService {
         );
       }
 
+      const criticalResource =
+        input.criticalResource === true ||
+        credentialReference.accountType === 'INTERACTIVE_ADMIN' ||
+        credentialReference.accountType === 'EMERGENCY';
       const resource = repository.create({
         code: input.code,
         name: input.name.trim(),
@@ -462,7 +468,11 @@ export class ResourceAdministrationService {
         connectorType: targetAnalysis.connectorType,
         targetUrl: targetAnalysis.targetUrl,
         sessionTtlSeconds,
-        approvalRequired: input.approvalRequired ?? false,
+        approvalRequired: criticalResource
+          ? true
+          : (input.approvalRequired ?? false),
+        criticalResource,
+        approvalPolicyLocked: criticalResource,
         approvalTtlSeconds: input.approvalTtlSeconds ?? 900,
         dynamicAccounts: input.dynamicAccounts ?? false,
         active: input.active ?? true,
@@ -617,6 +627,15 @@ export class ResourceAdministrationService {
         throw new Error(`Credential reference is missing for ${resource.code}`);
       }
 
+      if (
+        credentialReference.accountType === 'INTERACTIVE_ADMIN' ||
+        credentialReference.accountType === 'EMERGENCY'
+      ) {
+        resource.criticalResource = true;
+        resource.approvalPolicyLocked = true;
+        resource.approvalRequired = true;
+      }
+
       if (input.allowedAction !== undefined) {
         resource.allowedAction = input.allowedAction;
       }
@@ -633,6 +652,14 @@ export class ResourceAdministrationService {
       }
 
       if (input.approvalRequired !== undefined) {
+        if (
+          resource.approvalPolicyLocked &&
+          input.approvalRequired !== resource.approvalRequired
+        ) {
+          throw new ConflictException(
+            'Политика согласования критического ресурса заблокирована; создайте отдельную заявку на изменение политики',
+          );
+        }
         resource.approvalRequired = input.approvalRequired;
       }
 
@@ -745,6 +772,8 @@ export class ResourceAdministrationService {
       targetUrl: resource.targetUrl,
       sessionTtlSeconds: resource.sessionTtlSeconds,
       approvalRequired: resource.approvalRequired,
+      criticalResource: resource.criticalResource ?? false,
+      approvalPolicyLocked: resource.approvalPolicyLocked ?? false,
       approvalTtlSeconds: resource.approvalTtlSeconds,
       dynamicAccounts: resource.dynamicAccounts,
       active: resource.active,

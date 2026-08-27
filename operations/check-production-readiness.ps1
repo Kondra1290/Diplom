@@ -49,9 +49,7 @@ foreach ($name in @(
   'OPA_CLIENT_KEY_PATH',
   'VAULT_ADDR',
   'VAULT_ROLE_ID',
-  'VAULT_SECRET_ID',
   'VAULT_ROTATION_ROLE_ID',
-  'VAULT_ROTATION_SECRET_ID',
   'VAULT_CA_PATH',
   'PGHOST',
   'PGPORT',
@@ -76,6 +74,12 @@ if ($settings.NODE_ENV -ne 'production') {
 
 if ($settings.DB_SYNCHRONIZE -ne 'false') {
   Add-ReadinessIssue 'DB_SYNCHRONIZE must be false in production.'
+}
+
+foreach ($legacySecretIdName in @('VAULT_SECRET_ID', 'VAULT_ROTATION_SECRET_ID')) {
+  if ($settings.ContainsKey($legacySecretIdName) -and $settings[$legacySecretIdName]) {
+    Add-ReadinessIssue "$legacySecretIdName must not be stored in backend/.env. Use a one-time Vault response-wrapped SecretID during stack startup."
+  }
 }
 
 $authorizationCacheMs = 0

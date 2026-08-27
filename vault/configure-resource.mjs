@@ -12,10 +12,12 @@ import {
 import { spawnSync } from "node:child_process";
 import https from "node:https";
 import { resolve } from "node:path";
+import { getVaultRuntimeConfiguration } from "./runtime-config.mjs";
 
 const root = resolve(import.meta.dirname, "..");
 const vaultExecutable = resolve(import.meta.dirname, "vault.exe");
-const caPath = resolve(root, "backend/certs/ca-cert.pem");
+const vaultRuntime = getVaultRuntimeConfiguration();
+const caPath = vaultRuntime.caPath;
 const privateKeyPath = resolve(root, "backend/certs/server-key.pem");
 const bootstrapPath = resolve(
   import.meta.dirname,
@@ -169,8 +171,7 @@ function runVault(args, token, allowFailure = false) {
     encoding: "utf8",
     env: {
       ...process.env,
-      VAULT_ADDR: "https://localhost:8300",
-      VAULT_CACERT: caPath,
+      ...vaultRuntime.clientEnvironment,
       VAULT_TOKEN: token,
     },
   });
@@ -191,7 +192,7 @@ function requestVault(
   return new Promise((resolveRequest, rejectRequest) => {
     const payload = body === undefined ? undefined : JSON.stringify(body);
     const request = https.request(
-      new URL(path, "https://localhost:8300"),
+      new URL(path, vaultRuntime.address),
       {
         method,
         ca: readFileSync(caPath),
@@ -231,7 +232,7 @@ function requestVault(
             }
             rejectRequest(
               new Error(
-                `Vault API ${method} ${new URL(path, "https://localhost:8300").pathname} failed with status ${response.statusCode}${vaultErrors ? `: ${vaultErrors}` : ""}`,
+                `Vault API ${method} ${new URL(path, vaultRuntime.address).pathname} failed with status ${response.statusCode}${vaultErrors ? `: ${vaultErrors}` : ""}`,
               ),
             );
             return;
@@ -393,38 +394,69 @@ try {
   throw error;
 }
 
-const settings = readEnvironment();
-const roleId = settings.get("VAULT_ROLE_ID");
-const secretId = settings.get("VAULT_SECRET_ID");
-
-if (!roleId || !secretId) {
-  throw new Error("VAULT_ROLE_ID or VAULT_SECRET_ID is missing from backend/.env");
-}
-
-const loginResponse = await requestVault("/v1/auth/approle/login", {
-  method: "POST",
-  body: {
-    role_id: roleId,
-    secret_id: secretId,
-  },
-});
-const appRoleToken = loginResponse.auth?.client_token;
-
-if (!appRoleToken) {
-  throw new Error("Vault AppRole login did not return a token");
-}
-
-const encodedSecretPath = options.path
-  .split("/")
-  .map((part) => encodeURIComponent(part))
-  .join("/");
-await requestVault(
-  `/v1/${encodeURIComponent(options.mount)}/data/${encodedSecretPath}`,
-  {
-    token: appRoleToken,
-    allowedStatuses: options.policyOnly ? [404] : [],
-  },
+const roleName = "password-manager-backend";
+const roleId = runVault(
+  ["read", "-field=role_id", `auth/approle/role/${roleName}/role-id`],
+  rootToken,
+).stdout.trim();
+const secretIdResponse = JSON.parse(
+  runVault(
+    [
+      "write",
+      "-f",
+      "-format=json",
+      `auth/approle/role/${roleName}/secret-id`,
+    ],
+    rootToken,
+  ).stdout,
 );
+const secretId = secretIdResponse.data?.secret_id;
+const secretIdAccessor = secretIdResponse.data?.secret_id_accessor;
+
+if (!roleId || !secretId || !secretIdAccessor) {
+  throw new Error("Vault did not issue temporary AppRole credentials");
+}
+
+let appRoleToken;
+try {
+  const loginResponse = await requestVault("/v1/auth/approle/login", {
+    method: "POST",
+    body: {
+      role_id: roleId,
+      secret_id: secretId,
+    },
+  });
+  appRoleToken = loginResponse.auth?.client_token;
+
+  if (!appRoleToken) {
+    throw new Error("Vault AppRole login did not return a token");
+  }
+
+  const encodedSecretPath = options.path
+    .split("/")
+    .map((part) => encodeURIComponent(part))
+    .join("/");
+  await requestVault(
+    `/v1/${encodeURIComponent(options.mount)}/data/${encodedSecretPath}`,
+    {
+      token: appRoleToken,
+      allowedStatuses: options.policyOnly ? [404] : [],
+    },
+  );
+} finally {
+  if (appRoleToken) {
+    runVault(["token", "revoke", appRoleToken], rootToken, true);
+  }
+  runVault(
+    [
+      "write",
+      `auth/approle/role/${roleName}/secret-id-accessor/destroy`,
+      `secret_id_accessor=${secretIdAccessor}`,
+    ],
+    rootToken,
+    true,
+  );
+}
 
 process.stdout.write(
   [

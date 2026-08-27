@@ -2,10 +2,11 @@ import { createDecipheriv, privateDecrypt } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { resolve } from 'node:path';
+import { getVaultRuntimeConfiguration } from './runtime-config.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const vaultExecutable = resolve(import.meta.dirname, 'vault.exe');
-const caPath = resolve(root, 'backend/certs/ca-cert.pem');
+const vaultRuntime = getVaultRuntimeConfiguration();
 const privateKeyPath = resolve(root, 'backend/certs/server-key.pem');
 const bootstrapPath = resolve(
   import.meta.dirname,
@@ -50,8 +51,7 @@ function runVault(args, token) {
     encoding: 'utf8',
     env: {
       ...process.env,
-      VAULT_ADDR: 'https://localhost:8300',
-      VAULT_CACERT: caPath,
+      ...vaultRuntime.clientEnvironment,
       VAULT_TOKEN: token,
     },
   });
@@ -67,17 +67,45 @@ function requireCondition(condition, message) {
   if (!condition) throw new Error(message);
 }
 
-function isLoopbackCidr(value) {
-  return ['127.0.0.1', '127.0.0.1/32', '::1', '::1/128'].includes(value);
+function isAllowedClientCidr(value) {
+  const normalize = (entry) => {
+    const candidate = String(entry).trim();
+
+    if (/^(?:\d{1,3}\.){3}\d{1,3}$/.test(candidate)) {
+      return `${candidate}/32`;
+    }
+
+    if (candidate.includes(':') && !candidate.includes('/')) {
+      return `${candidate}/128`;
+    }
+
+    return candidate;
+  };
+
+  const normalizedValue = normalize(value);
+  return vaultRuntime.clientCidrs.some(
+    (allowedCidr) => normalize(allowedCidr) === normalizedValue,
+  );
 }
 
 function listSecretIdAccessors(roleName, token) {
-  const parsed = JSON.parse(
-    runVault(
+  let output;
+  try {
+    output = runVault(
       ['list', '-format=json', `auth/approle/role/${roleName}/secret-id`],
       token,
-    ),
-  );
+    );
+  } catch (error) {
+    // Vault CLI exits with status 2 and no response body when the role has no
+    // active SecretIDs. This is the expected steady state after the backend
+    // consumes its single-use wrapped SecretID.
+    if (error instanceof Error && error.message === 'Vault exited with 2') {
+      return [];
+    }
+    throw error;
+  }
+
+  const parsed = JSON.parse(output);
   const accessors = Array.isArray(parsed) ? parsed : (parsed.data?.keys ?? []);
 
   requireCondition(Array.isArray(accessors), `${roleName}: invalid SecretID list`);
@@ -125,18 +153,20 @@ function verifyRole(
     `${roleName}: SecretID usage limit is missing or too high`,
   );
   requireCondition(
-    secretIdCidrs.every(isLoopbackCidr),
-    `${roleName}: SecretID CIDR is not restricted to loopback`,
+    secretIdCidrs.length === vaultRuntime.clientCidrs.length &&
+      secretIdCidrs.every(isAllowedClientCidr),
+    `${roleName}: SecretID CIDR does not match VAULT_CLIENT_CIDRS`,
   );
   requireCondition(
-    tokenCidrs.every(isLoopbackCidr),
-    `${roleName}: token CIDR is not restricted to loopback (${JSON.stringify(tokenCidrs)})`,
+    tokenCidrs.length === vaultRuntime.clientCidrs.length &&
+      tokenCidrs.every(isAllowedClientCidr),
+    `${roleName}: token CIDR does not match VAULT_CLIENT_CIDRS (${JSON.stringify(tokenCidrs)})`,
   );
 
   const accessors = listSecretIdAccessors(roleName, token);
   requireCondition(
-    accessors.length === 1,
-    `${roleName}: expected exactly one active SecretID, found ${accessors.length}`,
+    accessors.length <= 1,
+    `${roleName}: expected at most one active SecretID, found ${accessors.length}`,
   );
 
   return {
@@ -146,7 +176,7 @@ function verifyRole(
     secretIdMaximumUses: Number(role.secret_id_num_uses),
     secretIdTtlSeconds: Number(role.secret_id_ttl),
     activeSecretIds: accessors.length,
-    loopbackBound: true,
+    cidrBound: true,
   };
 }
 
@@ -157,14 +187,26 @@ try {
     runVault(['audit', 'list', '-detailed', '-format=json'], rootToken),
   );
   const fileAudit = auditDevices['file/'];
+  const syslogAudit = auditDevices['syslog/'];
 
   requireCondition(fileAudit?.type === 'file', 'Vault file audit device is disabled');
   requireCondition(
     fileAudit.options?.log_raw !== 'true',
     'Vault audit raw logging must be disabled',
   );
-  requireCondition(existsSync(auditLogPath), 'Vault audit log file is missing');
-  requireCondition(statSync(auditLogPath).size > 0, 'Vault audit log is empty');
+  requireCondition(syslogAudit?.type === 'syslog', 'Vault syslog audit device is disabled');
+  requireCondition(
+    syslogAudit.options?.log_raw !== 'true',
+    'Vault syslog audit raw logging must be disabled',
+  );
+
+  const isLocalVault = ['localhost', '127.0.0.1', '::1'].includes(
+    new URL(vaultRuntime.address).hostname,
+  );
+  if (isLocalVault) {
+    requireCondition(existsSync(auditLogPath), 'Vault audit log file is missing');
+    requireCondition(statSync(auditLogPath).size > 0, 'Vault audit log is empty');
+  }
 
   const roles = [
     verifyRole('password-manager-backend', rootToken, 15 * 60, 7 * 24 * 60 * 60, 1000),
@@ -176,8 +218,9 @@ try {
       {
         audit: {
           enabled: true,
+          devices: ['file/', 'syslog/'],
           rawLogging: false,
-          logHasEvents: true,
+          logHasEvents: isLocalVault ? true : 'verified-on-vault-host',
         },
         roles,
       },

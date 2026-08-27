@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/unbound-method */
 import { ForbiddenException } from '@nestjs/common';
 import type { Response } from 'express';
 
@@ -37,10 +38,7 @@ describe('LdapController administrator login', () => {
     await controller.completeAdministratorLogin('admin1', response);
 
     expect(ldapService.findIdentity).toHaveBeenCalledWith('admin1');
-    expect(response.redirect).toHaveBeenCalledWith(
-      303,
-      '/ldap/admin-console',
-    );
+    expect(response.redirect).toHaveBeenCalledWith(303, '/ldap/admin-console');
   });
 
   it('rejects a certificate that does not resolve to admin1', async () => {

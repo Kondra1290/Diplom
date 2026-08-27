@@ -69,6 +69,10 @@ export class CreateResourceDto {
   approvalRequired?: boolean;
 
   @IsOptional()
+  @IsBoolean()
+  criticalResource?: boolean;
+
+  @IsOptional()
   @IsInt()
   @Min(60)
   @Max(86400)

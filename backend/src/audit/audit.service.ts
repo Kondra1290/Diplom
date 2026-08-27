@@ -16,6 +16,8 @@ import {
 } from 'typeorm';
 
 import { AuditLog } from './audit-log.entity';
+import { NotificationOutbox, SecurityAlert } from './security-alert.entity';
+import { ConfigService } from '@nestjs/config';
 import { AuditQueryDto } from './dto/audit-query.dto';
 import {
   AuditAction,
@@ -73,7 +75,12 @@ export type AuditEventTypeCode =
   | 'JIT_ACCOUNT_REVOKED'
   | 'MANAGED_ACCOUNT_LIFECYCLE_UPDATED'
   | 'MANAGED_ACCOUNT_VERIFIED'
-  | 'MANAGED_ACCOUNT_OUT_OF_SYNC';
+  | 'MANAGED_ACCOUNT_OUT_OF_SYNC'
+  | 'ACCESS_REVIEW_STARTED'
+  | 'ACCESS_REVIEW_DECIDED'
+  | 'RESOURCE_APPROVAL_POLICY_REQUESTED'
+  | 'RESOURCE_APPROVAL_POLICY_APPROVED'
+  | 'RESOURCE_APPROVAL_POLICY_REJECTED';
 
 export type AuditResultCode = 'SUCCESS' | 'ALLOW' | 'DENY' | 'ERROR';
 export type AuditSeverityCode = 'INFO' | 'WARN' | 'ERROR';
@@ -100,7 +107,8 @@ export type AuditActionCode =
   | 'approve_access'
   | 'manage_jit_account'
   | 'update_managed_account_lifecycle'
-  | 'verify_managed_account';
+  | 'verify_managed_account'
+  | 'review_access';
 
 export type AuditObjectTypeCode =
   'SECRET_RESOURCE' | 'CLIENT_CERTIFICATE' | 'LDAP_USER' | 'TARGET_RESOURCE';
@@ -206,6 +214,14 @@ const EVENT_TYPES: Record<AuditEventTypeCode, string> = {
     'Обновлён жизненный цикл управляемой учётной записи',
   MANAGED_ACCOUNT_VERIFIED: 'Управляемая учётная запись проверена',
   MANAGED_ACCOUNT_OUT_OF_SYNC: 'Управляемая учётная запись рассинхронизирована',
+  ACCESS_REVIEW_STARTED: 'Начата периодическая ревизия прав доступа',
+  ACCESS_REVIEW_DECIDED: 'Принято решение по назначению доступа',
+  RESOURCE_APPROVAL_POLICY_REQUESTED:
+    'Запрошено изменение политики согласования ресурса',
+  RESOURCE_APPROVAL_POLICY_APPROVED:
+    'Изменение политики согласования ресурса одобрено',
+  RESOURCE_APPROVAL_POLICY_REJECTED:
+    'Изменение политики согласования ресурса отклонено',
 };
 
 const RESULTS: Record<AuditResultCode, string> = {
@@ -246,13 +262,17 @@ const ACTIONS: Record<AuditActionCode, string> = {
   update_managed_account_lifecycle:
     'Настройка жизненного цикла управляемой учётной записи',
   verify_managed_account: 'Проверка управляемой учётной записи',
+  review_access: 'Ревизия прав доступа',
 };
 
 @Injectable()
 export class AuditService implements OnModuleInit {
   private references?: ReferenceMaps;
 
-  constructor(private readonly dataSource: DataSource) {}
+  constructor(
+    private readonly dataSource: DataSource,
+    private readonly configService: ConfigService,
+  ) {}
 
   async onModuleInit(): Promise<void> {
     await this.seedReferences();
@@ -294,7 +314,7 @@ export class AuditService implements OnModuleInit {
         ? entityManager.getRepository(AuditLog)
         : this.dataSource.getRepository(AuditLog);
 
-      await repository.save({
+      const saved = await repository.save({
         correlationId: input.correlationId,
         sessionId: input.sessionId ?? null,
         eventType,
@@ -314,9 +334,53 @@ export class AuditService implements OnModuleInit {
         durationMs: input.durationMs ?? null,
         rowsAffected: input.rowsAffected ?? null,
       });
+
+      if (this.requiresSecurityAlert(input)) {
+        const manager = entityManager ?? this.dataSource.manager;
+        const alerts = manager.getRepository(SecurityAlert);
+        const alert = await alerts.save(
+          alerts.create({
+            correlationId: input.correlationId,
+            auditLogId: saved.id,
+            eventType: input.eventTypeCode,
+            severity: input.severityCode,
+            actorUsername: input.actorUsername,
+            objectName: input.objectName ?? null,
+            message: input.message ?? null,
+            status: 'OPEN',
+            acknowledgedAt: null,
+            acknowledgedBy: null,
+          }),
+        );
+        if (this.configService.get<string>('SECURITY_ALERT_WEBHOOK_URL')) {
+          const outbox = manager.getRepository(NotificationOutbox);
+          await outbox.save(
+            outbox.create({
+              alertId: alert.id,
+              destination: 'WEBHOOK',
+              status: 'PENDING',
+              attemptCount: 0,
+              nextAttemptAt: new Date(),
+              deliveredAt: null,
+              lastError: null,
+            }),
+          );
+        }
+      }
     } catch {
       throw new ServiceUnavailableException('Журнал аудита недоступен');
     }
+  }
+
+  private requiresSecurityAlert(input: AuditEventInput): boolean {
+    return (
+      input.severityCode === 'ERROR' ||
+      input.eventTypeCode === 'CLIENT_CERTIFICATE_REVOKED' ||
+      input.eventTypeCode === 'LDAP_USER_DELETED' ||
+      input.eventTypeCode === 'MANAGED_ACCOUNT_OUT_OF_SYNC' ||
+      (input.eventTypeCode === 'ACCESS_REVIEW_DECIDED' &&
+        input.resultCode === 'DENY')
+    );
   }
 
   async findRecent(

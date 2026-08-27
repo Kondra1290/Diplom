@@ -288,16 +288,13 @@ export class PostgresResourceConnectorService {
     const target = this.parseTarget(resource.targetUrl);
     const expected = this.expectedAccess(resource, identityGroups);
     const inheritedRole = expected.databaseRoles[0];
-    const generatedPassword = randomBytes(36).toString('base64url');
-    const quotedUser = this.quoteRoleIdentifier(targetUsername);
     const quotedInheritedRole = this.quoteRoleIdentifier(inheritedRole);
-    const quotedPassword = `'${generatedPassword.replaceAll("'", "''")}'`;
-    const quotedExpiry = `'${expiresAt.toISOString().replaceAll("'", "''")}'`;
+    const generatedPassword = randomBytes(36).toString('base64url');
 
     try {
       await managerCredential.withPlaintext(
         async (managerUsername, managerPassword) => {
-          if (managerUsername !== 'postgres') {
+          if (managerUsername !== 'pm_jit_executor') {
             throw new ServiceUnavailableException(
               'Unexpected PostgreSQL JIT manager role',
             );
@@ -310,17 +307,10 @@ export class PostgresResourceConnectorService {
           try {
             await manager.connect();
             this.clearClientPassword(manager);
-            await manager.query('BEGIN');
             await manager.query(
-              `CREATE ROLE ${quotedUser} LOGIN PASSWORD ${quotedPassword} VALID UNTIL ${quotedExpiry}`,
+              'SELECT pam_security.create_jit_role($1, $2, $3, $4)',
+              [targetUsername, generatedPassword, inheritedRole, expiresAt],
             );
-            await manager.query(
-              `GRANT ${quotedInheritedRole} TO ${quotedUser}`,
-            );
-            await manager.query('COMMIT');
-          } catch (error) {
-            await manager.query('ROLLBACK').catch(() => undefined);
-            throw error;
           } finally {
             this.clearClientPassword(manager);
             await manager.end().catch(() => undefined);
@@ -392,10 +382,9 @@ export class PostgresResourceConnectorService {
       );
     }
     const target = this.parseTarget(resource.targetUrl);
-    const quotedUser = this.quoteRoleIdentifier(targetUsername);
     await managerCredential.withPlaintext(
       async (managerUsername, managerPassword) => {
-        if (managerUsername !== 'postgres')
+        if (managerUsername !== 'pm_jit_executor')
           throw new Error('Unexpected PostgreSQL JIT manager role');
         const manager = this.createRotationClient(
           target,
@@ -405,11 +394,9 @@ export class PostgresResourceConnectorService {
         try {
           await manager.connect();
           this.clearClientPassword(manager);
-          await manager.query(
-            'SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = $1 AND pid <> pg_backend_pid()',
-            [targetUsername],
-          );
-          await manager.query(`DROP ROLE IF EXISTS ${quotedUser}`);
+          await manager.query('SELECT pam_security.drop_jit_role($1)', [
+            targetUsername,
+          ]);
         } finally {
           this.clearClientPassword(manager);
           await manager.end().catch(() => undefined);

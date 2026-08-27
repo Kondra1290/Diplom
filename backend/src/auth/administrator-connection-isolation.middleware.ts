@@ -35,9 +35,7 @@ export function administratorConnectionIsolationMiddleware(
 
   if (socket instanceof TLSSocket && socket.authorized) {
     const commonName = socket.getPeerCertificate().subject?.CN;
-    identity = (
-      Array.isArray(commonName) ? commonName[0] : commonName
-    )?.trim();
+    identity = (Array.isArray(commonName) ? commonName[0] : commonName)?.trim();
   }
 
   if (requiresAdministratorConnectionIsolation(request.path, identity)) {

@@ -166,6 +166,7 @@ export class UserAdministrationService {
               username,
               input.resourceAccesses,
               resources,
+              context.actor.username,
             );
 
           const groups = [...desiredGroups].sort();
@@ -305,6 +306,7 @@ export class UserAdministrationService {
               normalizedUsername,
               input.resourceAccesses,
               resources,
+              context.actor.username,
             );
 
           const preservedGroups = currentGroups

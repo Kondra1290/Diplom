@@ -190,6 +190,53 @@ describe('ResourceAdministrationService', () => {
     );
   });
 
+  it('forces locked approval for a privileged credential reference', async () => {
+    const createdAt = new Date('2026-08-26T12:00:00Z');
+    repository.findOneBy.mockResolvedValue(null);
+    credentialRepository.findOneBy.mockResolvedValue({
+      id: credentialReferenceId,
+      label: 'Emergency administrator',
+      vaultMount: 'secret',
+      vaultPath: 'resources/emergency',
+      connectorType: 'http_basic',
+      targetUrl: 'https://192.168.56.11:8443/reports/',
+      active: true,
+      accountType: 'INTERACTIVE_ADMIN',
+    });
+    repository.create.mockImplementation((value: Record<string, unknown>) => ({
+      ...value,
+    }));
+    repository.save.mockImplementation((value: Record<string, unknown>) =>
+      Promise.resolve({ ...value, createdAt, updatedAt: createdAt }),
+    );
+
+    await expect(
+      service.create(
+        {
+          code: 'emergency-console',
+          name: 'Emergency console',
+          credentialReferenceId,
+          connectorType: 'http_basic',
+          targetUrl: 'https://192.168.56.11:8443/reports/',
+          approvalRequired: false,
+        },
+        {
+          actor: {
+            username: 'admin1',
+            displayName: 'Admin User',
+            role: 'user',
+            groups: ['admins'],
+            canManageSystem: true,
+          },
+        },
+      ),
+    ).resolves.toMatchObject({
+      approvalRequired: true,
+      criticalResource: true,
+      approvalPolicyLocked: true,
+    });
+  });
+
   it('lists only opaque credential identifiers and labels', async () => {
     credentialRepository.find.mockResolvedValue([
       {

@@ -75,14 +75,29 @@ if (-not (Get-Service -Name 'postgresql-x64-18' -ErrorAction SilentlyContinue)) 
 }
 
 Require-File -Path $environmentPath -Description 'Backend environment file'
-Require-File -Path $vaultConfiguration -Description 'Vault configuration'
 Require-File -Path $vaultExecutable -Description 'Vault executable'
 Require-File -Path $vaultBootstrap -Description 'Encrypted Vault bootstrap'
 Require-File -Path $opaExecutable -Description 'OPA executable'
 Require-File -Path $backendDependencies -Description 'Backend dependencies'
 
-if (-not (Test-Path -LiteralPath $vaultDataDirectory -PathType Container)) {
-  Add-PrerequisiteIssue "Vault file storage was not found: $vaultDataDirectory"
+$vaultIsLocal = $true
+if (Test-Path -LiteralPath $environmentPath -PathType Leaf) {
+  $earlySettings = Import-EnvironmentSettings -Path $environmentPath
+  if ($earlySettings.ContainsKey('VAULT_ADDR') -and $earlySettings.VAULT_ADDR) {
+    try {
+      $vaultUri = [Uri]$earlySettings.VAULT_ADDR
+      $vaultIsLocal = $vaultUri.Host.ToLowerInvariant() -in @('127.0.0.1', 'localhost', '::1')
+    } catch {
+      Add-PrerequisiteIssue 'VAULT_ADDR is not a valid URI.'
+    }
+  }
+}
+
+if ($vaultIsLocal) {
+  Require-File -Path $vaultConfiguration -Description 'Vault configuration'
+  if (-not (Test-Path -LiteralPath $vaultDataDirectory -PathType Container)) {
+    Add-PrerequisiteIssue "Vault file storage was not found: $vaultDataDirectory"
+  }
 }
 
 if (-not $SkipFrontend) {
@@ -118,10 +133,9 @@ if (Test-Path -LiteralPath $environmentPath -PathType Leaf) {
     'OPA_CLIENT_CERT_PATH',
     'OPA_CLIENT_KEY_PATH',
     'VAULT_ADDR',
+    'VAULT_CLIENT_CIDRS',
     'VAULT_ROLE_ID',
-    'VAULT_SECRET_ID',
     'VAULT_ROTATION_ROLE_ID',
-    'VAULT_ROTATION_SECRET_ID',
     'VAULT_CA_PATH',
     'VAULT_SECRET_MOUNT',
     'VAULT_SECRET_PATH',

@@ -93,6 +93,45 @@ describe('VaultService', () => {
     );
   });
 
+  it('unwraps a single-use SecretID and never requires it in configuration', async () => {
+    delete configuration.VAULT_SECRET_ID;
+    configuration.VAULT_WRAPPED_SECRET_ID = 'wrapping-token';
+    httpService.post
+      .mockReturnValueOnce(
+        of({ data: { data: { secret_id: 'ephemeral-secret-id' } } }),
+      )
+      .mockReturnValueOnce(of(loginResponse('token-from-wrapped-secret')));
+    httpService.get.mockReturnValue(of(secretResponse()));
+
+    try {
+      const service = createService();
+      await service.readSecret<CredentialSecret>();
+      await service.readSecret<CredentialSecret>();
+
+      expect(httpService.post).toHaveBeenNthCalledWith(
+        1,
+        'https://localhost:8300/v1/sys/wrapping/unwrap',
+        {},
+        expect.objectContaining({
+          headers: { 'X-Vault-Token': 'wrapping-token' },
+        }),
+      );
+      expect(httpService.post).toHaveBeenNthCalledWith(
+        2,
+        'https://localhost:8300/v1/auth/approle/login',
+        {
+          role_id: 'role-id',
+          secret_id: 'ephemeral-secret-id',
+        },
+        expect.any(Object),
+      );
+      expect(httpService.post).toHaveBeenCalledTimes(2);
+    } finally {
+      configuration.VAULT_SECRET_ID = 'secret-id';
+      delete configuration.VAULT_WRAPPED_SECRET_ID;
+    }
+  });
+
   it('authenticates again when the cached token approaches expiry', async () => {
     const now = jest.spyOn(Date, 'now');
     now.mockReturnValue(1_000);

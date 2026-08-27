@@ -120,7 +120,10 @@ export class LdapController {
       "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; object-src 'none'; img-src 'self' data:; script-src 'self'; style-src 'self'; connect-src 'self'",
     );
     response.sendFile(
-      resolve(process.env.FRONTEND_DIST_PATH ?? '../frontend/dist', 'index.html'),
+      resolve(
+        process.env.FRONTEND_DIST_PATH ?? '../frontend/dist',
+        'index.html',
+      ),
     );
   }
 

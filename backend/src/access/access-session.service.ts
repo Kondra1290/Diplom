@@ -179,6 +179,23 @@ export class AccessSessionService implements OnModuleDestroy {
     return sessions.length;
   }
 
+  async closeUserResourceSessions(
+    username: string,
+    resourceCode: string,
+  ): Promise<number> {
+    const normalizedUsername = username.trim().toLowerCase();
+    const sessions = [...this.sessions.values()].filter(
+      (candidate) =>
+        this.readOwnerIdentity(candidate.owner)?.toLowerCase() ===
+          normalizedUsername && candidate.resource.code === resourceCode,
+    );
+
+    for (const session of sessions) {
+      await this.finalize(session, 'SESSION_CLOSED');
+    }
+    return sessions.length;
+  }
+
   async closeResourceSessions(resourceCode: string): Promise<number> {
     const sessions = [...this.sessions.values()].filter(
       (candidate) => candidate.resource.code === resourceCode,

@@ -16,10 +16,24 @@ import { UserAdministrationService } from './user-administration.service';
 import { CredentialRotationJob } from './credential-rotation.entity';
 import { CredentialRotationService } from './credential-rotation.service';
 import { LdapManagementCredentialService } from './ldap-management-credential.service';
+import { AccessReviewCampaign, AccessReviewItem } from './access-review.entity';
+import { AccessReviewController } from './access-review.controller';
+import { AccessReviewService } from './access-review.service';
+import { ResourcePolicyChange } from './resource-policy-change.entity';
+import {
+  ResourcePolicyChangeAdminController,
+  ResourcePolicyChangeApproverController,
+} from './resource-policy-change.controller';
+import { ResourcePolicyChangeService } from './resource-policy-change.service';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([CredentialRotationJob]),
+    TypeOrmModule.forFeature([
+      CredentialRotationJob,
+      AccessReviewCampaign,
+      AccessReviewItem,
+      ResourcePolicyChange,
+    ]),
     AuthModule,
     LdapModule,
     AuditModule,
@@ -31,6 +45,9 @@ import { LdapManagementCredentialService } from './ldap-management-credential.se
     CertificateAdministrationController,
     ResourceAdministrationController,
     UserAdministrationController,
+    AccessReviewController,
+    ResourcePolicyChangeAdminController,
+    ResourcePolicyChangeApproverController,
   ],
   providers: [
     CertificateAdministrationService,
@@ -38,6 +55,8 @@ import { LdapManagementCredentialService } from './ldap-management-credential.se
     UserAdministrationService,
     CredentialRotationService,
     LdapManagementCredentialService,
+    AccessReviewService,
+    ResourcePolicyChangeService,
   ],
 })
 export class AdminModule {}

@@ -19,9 +19,9 @@ Vault audit включается отдельным file audit device. Скри�
 - `password-manager-backend` читает только разрешённые секреты.
 - `password-manager-rotator` читает и обновляет только управляемые секреты для ротации.
 
-Обе роли настроены как short-lived batch tokens, без default policy, с привязкой к loopback CIDR. Старые SecretID отзываются при повторной настройке.
+Обе роли настроены как short-lived batch tokens, без default policy, с привязкой к loopback CIDR. В `.env` сохраняются только RoleID. При запуске локальный bootstrap-процесс выдаёт отдельные response-wrapped SecretID: wrapping-токен действует 5 минут, SecretID — 10 минут и допускает ровно один AppRole login. Backend и rotator однократно разворачивают их в памяти. Предыдущие accessors уничтожаются, а production-проверка отклоняет конфигурацию с `VAULT_SECRET_ID` или `VAULT_ROTATION_SECRET_ID` в `.env`.
 
-SecretID также ограничены по числу входов: 5000 для backend и 500 для rotator. Проверка живого Vault без вывода секретов: `Set-Location C:\Users\X\Diplom; node.exe .\vault\check-security.mjs`
+Проверка живого Vault без вывода секретов: `Set-Location C:\Users\X\Diplom; node.exe .\vault\check-security.mjs`
 
 Команды настройки: `Set-Location C:\Users\X\Diplom; node.exe .\vault\configure-approle.mjs`
 

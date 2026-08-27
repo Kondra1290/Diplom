@@ -215,6 +215,8 @@ interface ResourceAdministrationSummary {
   targetUrl: string | null;
   sessionTtlSeconds: number;
   approvalRequired: boolean;
+  criticalResource: boolean;
+  approvalPolicyLocked: boolean;
   approvalTtlSeconds: number;
   dynamicAccounts: boolean;
   active: boolean;
@@ -225,6 +227,45 @@ interface ResourceAdministrationSummary {
   accessAllowedWeekdays: AccessWeekday[];
   createdAt: string;
   updatedAt: string;
+}
+
+interface SecurityAlertSummary {
+  id: string;
+  eventType: string;
+  severity: string;
+  actorUsername: string;
+  objectName: string | null;
+  message: string | null;
+  status: "OPEN" | "ACKNOWLEDGED";
+  createdAt: string;
+  acknowledgedBy: string | null;
+}
+
+interface AccessReviewItemSummary {
+  id: string;
+  username: string;
+  resourceCode: string;
+  decision: "PENDING" | "CONFIRMED" | "REVOKE_REQUIRED";
+}
+
+interface AccessReviewCampaignSummary {
+  id: string;
+  status: "OPEN" | "COMPLETED";
+  createdBy: string;
+  createdAt: string;
+  dueAt: string;
+  items: AccessReviewItemSummary[];
+}
+
+interface ResourcePolicyChangeSummary {
+  id: string;
+  resourceCode: string;
+  requestedApprovalRequired: boolean;
+  justification: string;
+  status: "PENDING" | "APPROVED" | "REJECTED";
+  requestedBy: string;
+  requestedAt: string;
+  decidedBy: string | null;
 }
 
 interface CredentialReferenceSummary {
@@ -1230,6 +1271,11 @@ function App() {
   const [adminApprovals, setAdminApprovals] = useState<AccessApprovalSummary[]>(
     [],
   );
+  const [securityAlerts, setSecurityAlerts] = useState<SecurityAlertSummary[]>([]);
+  const [accessReviews, setAccessReviews] = useState<AccessReviewCampaignSummary[]>([]);
+  const [resourcePolicyChanges, setResourcePolicyChanges] = useState<
+    ResourcePolicyChangeSummary[]
+  >([]);
   const [approvalFilter, setApprovalFilter] = useState<ApprovalFilter>("ALL");
   const [hasRequestedAccess, setHasRequestedAccess] = useState(false);
   const [sessionSecondsRemaining, setSessionSecondsRemaining] = useState(0);
@@ -1409,6 +1455,29 @@ function App() {
           }
 
           try {
+            const [alerts, reviews, policyChanges] = await Promise.all([
+              getJson<SecurityAlertSummary[]>("/admin/security-alerts"),
+              getJson<AccessReviewCampaignSummary[]>("/admin/access-reviews"),
+              getJson<ResourcePolicyChangeSummary[]>(
+                "/admin/resource-policy-changes",
+              ),
+            ]);
+            if (!cancelled) {
+              setSecurityAlerts(alerts);
+              setAccessReviews(reviews);
+              setResourcePolicyChanges(policyChanges);
+            }
+          } catch (loadSecurityControlsError: unknown) {
+            if (!cancelled) {
+              setResourceAdminError(
+                loadSecurityControlsError instanceof Error
+                  ? loadSecurityControlsError.message
+                  : "Не удалось загрузить защитные контроли.",
+              );
+            }
+          }
+
+          try {
             const certificateRevocations = await getJson<
               CertificateRevocationSummary[]
             >("/admin/client-certificates");
@@ -1472,10 +1541,16 @@ function App() {
           !currentIdentity.canManageSystem
         ) {
           try {
-            const approvals = await getJson<AccessApprovalSummary[]>(
-              "/approver/access-approvals",
-            );
-            if (!cancelled) setAdminApprovals(approvals);
+            const [approvals, policyChanges] = await Promise.all([
+              getJson<AccessApprovalSummary[]>("/approver/access-approvals"),
+              getJson<ResourcePolicyChangeSummary[]>(
+                "/approver/resource-policy-changes",
+              ),
+            ]);
+            if (!cancelled) {
+              setAdminApprovals(approvals);
+              setResourcePolicyChanges(policyChanges);
+            }
           } catch (loadApprovalError: unknown) {
             if (!cancelled) {
               setResourceAdminError(
@@ -2727,6 +2802,109 @@ function App() {
     setAdminApprovals(approvals);
   }
 
+  async function refreshSecurityControls(): Promise<void> {
+    if (isAdminConsole) {
+      const [alerts, reviews, changes] = await Promise.all([
+        getJson<SecurityAlertSummary[]>("/admin/security-alerts"),
+        getJson<AccessReviewCampaignSummary[]>("/admin/access-reviews"),
+        getJson<ResourcePolicyChangeSummary[]>(
+          "/admin/resource-policy-changes",
+        ),
+      ]);
+      setSecurityAlerts(alerts);
+      setAccessReviews(reviews);
+      setResourcePolicyChanges(changes);
+    } else if (isApproverConsole) {
+      setResourcePolicyChanges(
+        await getJson<ResourcePolicyChangeSummary[]>(
+          "/approver/resource-policy-changes",
+        ),
+      );
+    }
+  }
+
+  async function requestApprovalPolicyChange(
+    item: ResourceAdministrationSummary,
+  ): Promise<void> {
+    const justification = window.prompt(
+      `Обоснуйте ${item.approvalRequired ? "отключение" : "включение"} согласования для ${item.name}`,
+    );
+    if (!justification) return;
+    setIsResourceActionLoading(true);
+    try {
+      await postJson(
+        `/admin/resource-policy-changes/${encodeURIComponent(item.code)}`,
+        {
+          approvalRequired: !item.approvalRequired,
+          justification,
+        },
+      );
+      await refreshSecurityControls();
+      setResourceAdminMessage("Заявка изменения политики отправлена согласующему.");
+    } catch (requestError: unknown) {
+      setResourceAdminError(
+        requestError instanceof Error
+          ? requestError.message
+          : "Не удалось создать заявку изменения политики.",
+      );
+    } finally {
+      setIsResourceActionLoading(false);
+    }
+  }
+
+  async function decidePolicyChange(
+    id: string,
+    decision: "approve" | "reject",
+  ): Promise<void> {
+    setIsResourceActionLoading(true);
+    try {
+      await postJson(
+        `/approver/resource-policy-changes/${encodeURIComponent(id)}/${decision}`,
+        {},
+      );
+      await refreshSecurityControls();
+    } catch (requestError: unknown) {
+      setResourceAdminError(
+        requestError instanceof Error
+          ? requestError.message
+          : "Не удалось обработать изменение политики.",
+      );
+    } finally {
+      setIsResourceActionLoading(false);
+    }
+  }
+
+  async function startAccessReview(): Promise<void> {
+    setIsResourceActionLoading(true);
+    try {
+      await postJson("/admin/access-reviews", {});
+      await refreshSecurityControls();
+    } catch (requestError: unknown) {
+      setResourceAdminError(
+        requestError instanceof Error
+          ? requestError.message
+          : "Не удалось начать ревизию прав.",
+      );
+    } finally {
+      setIsResourceActionLoading(false);
+    }
+  }
+
+  async function decideAccessReview(
+    itemId: string,
+    decision: "CONFIRMED" | "REVOKE_REQUIRED",
+  ): Promise<void> {
+    await postJson(`/admin/access-reviews/items/${itemId}/decision`, {
+      decision,
+    });
+    await refreshSecurityControls();
+  }
+
+  async function acknowledgeAlert(id: string): Promise<void> {
+    await postJson(`/admin/security-alerts/${id}/acknowledge`, {});
+    await refreshSecurityControls();
+  }
+
   function changeResource(code: string) {
     const selected = resources.find((item) => item.code === code);
 
@@ -2918,6 +3096,7 @@ function App() {
             <a href="#ldap-users">Пользователи</a>
             <a href="#resource-catalog">Каталог ресурсов</a>
             <a href="#certificate-revocations">Сертификаты</a>
+            <a href="#security-controls">Контроли безопасности</a>
             <a href="#audit-log">Журнал аудита</a>
           </nav>
         </section>
@@ -3130,6 +3309,153 @@ function App() {
               </tbody>
             </table>
           </div>
+        </section>
+      )}
+
+      {isManagementConsole && identity && resourcePolicyChanges.length > 0 && (
+        <section className="admin-panel" id="resource-policy-changes">
+          <div className="audit-heading">
+            <div>
+              <p className="eyebrow">Разделение полномочий</p>
+              <h2>Изменения политики согласования</h2>
+            </div>
+          </div>
+          <div className="audit-table-wrapper">
+            <table>
+              <thead>
+                <tr>
+                  <th>Ресурс</th>
+                  <th>Запрошено</th>
+                  <th>Обоснование</th>
+                  <th>Статус</th>
+                  <th>Инициатор</th>
+                  <th>Действие</th>
+                </tr>
+              </thead>
+              <tbody>
+                {resourcePolicyChanges.map((change) => (
+                  <tr key={change.id}>
+                    <td><code>{change.resourceCode}</code></td>
+                    <td>
+                      {change.requestedApprovalRequired
+                        ? "Включить согласование"
+                        : "Отключить согласование"}
+                    </td>
+                    <td>{change.justification}</td>
+                    <td>{change.status}</td>
+                    <td>{change.requestedBy}</td>
+                    <td>
+                      {isApproverConsole && change.status === "PENDING" ? (
+                        <div className="table-action-group">
+                          <button
+                            type="button"
+                            className="table-action"
+                            disabled={isResourceActionLoading}
+                            onClick={() => void decidePolicyChange(change.id, "approve")}
+                          >
+                            Одобрить
+                          </button>
+                          <button
+                            type="button"
+                            className="secondary table-action"
+                            disabled={isResourceActionLoading}
+                            onClick={() => void decidePolicyChange(change.id, "reject")}
+                          >
+                            Отклонить
+                          </button>
+                        </div>
+                      ) : "—"}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
+      {isAdminConsole && identity?.canManageSystem && (
+        <section className="admin-panel" id="security-controls">
+          <div className="audit-heading">
+            <div>
+              <p className="eyebrow">Контроль безопасности</p>
+              <h2>Оповещения и ревизия прав</h2>
+            </div>
+            <div className="audit-actions">
+              <button
+                type="button"
+                className="secondary"
+                disabled={isResourceActionLoading}
+                onClick={() => void refreshSecurityControls()}
+              >
+                Обновить
+              </button>
+              <button
+                type="button"
+                disabled={
+                  isResourceActionLoading ||
+                  accessReviews.some((campaign) => campaign.status === "OPEN")
+                }
+                onClick={() => void startAccessReview()}
+              >
+                Начать ревизию прав
+              </button>
+            </div>
+          </div>
+
+          <h3>Открытые оповещения</h3>
+          <div className="audit-table-wrapper">
+            <table>
+              <thead><tr><th>Время</th><th>Событие</th><th>Пользователь</th><th>Объект</th><th>Статус</th><th>Действие</th></tr></thead>
+              <tbody>
+                {securityAlerts.map((alert) => (
+                  <tr key={alert.id}>
+                    <td>{new Date(alert.createdAt).toLocaleString("ru-RU")}</td>
+                    <td>{alert.eventType}</td>
+                    <td>{alert.actorUsername}</td>
+                    <td>{alert.objectName ?? "—"}</td>
+                    <td>{alert.status}</td>
+                    <td>
+                      {alert.status === "OPEN" ? (
+                        <button type="button" className="secondary table-action" onClick={() => void acknowledgeAlert(alert.id)}>
+                          Подтвердить просмотр
+                        </button>
+                      ) : "—"}
+                    </td>
+                  </tr>
+                ))}
+                {securityAlerts.length === 0 && <tr><td colSpan={6}>Оповещений нет.</td></tr>}
+              </tbody>
+            </table>
+          </div>
+
+          {accessReviews.filter((campaign) => campaign.status === "OPEN").map((campaign) => (
+            <div key={campaign.id}>
+              <h3>Текущая ревизия до {new Date(campaign.dueAt).toLocaleDateString("ru-RU")}</h3>
+              <div className="audit-table-wrapper">
+                <table>
+                  <thead><tr><th>Пользователь</th><th>Ресурс</th><th>Решение</th><th>Действие</th></tr></thead>
+                  <tbody>
+                    {campaign.items.map((item) => (
+                      <tr key={item.id}>
+                        <td>{item.username}</td>
+                        <td><code>{item.resourceCode}</code></td>
+                        <td>{item.decision}</td>
+                        <td>
+                          {item.decision === "PENDING" ? (
+                            <div className="table-action-group">
+                              <button type="button" className="table-action" onClick={() => void decideAccessReview(item.id, "CONFIRMED")}>Подтвердить</button>
+                              <button type="button" className="danger table-action" onClick={() => void decideAccessReview(item.id, "REVOKE_REQUIRED")}>Отозвать доступ</button>
+                            </div>
+                          ) : "—"}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ))}
         </section>
       )}
 
@@ -3882,14 +4208,16 @@ function App() {
                             type="button"
                             disabled={isResourceActionLoading}
                             onClick={() =>
-                              void setResourcePamMode(item, {
-                                approvalRequired: !item.approvalRequired,
-                              })
+                              void (item.approvalPolicyLocked
+                                ? requestApprovalPolicyChange(item)
+                                : setResourcePamMode(item, {
+                                    approvalRequired: !item.approvalRequired,
+                                  }))
                             }
                           >
                             {item.approvalRequired
-                              ? "Согласование: включено"
-                              : "Согласование: выключено"}
+                              ? `Согласование: включено${item.approvalPolicyLocked ? " (защищено)" : ""}`
+                              : `Согласование: выключено${item.approvalPolicyLocked ? " (защищено)" : ""}`}
                           </button>
                           {item.connectorType === "postgres_broker" && (
                             <button

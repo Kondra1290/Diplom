@@ -37,8 +37,15 @@ const result = await new Promise((resolve) => {
     );
   });
   request.on('error', (error) => {
+    const isCertificateHandshakeRejection =
+      error.code === 'EPROTO' &&
+      /(?:tls alert handshake failure|alert certificate required)/i.test(
+        String(error.message),
+      );
+
     resolve({
-      certificateRequired: expectedTlsErrors.has(error.code),
+      certificateRequired:
+        expectedTlsErrors.has(error.code) || isCertificateHandshakeRejection,
       tlsErrorCode: error.code,
     });
   });

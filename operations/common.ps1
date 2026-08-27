@@ -89,6 +89,36 @@ function Get-PostgresRuntimeSettings {
   }
 }
 
+function Get-VaultRuntimeSettings {
+  $backendRoot = Join-Path $script:ProjectRoot 'backend'
+  $environmentPath = Join-Path $backendRoot '.env'
+  $settings = Import-EnvironmentSettings -Path $environmentPath
+
+  foreach ($requiredKey in @('VAULT_ADDR', 'VAULT_CA_PATH')) {
+    if (-not $settings.ContainsKey($requiredKey) -or [string]::IsNullOrWhiteSpace($settings[$requiredKey])) {
+      throw "Missing $requiredKey in $environmentPath."
+    }
+  }
+
+  $uri = [Uri]$settings.VAULT_ADDR
+  if ($uri.Scheme -ne 'https') {
+    throw 'VAULT_ADDR must use HTTPS.'
+  }
+
+  $caPath = $settings.VAULT_CA_PATH
+  if (-not [IO.Path]::IsPathRooted($caPath)) {
+    $caPath = Join-Path $backendRoot $caPath
+  }
+
+  return [pscustomobject]@{
+    Uri = $uri
+    Host = $uri.Host
+    Port = $uri.Port
+    CaPath = $caPath
+    IsLocal = $uri.Host.ToLowerInvariant() -in @('127.0.0.1', 'localhost', '::1')
+  }
+}
+
 function Test-LdapsEndpoint {
   param(
     [Parameter(Mandatory)]
@@ -194,6 +224,15 @@ function Get-StackServiceStatus {
   }
 
   try {
+    $vaultSettings = Get-VaultRuntimeSettings
+    $vaultEndpoint = "$($vaultSettings.Host):$($vaultSettings.Port)"
+    $vaultAvailable = Test-TcpPort -HostName $vaultSettings.Host -Port $vaultSettings.Port
+  } catch {
+    $vaultEndpoint = 'not configured'
+    $vaultAvailable = $false
+  }
+
+  try {
     $ldapSettings = Get-LdapRuntimeSettings
     $ldapUri = [Uri]$ldapSettings.Url
     $ldapEndpoint = "$($ldapUri.Host):$($ldapUri.Port)"
@@ -234,8 +273,8 @@ function Get-StackServiceStatus {
     },
     [pscustomobject]@{
       Service = 'Vault'
-      Endpoint = '127.0.0.1:8300'
-      Available = Test-TcpPort -HostName '127.0.0.1' -Port 8300
+      Endpoint = $vaultEndpoint
+      Available = $vaultAvailable
     },
     [pscustomobject]@{
       Service = 'Backend'

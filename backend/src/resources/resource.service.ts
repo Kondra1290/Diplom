@@ -8,7 +8,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 
 import { Resource } from './resource.entity';
 import { CredentialReference } from './credential-reference.entity';
@@ -238,6 +238,7 @@ export class ResourceService implements OnModuleInit {
     username: string,
     assignments: UserResourceAccessPolicyInput[],
     resources: ResourceSummary[],
+    assignedBy = 'system',
   ): Promise<Map<string, UserAccessPolicyValues>> {
     const normalizedUsername = username.trim().toLowerCase();
     const resourcesByCode = new Map(
@@ -263,17 +264,64 @@ export class ResourceService implements OnModuleInit {
     await this.userAccessPolicyRepository.manager.transaction(
       async (manager) => {
         const repository = manager.getRepository(UserResourceAccessPolicy);
-        await repository.delete({ username: normalizedUsername });
+        const existing = await repository.findBy({
+          username: normalizedUsername,
+        });
+        const existingByCode = new Map(
+          existing.map((policy) => [policy.resourceCode, policy]),
+        );
+        const desiredCodes = normalizedPolicies.map(
+          ({ resourceCode }) => resourceCode,
+        );
 
-        if (normalizedPolicies.length > 0) {
+        if (desiredCodes.length === 0) {
+          await repository.delete({ username: normalizedUsername });
+        } else {
+          const removedCodes = existing
+            .map((policy) => policy.resourceCode)
+            .filter((code) => !desiredCodes.includes(code));
+          if (removedCodes.length > 0) {
+            await repository.delete({
+              username: normalizedUsername,
+              resourceCode: In(removedCodes),
+            });
+          }
+
+          const now = new Date();
           await repository.save(
-            normalizedPolicies.map(({ resourceCode, values }) =>
-              repository.create({
-                username: normalizedUsername,
-                resourceCode,
-                ...values,
-              }),
-            ),
+            normalizedPolicies.map(({ resourceCode, values }) => {
+              const current = existingByCode.get(resourceCode);
+              const changed =
+                !current ||
+                JSON.stringify(this.toUserAccessPolicyValues(current)) !==
+                  JSON.stringify(values);
+              if (!current) {
+                return repository.create({
+                  username: normalizedUsername,
+                  resourceCode,
+                  ...values,
+                  assignedAt: now,
+                  assignedBy,
+                  lastReviewedAt: null,
+                  lastReviewedBy: null,
+                  reviewDueAt: new Date(
+                    now.getTime() + 90 * 24 * 60 * 60 * 1000,
+                  ),
+                });
+              }
+              if (changed) {
+                Object.assign(current, values, {
+                  assignedAt: now,
+                  assignedBy,
+                  lastReviewedAt: null,
+                  lastReviewedBy: null,
+                  reviewDueAt: new Date(
+                    now.getTime() + 90 * 24 * 60 * 60 * 1000,
+                  ),
+                });
+              }
+              return current;
+            }),
           );
         }
       },

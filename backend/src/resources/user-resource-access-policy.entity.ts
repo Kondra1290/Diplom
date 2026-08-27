@@ -34,6 +34,26 @@ export class UserResourceAccessPolicy {
   @Column({ name: 'allowed_weekdays', type: 'jsonb' })
   allowedWeekdays!: string[];
 
+  @Column({ name: 'assigned_at', type: 'timestamptz' })
+  assignedAt!: Date;
+
+  @Column({ name: 'assigned_by', type: 'varchar', length: 128 })
+  assignedBy!: string;
+
+  @Column({ name: 'last_reviewed_at', type: 'timestamptz', nullable: true })
+  lastReviewedAt!: Date | null;
+
+  @Column({
+    name: 'last_reviewed_by',
+    type: 'varchar',
+    length: 128,
+    nullable: true,
+  })
+  lastReviewedBy!: string | null;
+
+  @Column({ name: 'review_due_at', type: 'timestamptz' })
+  reviewDueAt!: Date;
+
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt!: Date;
 

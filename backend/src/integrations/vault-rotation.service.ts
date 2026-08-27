@@ -43,7 +43,8 @@ export interface VersionedCredentialSecret {
 export class VaultRotationService implements OnModuleDestroy {
   private readonly vaultAddress: string;
   private readonly roleId?: string;
-  private readonly secretId?: string;
+  private secretId?: string;
+  private wrappedSecretId?: string;
   private readonly httpsAgent?: Agent;
   private cachedToken?: CachedToken;
 
@@ -56,6 +57,9 @@ export class VaultRotationService implements OnModuleDestroy {
       .replace(/\/+$/, '');
     this.roleId = configService.get<string>('VAULT_ROTATION_ROLE_ID');
     this.secretId = configService.get<string>('VAULT_ROTATION_SECRET_ID');
+    this.wrappedSecretId = configService.get<string>(
+      'VAULT_ROTATION_WRAPPED_SECRET_ID',
+    );
 
     if (this.vaultAddress.startsWith('https://')) {
       const caPath = configService.getOrThrow<string>('VAULT_CA_PATH');
@@ -73,7 +77,7 @@ export class VaultRotationService implements OnModuleDestroy {
   }
 
   isConfigured(): boolean {
-    return Boolean(this.roleId && this.secretId);
+    return Boolean(this.roleId && (this.secretId || this.wrappedSecretId));
   }
 
   onModuleDestroy(): void {
@@ -81,6 +85,8 @@ export class VaultRotationService implements OnModuleDestroy {
       this.cachedToken.value = '';
       this.cachedToken = undefined;
     }
+    this.secretId = undefined;
+    this.wrappedSecretId = undefined;
     this.httpsAgent?.destroy();
   }
 
@@ -214,10 +220,11 @@ export class VaultRotationService implements OnModuleDestroy {
       return this.cachedToken.value;
     }
 
+    const secretId = await this.getSecretId();
     const response = await firstValueFrom(
       this.httpService.post<VaultLoginResponse>(
         `${this.vaultAddress}/v1/auth/approle/login`,
-        { role_id: this.roleId, secret_id: this.secretId },
+        { role_id: this.roleId, secret_id: secretId },
         { httpsAgent: this.httpsAgent },
       ),
     );
@@ -237,6 +244,35 @@ export class VaultRotationService implements OnModuleDestroy {
     };
 
     return token;
+  }
+
+  private async getSecretId(): Promise<string> {
+    if (this.secretId) return this.secretId;
+    const wrappingToken = this.wrappedSecretId;
+    if (!wrappingToken) {
+      throw new ServiceUnavailableException(
+        'Vault rotation SecretID is unavailable in process memory',
+      );
+    }
+    const response = await firstValueFrom(
+      this.httpService.post<{ data?: { secret_id?: string } }>(
+        `${this.vaultAddress}/v1/sys/wrapping/unwrap`,
+        {},
+        {
+          headers: { 'X-Vault-Token': wrappingToken },
+          httpsAgent: this.httpsAgent,
+        },
+      ),
+    );
+    const secretId = response.data.data?.secret_id;
+    this.wrappedSecretId = undefined;
+    if (typeof secretId !== 'string' || !secretId) {
+      throw new ServiceUnavailableException(
+        'Vault rotation wrapping response does not contain a SecretID',
+      );
+    }
+    this.secretId = secretId;
+    return secretId;
   }
 
   private requireConfigured(): void {

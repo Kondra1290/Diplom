@@ -280,6 +280,11 @@ try {
     'credential_references',
     'credential_rotation_jobs',
     'user_resource_access_policies',
+    'access_review_campaigns',
+    'access_review_items',
+    'security_alerts',
+    'notification_outbox',
+    'resource_approval_policy_changes',
     'schema_migrations'
   )
   $tableList = ($requiredTables | ForEach-Object { "'$_'" }) -join ','

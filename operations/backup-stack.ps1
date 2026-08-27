@@ -18,12 +18,17 @@ if (-not (Test-Path -LiteralPath $pgDumpPath)) {
   throw "pg_dump was not found: $pgDumpPath"
 }
 
+$settings = Import-EnvironmentSettings -Path $environmentPath
+Set-LibpqTlsEnvironment -Settings $settings
+
+$vaultRuntime = Get-VaultRuntimeSettings -Settings $settings
+if (-not $DatabaseOnly -and -not $vaultRuntime.IsLocal) {
+  throw "Vault is remote at $($vaultRuntime.Address). Create its cold backup on the Vault host with vault/backup-remote-vault.sh, then run this command with -DatabaseOnly. Refusing to archive stale local Vault storage."
+}
+
 if (-not $DatabaseOnly -and (Test-TcpPort -HostName '127.0.0.1' -Port 8300)) {
   throw 'Vault must be stopped for a consistent file-storage backup. Run operations\stop-stack.ps1 or stop the manually started Vault process first.'
 }
-
-$settings = Import-EnvironmentSettings -Path $environmentPath
-Set-LibpqTlsEnvironment -Settings $settings
 
 foreach ($name in @('PGHOST', 'PGPORT', 'PGUSER', 'PGPASSWORD', 'PGDATABASE')) {
   if (-not $settings.ContainsKey($name) -or -not $settings[$name]) {

@@ -169,7 +169,9 @@ if (-not $grafanaPolicy.result) {
   throw 'OPA is listening on port 8181 without opa/access-data.json. Stop the manually started OPA process and run project.ps1 Start again.'
 }
 
-if (-not (Test-TcpPort -HostName '127.0.0.1' -Port 8300)) {
+$vaultSettings = Get-VaultRuntimeSettings
+
+if ($vaultSettings.IsLocal -and -not (Test-TcpPort -HostName $vaultSettings.Host -Port $vaultSettings.Port)) {
   Start-TrackedProcess `
     -ServiceName 'vault' `
     -FilePath (Join-Path $script:ProjectRoot 'vault\vault.exe') `
@@ -179,7 +181,9 @@ if (-not (Test-TcpPort -HostName '127.0.0.1' -Port 8300)) {
     ) `
     -WorkingDirectory $script:ProjectRoot `
     -ExpectedProcessName 'vault'
-  Wait-TcpPort -HostName '127.0.0.1' -Port 8300 -ServiceName 'Vault'
+  Wait-TcpPort -HostName $vaultSettings.Host -Port $vaultSettings.Port -ServiceName 'Vault'
+} elseif (-not $vaultSettings.IsLocal) {
+  Wait-TcpPort -HostName $vaultSettings.Host -Port $vaultSettings.Port -ServiceName 'Remote Vault' -TimeoutSeconds 15
 }
 
 & (Get-Command node.exe).Source (Join-Path $script:ProjectRoot 'vault\unseal.mjs')
@@ -200,26 +204,46 @@ if (-not (Test-TcpPort -HostName 'localhost' -Port 3000)) {
   $backendCommand = if ($Production) {
     'npm.cmd run start:prod'
   } else {
-    'npm.cmd run start:dev'
+    # A Vault response-wrapping token is single-use. A watch supervisor would
+    # respawn a child that can no longer unwrap the same token, so development
+    # restarts are performed explicitly through project.ps1 Restart.
+    'npm.cmd run start'
   }
 
-  Start-TrackedProcess `
-    -ServiceName 'backend' `
-    -FilePath $commandProcessor `
-    -ArgumentList @(
-      '/d',
-      '/s',
-      '/c',
-      $backendCommand
-    ) `
-    -WorkingDirectory $backendRoot `
-    -ExpectedProcessName 'cmd'
-  Wait-TcpPort -HostName 'localhost' -Port 3000 -ServiceName 'Backend' -TimeoutSeconds 45
+  $wrappedJson = & (Get-Command node.exe).Source (Join-Path $script:ProjectRoot 'vault\issue-wrapped-approle-credentials.mjs')
+  if ($LASTEXITCODE -ne 0) {
+    throw "Issuing wrapped Vault AppRole credentials failed with exit code $LASTEXITCODE."
+  }
+  $wrapped = $wrappedJson | ConvertFrom-Json
+  if (-not $wrapped.backend -or -not $wrapped.rotation) {
+    throw 'Vault did not return both backend and rotation wrapping tokens.'
+  }
+  $env:VAULT_WRAPPED_SECRET_ID = [string]$wrapped.backend
+  $env:VAULT_ROTATION_WRAPPED_SECRET_ID = [string]$wrapped.rotation
+  try {
+    Start-TrackedProcess `
+      -ServiceName 'backend' `
+      -FilePath $commandProcessor `
+      -ArgumentList @(
+        '/d',
+        '/s',
+        '/c',
+        $backendCommand
+      ) `
+      -WorkingDirectory $backendRoot `
+      -ExpectedProcessName 'cmd'
+    Wait-TcpPort -HostName 'localhost' -Port 3000 -ServiceName 'Backend' -TimeoutSeconds 45
+  } finally {
+    Remove-Item Env:VAULT_WRAPPED_SECRET_ID -ErrorAction SilentlyContinue
+    Remove-Item Env:VAULT_ROTATION_WRAPPED_SECRET_ID -ErrorAction SilentlyContinue
+    $wrapped = $null
+    $wrappedJson = $null
+  }
 }
 
 if (-not $SkipFrontend -and -not (Test-TcpPort -HostName 'localhost' -Port 5173)) {
   $frontendCommand = if ($Production) {
-    'npm.cmd run preview'
+    'node.exe .\operations\serve-frontend.mjs'
   } else {
     'npm.cmd run dev'
   }
@@ -233,7 +257,7 @@ if (-not $SkipFrontend -and -not (Test-TcpPort -HostName 'localhost' -Port 5173)
       '/c',
       $frontendCommand
     ) `
-    -WorkingDirectory $frontendRoot `
+    -WorkingDirectory $(if ($Production) { $script:ProjectRoot } else { $frontendRoot }) `
     -ExpectedProcessName 'cmd'
   Wait-TcpPort -HostName 'localhost' -Port 5173 -ServiceName 'Frontend' -TimeoutSeconds 45
 }

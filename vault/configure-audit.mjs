@@ -2,16 +2,26 @@ import { createDecipheriv, privateDecrypt } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { dirname, resolve } from 'node:path';
+import { getVaultRuntimeConfiguration } from './runtime-config.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const vaultExecutable = resolve(import.meta.dirname, 'vault.exe');
-const caPath = resolve(root, 'backend/certs/ca-cert.pem');
 const privateKeyPath = resolve(root, 'backend/certs/server-key.pem');
 const bootstrapPath = resolve(
   import.meta.dirname,
   'runtime/bootstrap.encrypted.json',
 );
-const auditLogPath = resolve(import.meta.dirname, 'runtime/audit/vault-audit.log');
+const vaultRuntime = getVaultRuntimeConfiguration();
+const localAuditLogPath = resolve(
+  import.meta.dirname,
+  'runtime/audit/vault-audit.log',
+);
+const isLocalVault = ['localhost', '127.0.0.1', '::1'].includes(
+  new URL(vaultRuntime.address).hostname,
+);
+const auditLogPath =
+  vaultRuntime.settings.get('VAULT_AUDIT_FILE_PATH') ||
+  (isLocalVault ? localAuditLogPath : '/var/log/vault/audit/vault-audit.log');
 
 function readBootstrap() {
   const envelope = JSON.parse(readFileSync(bootstrapPath, 'utf8'));
@@ -44,8 +54,7 @@ function runVault(args, token, allowFailure = false) {
     encoding: 'utf8',
     env: {
       ...process.env,
-      VAULT_ADDR: 'https://localhost:8300',
-      VAULT_CACERT: caPath,
+      ...vaultRuntime.clientEnvironment,
       VAULT_TOKEN: token,
     },
   });
@@ -62,7 +71,9 @@ const auditList = runVault(['audit', 'list', '-format=json'], bootstrap.root_tok
 const enabled = JSON.parse(auditList.stdout);
 
 if (!enabled['file/']) {
-  mkdirSync(dirname(auditLogPath), { recursive: true });
+  if (isLocalVault) {
+    mkdirSync(dirname(auditLogPath), { recursive: true });
+  }
   runVault(
     [
       'audit',
@@ -87,11 +98,39 @@ if (!enabled['file/']) {
   }
 }
 
+if (!enabled['syslog/']) {
+  runVault(
+    [
+      'audit',
+      'enable',
+      '-path=syslog',
+      'syslog',
+      'tag=vault-audit-secondary',
+      'facility=AUTH',
+      'log_raw=false',
+      'hmac_accessor=true',
+    ],
+    bootstrap.root_token,
+  );
+} else {
+  const configuredAudit = enabled['syslog/'];
+
+  if (
+    configuredAudit.type !== 'syslog' ||
+    configuredAudit.options?.log_raw === 'true'
+  ) {
+    throw new Error(
+      'Existing Vault syslog audit device has unsafe settings; reconfigure it before startup',
+    );
+  }
+}
+
 bootstrap.root_token = '';
 process.stdout.write(
   [
-    'Vault file audit device is enabled.',
+    'Vault file and syslog audit devices are enabled.',
     `Audit log path: ${auditLogPath}`,
+    'Secondary audit device: local syslog tag vault-audit-secondary.',
     'Raw secret values are not logged by Vault audit.',
     '',
   ].join('\n'),

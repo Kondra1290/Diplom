@@ -57,6 +57,16 @@ export class Resource {
   @Column({ name: 'approval_required', type: 'boolean', default: false })
   approvalRequired!: boolean;
 
+  @Column({ name: 'critical_resource', type: 'boolean', default: false })
+  criticalResource!: boolean;
+
+  @Column({
+    name: 'approval_policy_locked',
+    type: 'boolean',
+    default: false,
+  })
+  approvalPolicyLocked!: boolean;
+
   @Column({ name: 'approval_ttl_seconds', type: 'integer', default: 900 })
   approvalTtlSeconds!: number;
 

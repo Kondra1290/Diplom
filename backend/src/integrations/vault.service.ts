@@ -56,7 +56,8 @@ export class VaultService implements OnModuleDestroy {
 
   private readonly vaultAddress: string;
   private readonly roleId: string;
-  private readonly secretId: string;
+  private secretId?: string;
+  private wrappedSecretId?: string;
   private readonly secretMount: string;
   private readonly secretPath: string;
   private readonly httpsAgent?: Agent;
@@ -72,7 +73,15 @@ export class VaultService implements OnModuleDestroy {
       .replace(/\/+$/, '');
 
     this.roleId = this.configService.getOrThrow<string>('VAULT_ROLE_ID');
-    this.secretId = this.configService.getOrThrow<string>('VAULT_SECRET_ID');
+    this.secretId = this.configService.get<string>('VAULT_SECRET_ID');
+    this.wrappedSecretId = this.configService.get<string>(
+      'VAULT_WRAPPED_SECRET_ID',
+    );
+    if (!this.secretId && !this.wrappedSecretId) {
+      throw new Error(
+        'VAULT_WRAPPED_SECRET_ID is required (legacy VAULT_SECRET_ID is accepted only for migration)',
+      );
+    }
 
     this.secretMount =
       this.configService.getOrThrow<string>('VAULT_SECRET_MOUNT');
@@ -102,6 +111,8 @@ export class VaultService implements OnModuleDestroy {
       this.cachedToken = undefined;
     }
     this.loginInFlight = undefined;
+    this.secretId = undefined;
+    this.wrappedSecretId = undefined;
     this.httpsAgent?.destroy();
   }
 
@@ -227,6 +238,7 @@ export class VaultService implements OnModuleDestroy {
   }
 
   private async loginWithAppRole(): Promise<string> {
+    const secretId = await this.getSecretId();
     const url = `${this.vaultAddress}/v1/auth/approle/login`;
     const response: AxiosResponse<VaultAppRoleLoginResponse> =
       await firstValueFrom(
@@ -234,7 +246,7 @@ export class VaultService implements OnModuleDestroy {
           url,
           {
             role_id: this.roleId,
-            secret_id: this.secretId,
+            secret_id: secretId,
           },
           {
             httpsAgent: this.httpsAgent,
@@ -262,6 +274,33 @@ export class VaultService implements OnModuleDestroy {
     };
 
     return token;
+  }
+
+  private async getSecretId(): Promise<string> {
+    if (this.secretId) return this.secretId;
+    const wrappingToken = this.wrappedSecretId;
+    if (!wrappingToken) {
+      throw new Error(
+        'Vault AppRole SecretID is unavailable in process memory',
+      );
+    }
+    const response = await firstValueFrom(
+      this.httpService.post<{ data?: { secret_id?: string } }>(
+        `${this.vaultAddress}/v1/sys/wrapping/unwrap`,
+        {},
+        {
+          headers: { 'X-Vault-Token': wrappingToken },
+          httpsAgent: this.httpsAgent,
+        },
+      ),
+    );
+    const secretId = response.data.data?.secret_id;
+    this.wrappedSecretId = undefined;
+    if (typeof secretId !== 'string' || !secretId) {
+      throw new Error('Vault wrapping response does not contain a SecretID');
+    }
+    this.secretId = secretId;
+    return secretId;
   }
 
   private async readSecretWithToken<T>(url: string, token: string): Promise<T> {

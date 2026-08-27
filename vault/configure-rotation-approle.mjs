@@ -2,10 +2,11 @@ import { createDecipheriv, privateDecrypt } from 'node:crypto';
 import { copyFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { resolve } from 'node:path';
+import { getVaultRuntimeConfiguration } from './runtime-config.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const vaultExecutable = resolve(import.meta.dirname, 'vault.exe');
-const caPath = resolve(root, 'backend/certs/ca-cert.pem');
+const vaultRuntime = getVaultRuntimeConfiguration();
 const privateKeyPath = resolve(root, 'backend/certs/server-key.pem');
 const bootstrapPath = resolve(
   import.meta.dirname,
@@ -46,8 +47,7 @@ function runVault(args, token, allowFailure = false) {
     encoding: 'utf8',
     env: {
       ...process.env,
-      VAULT_ADDR: 'https://localhost:8300',
-      VAULT_CACERT: caPath,
+      ...vaultRuntime.clientEnvironment,
       VAULT_TOKEN: token,
     },
   });
@@ -100,10 +100,10 @@ function configure(token) {
       'token_ttl=5m',
       'token_max_ttl=5m',
       'token_no_default_policy=true',
-      'secret_id_ttl=168h',
-      'secret_id_num_uses=100',
-      'secret_id_bound_cidrs=127.0.0.1/32,::1/128',
-      'token_bound_cidrs=127.0.0.1/32,::1/128',
+      'secret_id_ttl=10m',
+      'secret_id_num_uses=1',
+      `secret_id_bound_cidrs=${vaultRuntime.clientCidrsValue}`,
+      `token_bound_cidrs=${vaultRuntime.clientCidrsValue}`,
     ];
   if (!roleExists) roleArguments.push('local_secret_ids=true');
   runVault(roleArguments, token);
@@ -112,38 +112,11 @@ function configure(token) {
     ['read', '-field=role_id', `auth/approle/role/${roleName}/role-id`],
     token,
   ).stdout.trim();
-  const secretResponse = JSON.parse(
-    runVault(
-      ['write', '-f', '-format=json', `auth/approle/role/${roleName}/secret-id`],
-      token,
-    ).stdout,
-  );
-  const secretId = (secretResponse.data ?? secretResponse).secret_id;
-  const secretIdAccessor = (secretResponse.data ?? secretResponse).secret_id_accessor;
-
-  if (!roleId || !secretId || !secretIdAccessor) {
-    throw new Error('Vault did not return rotator credentials');
-  }
-  return { roleId, secretId, secretIdAccessor, previousAccessors };
+  if (!roleId) throw new Error('Vault did not return the rotator RoleID');
+  return { roleId, previousAccessors };
 }
 
-function verifyCredentials(roleId, secretId) {
-  const result = runVault(
-    [
-      'write',
-      '-format=json',
-      'auth/approle/login',
-      `role_id=${roleId}`,
-      `secret_id=${secretId}`,
-    ],
-    '',
-  );
-  const response = JSON.parse(result.stdout);
-  const clientToken = response.auth?.client_token;
-  if (!clientToken) throw new Error('Vault did not issue a rotator token');
-}
-
-function updateEnvironment(roleId, secretId) {
+function updateEnvironment(roleId) {
   const stamp = new Date().toISOString().replaceAll(':', '').replaceAll('-', '').replace(/\..+$/, '').replace('T', '-');
   const backupPath = `${environmentPath}.backup-${stamp}`;
   copyFileSync(environmentPath, backupPath);
@@ -152,7 +125,8 @@ function updateEnvironment(roleId, secretId) {
     .filter(
       (line) =>
         !line.startsWith('VAULT_ROTATION_ROLE_ID=') &&
-        !line.startsWith('VAULT_ROTATION_SECRET_ID='),
+        !line.startsWith('VAULT_ROTATION_SECRET_ID=') &&
+        !line.startsWith('VAULT_ROTATION_WRAPPED_SECRET_ID='),
     );
   const addressIndex = lines.findLastIndex((line) => line.startsWith('VAULT_ADDR='));
   if (addressIndex < 0) throw new Error('VAULT_ADDR is missing from backend/.env');
@@ -160,7 +134,6 @@ function updateEnvironment(roleId, secretId) {
     addressIndex + 1,
     0,
     `VAULT_ROTATION_ROLE_ID=${roleId}`,
-    `VAULT_ROTATION_SECRET_ID=${secretId}`,
   );
   writeFileSync(environmentPath, `${lines.join('\n')}\n`, 'utf8');
   return backupPath;
@@ -168,11 +141,9 @@ function updateEnvironment(roleId, secretId) {
 
 const bootstrap = readBootstrap();
 const configured = configure(bootstrap.root_token);
-verifyCredentials(configured.roleId, configured.secretId);
-const backup = updateEnvironment(configured.roleId, configured.secretId);
+const backup = updateEnvironment(configured.roleId);
 
 for (const accessor of configured.previousAccessors) {
-  if (accessor === configured.secretIdAccessor) continue;
   runVault(
     [
       'write',
@@ -183,9 +154,7 @@ for (const accessor of configured.previousAccessors) {
   );
 }
 
-verifyCredentials(configured.roleId, configured.secretId);
-
 bootstrap.root_token = '';
 process.stdout.write(
-  `Vault rotation AppRole configured. Previous SecretIDs revoked. Environment backup: ${backup}\n`,
+  `Vault rotation AppRole configured. SecretID is issued as a single-use wrapping token at backend start. Previous SecretIDs revoked. Environment backup: ${backup}\n`,
 );

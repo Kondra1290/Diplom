@@ -6,6 +6,7 @@ import {
   OnApplicationBootstrap,
   ServiceUnavailableException,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 
@@ -25,6 +26,8 @@ import { PostgresSessionState } from './target-session-state';
 @Injectable()
 export class PostgresJitAccountService implements OnApplicationBootstrap {
   private readonly logger = new Logger(PostgresJitAccountService.name);
+  private readonly managerVaultMount: string;
+  private readonly managerVaultPath: string;
 
   constructor(
     @InjectRepository(JitAccountLease)
@@ -33,7 +36,14 @@ export class PostgresJitAccountService implements OnApplicationBootstrap {
     private readonly vaultService: VaultService,
     private readonly connector: PostgresResourceConnectorService,
     private readonly auditService: AuditService,
-  ) {}
+    configService: ConfigService,
+  ) {
+    this.managerVaultMount =
+      configService.get<string>('POSTGRES_JIT_MANAGER_VAULT_MOUNT') ?? 'secret';
+    this.managerVaultPath =
+      configService.get<string>('POSTGRES_JIT_MANAGER_VAULT_PATH') ??
+      'postgres-demo/jit-manager';
+  }
 
   async onApplicationBootstrap(): Promise<void> {
     const stale = await this.repository.find({
@@ -64,16 +74,13 @@ export class PostgresJitAccountService implements OnApplicationBootstrap {
       Date.now() +
         Math.min(86_400, Math.max(60, resource.sessionTtlSeconds)) * 1000,
     );
-    const managerResource = await this.resourceService.findByCode(
-      'postgres-superuser-test',
-    );
     let rawSecret: CredentialSecret | undefined;
     let manager: SensitiveCredential | undefined;
 
     try {
       rawSecret = await this.vaultService.readSecret<CredentialSecret>(
-        managerResource.vaultPath,
-        managerResource.vaultMount,
+        this.managerVaultPath,
+        this.managerVaultMount,
       );
       manager = SensitiveCredential.consume(rawSecret);
       rawSecret = undefined;
@@ -127,15 +134,12 @@ export class PostgresJitAccountService implements OnApplicationBootstrap {
     if (!lease || lease.status === 'REVOKED' || lease.status === 'EXPIRED')
       return;
     const resource = await this.resourceService.findByCode(lease.resourceCode);
-    const managerResource = await this.resourceService.findByCode(
-      'postgres-superuser-test',
-    );
     let rawSecret: CredentialSecret | undefined;
     let manager: SensitiveCredential | undefined;
     try {
       rawSecret = await this.vaultService.readSecret<CredentialSecret>(
-        managerResource.vaultPath,
-        managerResource.vaultMount,
+        this.managerVaultPath,
+        this.managerVaultMount,
       );
       manager = SensitiveCredential.consume(rawSecret);
       rawSecret = undefined;

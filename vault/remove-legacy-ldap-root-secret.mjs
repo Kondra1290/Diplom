@@ -2,10 +2,11 @@ import { createDecipheriv, privateDecrypt } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { resolve } from 'node:path';
+import { getVaultRuntimeConfiguration } from './runtime-config.mjs';
 
 const projectRoot = resolve(import.meta.dirname, '..');
 const vaultExecutable = resolve(import.meta.dirname, 'vault.exe');
-const caPath = resolve(projectRoot, 'backend/certs/ca-cert.pem');
+const vaultRuntime = getVaultRuntimeConfiguration();
 const privateKeyPath = resolve(projectRoot, 'backend/certs/server-key.pem');
 const bootstrapPath = resolve(
   import.meta.dirname,
@@ -47,8 +48,7 @@ function runVault(args, token, allowFailure = false) {
     encoding: 'utf8',
     env: {
       ...process.env,
-      VAULT_ADDR: 'https://localhost:8300',
-      VAULT_CACERT: caPath,
+      ...vaultRuntime.clientEnvironment,
       VAULT_TOKEN: token,
     },
   });

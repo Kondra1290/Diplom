@@ -17,6 +17,12 @@ import {
 import { AuditController } from './audit.controller';
 import { AuditService } from './audit.service';
 import { AuditCheckpointService } from './audit-checkpoint.service';
+import { NotificationOutbox, SecurityAlert } from './security-alert.entity';
+import { SecurityAlertController } from './security-alert.controller';
+import {
+  SecurityAlertDispatcher,
+  SecurityAlertService,
+} from './security-alert.service';
 
 export const AUDIT_ENTITIES = [
   AuditLog,
@@ -26,6 +32,8 @@ export const AUDIT_ENTITIES = [
   AuditSeverityLevel,
   AuditAction,
   AuditObjectType,
+  SecurityAlert,
+  NotificationOutbox,
 ];
 
 @Module({
@@ -36,8 +44,13 @@ export const AUDIT_ENTITIES = [
     IntegrationsModule,
     HttpModule.register({ timeout: 5000, maxRedirects: 0 }),
   ],
-  controllers: [AuditController],
-  providers: [AuditService, AuditCheckpointService],
+  controllers: [AuditController, SecurityAlertController],
+  providers: [
+    AuditService,
+    AuditCheckpointService,
+    SecurityAlertService,
+    SecurityAlertDispatcher,
+  ],
   exports: [AuditService, AuditCheckpointService],
 })
 export class AuditModule {}

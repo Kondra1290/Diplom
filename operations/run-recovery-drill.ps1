@@ -3,7 +3,8 @@ param(
   [int]$TargetRtoMinutes = 30,
   [int]$TargetRpoMinutes = 1440,
   [string]$MaintenanceUser,
-  [securestring]$MaintenancePassword
+  [securestring]$MaintenancePassword,
+  [switch]$RunLiveSecuritySuite
 )
 
 $ErrorActionPreference = 'Stop'
@@ -32,12 +33,25 @@ $rpoMinutes = [Math]::Round(($startedAt - $backupCreatedAt).TotalMinutes, 2)
 $stopwatch = [Diagnostics.Stopwatch]::StartNew()
 $status = 'FAILED'
 $failure = $null
+$liveSecuritySuite = 'NOT_REQUESTED'
 
 try {
   $restoreParameters = @{ BackupDirectory = $resolvedBackup }
   if ($MaintenanceUser) { $restoreParameters.MaintenanceUser = $MaintenanceUser }
   if ($MaintenancePassword) { $restoreParameters.MaintenancePassword = $MaintenancePassword }
   & (Join-Path $PSScriptRoot 'test-restore.ps1') @restoreParameters
+  if ($RunLiveSecuritySuite) {
+    Push-Location (Join-Path $script:ProjectRoot 'backend')
+    try {
+      & npm.cmd run test:security
+      if ($LASTEXITCODE -ne 0) {
+        throw "Live security suite failed with exit code $LASTEXITCODE."
+      }
+      $liveSecuritySuite = 'PASSED'
+    } finally {
+      Pop-Location
+    }
+  }
   $status = 'PASSED'
 } catch {
   $failure = $_.Exception.Message
@@ -51,6 +65,8 @@ try {
     startedAt = $startedAt.ToString('o')
     completedAt = [DateTimeOffset]::UtcNow.ToString('o')
     backupDirectory = $resolvedBackup
+    manifestSha256 = (Get-FileHash -LiteralPath $manifestPath -Algorithm SHA256).Hash
+    manifestFormatVersion = $manifest.formatVersion
     backupCreatedAt = $backupCreatedAt.ToString('o')
     measuredRpoMinutes = $rpoMinutes
     measuredValidationRtoMinutes = [Math]::Round($stopwatch.Elapsed.TotalMinutes, 2)
@@ -59,8 +75,9 @@ try {
     rpoTargetMet = $rpoMinutes -le $TargetRpoMinutes
     rtoTargetMet = $stopwatch.Elapsed.TotalMinutes -le $TargetRtoMinutes
     status = $status
+    liveSecuritySuite = $liveSecuritySuite
     failure = $failure
-    note = 'RTO measures isolated restore validation. A full environment recovery drill must additionally start services and run the live security suite.'
+    note = if ($RunLiveSecuritySuite) { 'RTO includes isolated restore validation and the live security suite.' } else { 'RTO measures isolated restore validation. Use -RunLiveSecuritySuite with running services for the full application check.' }
   }
   $reportPath = Join-Path $reportDirectory ("recovery-drill-{0}.json" -f ([DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss')))
   $report | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $reportPath -Encoding utf8

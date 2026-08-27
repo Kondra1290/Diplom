@@ -2,10 +2,11 @@ import { createCipheriv, publicEncrypt, randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
+import { getVaultRuntimeConfiguration } from "./runtime-config.mjs";
 
 const root = resolve(import.meta.dirname, "..");
 const vaultExecutable = resolve(import.meta.dirname, "vault.exe");
-const caPath = resolve(root, "backend/certs/ca-cert.pem");
+const vaultRuntime = getVaultRuntimeConfiguration();
 const serverCertificatePath = resolve(root, "backend/certs/server-cert.pem");
 const runtimeDirectory = resolve(import.meta.dirname, "runtime");
 const bootstrapPath = resolve(runtimeDirectory, "bootstrap.encrypted.json");
@@ -21,8 +22,7 @@ function runVault(args, token) {
     encoding: "utf8",
     env: {
       ...process.env,
-      VAULT_ADDR: "https://localhost:8300",
-      VAULT_CACERT: caPath,
+      ...vaultRuntime.clientEnvironment,
       ...(token ? { VAULT_TOKEN: token } : {}),
     },
   });
