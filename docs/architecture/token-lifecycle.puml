@@ -1,0 +1,43 @@
+@startuml
+title Жизненный цикл токена и сертификата
+
+skinparam shadowing false
+skinparam defaultFontName Arial
+
+[*] --> CREATED : администратор создал заявку
+CREATED --> TOKEN_DETECTED : совместимый токен обнаружен
+TOKEN_DETECTED --> INITIALIZED : контейнер и ключ созданы
+INITIALIZED --> CSR_RECEIVED : CSR принят backend
+CSR_RECEIVED --> CERTIFICATE_ISSUED : CA подписал CSR
+CERTIFICATE_ISSUED --> PROOF_VERIFIED : challenge подписан токеном
+PROOF_VERIFIED --> READY_FOR_HANDOFF : привязка сохранена
+READY_FOR_HANDOFF --> ACTIVE : токен передан сотруднику
+
+CREATED --> EXPIRED : истёк одноразовый код
+CREATED --> CANCELLED : заявка отменена
+TOKEN_DETECTED --> FAILED : несовместимое устройство
+INITIALIZED --> FAILED : ошибка CSR/установки
+CERTIFICATE_ISSUED --> FAILED : proof-of-possession не пройден
+
+ACTIVE --> SUSPENDED : отпуск, расследование, потеря
+SUSPENDED --> ACTIVE : причина приостановки устранена
+ACTIVE --> REENROLLMENT_PENDING : плановая замена сертификата
+SUSPENDED --> REENROLLMENT_PENDING : восстановление/замена
+REENROLLMENT_PENDING --> ACTIVE : новый ключ проверен,\nстарый сертификат отозван
+REENROLLMENT_PENDING --> SUSPENDED : откат до отзыва старого
+
+ACTIVE --> REVOKED : компрометация или передача
+SUSPENDED --> REVOKED : потеря подтверждена
+REVOKED --> [*]
+
+note right of REVOKED
+  Необратимо для сертификата.
+  Повторное использование токена
+  требует очистки и новых ключей.
+end note
+
+note left of SUSPENDED
+  Обратимый запрет PAM.
+  Все активные сессии закрываются.
+end note
+@enduml

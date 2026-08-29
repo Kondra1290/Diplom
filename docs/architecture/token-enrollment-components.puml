@@ -1,0 +1,51 @@
+@startuml
+title Компоненты регистрации аппаратного токена
+
+skinparam shadowing false
+skinparam componentStyle rectangle
+skinparam defaultFontName Arial
+
+actor "Системный администратор" as Admin
+actor "Сотрудник" as User
+
+node "Доверенное рабочее место выдачи" as Workstation {
+  component "Консоль управления\nв браузере" as AdminUI
+  component "Enrollment Agent" as Agent
+  component "Адаптер провайдера\nCSP / KSP / PKCS#11" as Adapter
+  device "USB-токен\nзакрытый ключ" as Token
+}
+
+cloud "Lightweight PAM" as PAM {
+  component "Backend\nEnrollment API и mTLS" as Backend
+  database "PostgreSQL\nреестр и аудит" as DB
+  component "OpenLDAP\nпользователи и группы" as LDAP
+  component "OPA\nполитики" as OPA
+}
+
+component "Центр сертификации\nVault Intermediate CA" as CA
+
+Admin --> AdminUI : создаёт заявку
+AdminUI --> Backend : mTLS + запрос enrollment
+Backend --> LDAP : проверка пользователя и роли
+Backend --> OPA : проверка полномочий
+Backend --> DB : заявка и аудит
+Agent --> Backend : одноразовый код, CSR, подпись challenge
+Agent --> Adapter : стандартный интерфейс
+Adapter --> Token : создание ключа, подпись
+Backend --> CA : подписать CSR
+CA --> Backend : публичный сертификат
+Backend --> Agent : сертификат и challenge
+Agent --> Token : установить сертификат
+User --> Token : получает токен и задаёт PIN
+
+note right of Token
+  Закрытый ключ и PIN
+  не покидают токен/
+  защищённый контейнер
+end note
+
+note bottom of DB
+  Только публичные идентификаторы,
+  состояния и аудит
+end note
+@enduml
