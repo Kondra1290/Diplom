@@ -25,3 +25,7 @@ path "secret/data/rotation-pending/*" {
 path "secret/data/ldap-service-account" {
   capabilities = ["read", "update"]
 }
+
+path "auth/token/renew-self" {
+  capabilities = ["update"]
+}

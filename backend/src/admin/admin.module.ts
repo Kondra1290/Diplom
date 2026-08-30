@@ -25,6 +25,18 @@ import {
   ResourcePolicyChangeApproverController,
 } from './resource-policy-change.controller';
 import { ResourcePolicyChangeService } from './resource-policy-change.service';
+import { HardwareToken } from '../auth/hardware-token.entity';
+import {
+  EnrollmentStation,
+  TokenEnrollmentRequest,
+} from './token-enrollment.entity';
+import { TokenEnrollmentService } from './token-enrollment.service';
+import { EnrollmentStationGuard } from './enrollment-station.guard';
+import {
+  EnrollmentStationController,
+  TokenEnrollmentAdminController,
+  TokenEnrollmentApproverController,
+} from './token-enrollment.controller';
 
 @Module({
   imports: [
@@ -33,6 +45,9 @@ import { ResourcePolicyChangeService } from './resource-policy-change.service';
       AccessReviewCampaign,
       AccessReviewItem,
       ResourcePolicyChange,
+      HardwareToken,
+      EnrollmentStation,
+      TokenEnrollmentRequest,
     ]),
     AuthModule,
     LdapModule,
@@ -48,6 +63,9 @@ import { ResourcePolicyChangeService } from './resource-policy-change.service';
     AccessReviewController,
     ResourcePolicyChangeAdminController,
     ResourcePolicyChangeApproverController,
+    TokenEnrollmentAdminController,
+    TokenEnrollmentApproverController,
+    EnrollmentStationController,
   ],
   providers: [
     CertificateAdministrationService,
@@ -57,6 +75,8 @@ import { ResourcePolicyChangeService } from './resource-policy-change.service';
     LdapManagementCredentialService,
     AccessReviewService,
     ResourcePolicyChangeService,
+    TokenEnrollmentService,
+    EnrollmentStationGuard,
   ],
 })
 export class AdminModule {}

@@ -6,10 +6,12 @@ skinparam componentStyle rectangle
 skinparam defaultFontName Arial
 
 actor "Системный администратор" as Admin
+actor "Согласующий" as Approver
 actor "Сотрудник" as User
 
 node "Доверенное рабочее место выдачи" as Workstation {
   component "Консоль управления\nв браузере" as AdminUI
+  component "Неэкспортируемый\nсертификат станции" as StationCert
   component "Enrollment Agent" as Agent
   component "Адаптер провайдера\nCSP / KSP / PKCS#11" as Adapter
   device "USB-токен\nзакрытый ключ" as Token
@@ -25,11 +27,14 @@ cloud "Lightweight PAM" as PAM {
 component "Центр сертификации\nVault Intermediate CA" as CA
 
 Admin --> AdminUI : создаёт заявку
+Approver --> Backend : mTLS, одобряет/отклоняет
 AdminUI --> Backend : mTLS + запрос enrollment
 Backend --> LDAP : проверка пользователя и роли
 Backend --> OPA : проверка полномочий
 Backend --> DB : заявка и аудит
-Agent --> Backend : одноразовый код, CSR, подпись challenge
+AdminUI --> Backend : назначает доверенную станцию на 10 минут
+Agent --> StationCert : mTLS-аутентификация станции
+Agent --> Backend : CSR, подпись challenge
 Agent --> Adapter : стандартный интерфейс
 Adapter --> Token : создание ключа, подпись
 Backend --> CA : подписать CSR

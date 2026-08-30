@@ -1,4 +1,24 @@
-import { isHardwareAdminCertificateAllowed } from './client-certificate.guard';
+import {
+  extractClientCertificateIdentity,
+  isHardwareAdminCertificateAllowed,
+} from './client-certificate.guard';
+
+describe('extractClientCertificateIdentity', () => {
+  it('uses the constrained PAM URI SAN for a Vault-issued hardware certificate', () => {
+    expect(
+      extractClientCertificateIdentity({
+        subject: { CN: 'pam-hardware-client.corp.test' },
+        subjectaltname: 'URI:urn:pam:user:ivanov',
+      }),
+    ).toBe('ivanov');
+  });
+
+  it('keeps CN compatibility for explicit diploma PFX certificates', () => {
+    expect(
+      extractClientCertificateIdentity({ subject: { CN: 'petrov' } }),
+    ).toBe('petrov');
+  });
+});
 
 describe('isHardwareAdminCertificateAllowed', () => {
   const enabledPolicy = {

@@ -80,7 +80,21 @@ export type AuditEventTypeCode =
   | 'ACCESS_REVIEW_DECIDED'
   | 'RESOURCE_APPROVAL_POLICY_REQUESTED'
   | 'RESOURCE_APPROVAL_POLICY_APPROVED'
-  | 'RESOURCE_APPROVAL_POLICY_REJECTED';
+  | 'RESOURCE_APPROVAL_POLICY_REJECTED'
+  | 'TOKEN_ENROLLMENT_REQUESTED'
+  | 'TOKEN_ENROLLMENT_APPROVED'
+  | 'TOKEN_ENROLLMENT_REJECTED'
+  | 'TOKEN_ENROLLMENT_STATION_REGISTERED'
+  | 'TOKEN_ENROLLMENT_STATION_DISABLED'
+  | 'TOKEN_ENROLLMENT_STATION_AUTHORIZED'
+  | 'TOKEN_ENROLLMENT_CSR_ACCEPTED'
+  | 'TOKEN_ENROLLMENT_PROOF_VERIFIED'
+  | 'TOKEN_ENROLLMENT_FAILED'
+  | 'TOKEN_ENROLLMENT_CANCELLED'
+  | 'HARDWARE_TOKEN_FIRST_USE_ACTIVATED'
+  | 'HARDWARE_TOKEN_SUSPENDED'
+  | 'HARDWARE_TOKEN_RESTORED'
+  | 'HARDWARE_TOKEN_REVOKED';
 
 export type AuditResultCode = 'SUCCESS' | 'ALLOW' | 'DENY' | 'ERROR';
 export type AuditSeverityCode = 'INFO' | 'WARN' | 'ERROR';
@@ -108,10 +122,17 @@ export type AuditActionCode =
   | 'manage_jit_account'
   | 'update_managed_account_lifecycle'
   | 'verify_managed_account'
-  | 'review_access';
+  | 'review_access'
+  | 'enroll_hardware_token'
+  | 'manage_hardware_token';
 
 export type AuditObjectTypeCode =
-  'SECRET_RESOURCE' | 'CLIENT_CERTIFICATE' | 'LDAP_USER' | 'TARGET_RESOURCE';
+  | 'SECRET_RESOURCE'
+  | 'CLIENT_CERTIFICATE'
+  | 'LDAP_USER'
+  | 'TARGET_RESOURCE'
+  | 'HARDWARE_TOKEN'
+  | 'TOKEN_ENROLLMENT';
 
 export interface AuditEventInput {
   correlationId: string;
@@ -222,6 +243,24 @@ const EVENT_TYPES: Record<AuditEventTypeCode, string> = {
     'Изменение политики согласования ресурса одобрено',
   RESOURCE_APPROVAL_POLICY_REJECTED:
     'Изменение политики согласования ресурса отклонено',
+  TOKEN_ENROLLMENT_REQUESTED: 'Запрошена регистрация аппаратного токена',
+  TOKEN_ENROLLMENT_APPROVED: 'Регистрация аппаратного токена согласована',
+  TOKEN_ENROLLMENT_REJECTED: 'Регистрация аппаратного токена отклонена',
+  TOKEN_ENROLLMENT_STATION_REGISTERED:
+    'Доверенная Enrollment Station зарегистрирована',
+  TOKEN_ENROLLMENT_STATION_DISABLED: 'Доверенная Enrollment Station отключена',
+  TOKEN_ENROLLMENT_STATION_AUTHORIZED:
+    'Enrollment Station допущена к регистрации токена',
+  TOKEN_ENROLLMENT_CSR_ACCEPTED: 'CSR аппаратного токена принят',
+  TOKEN_ENROLLMENT_PROOF_VERIFIED:
+    'Владение закрытым ключом аппаратного токена подтверждено',
+  TOKEN_ENROLLMENT_FAILED: 'Регистрация аппаратного токена завершилась ошибкой',
+  TOKEN_ENROLLMENT_CANCELLED: 'Регистрация аппаратного токена отменена',
+  HARDWARE_TOKEN_FIRST_USE_ACTIVATED:
+    'Аппаратный токен активирован при первом входе',
+  HARDWARE_TOKEN_SUSPENDED: 'Аппаратный токен приостановлен',
+  HARDWARE_TOKEN_RESTORED: 'Аппаратный токен восстановлен',
+  HARDWARE_TOKEN_REVOKED: 'Аппаратный токен отозван',
 };
 
 const RESULTS: Record<AuditResultCode, string> = {
@@ -263,6 +302,8 @@ const ACTIONS: Record<AuditActionCode, string> = {
     'Настройка жизненного цикла управляемой учётной записи',
   verify_managed_account: 'Проверка управляемой учётной записи',
   review_access: 'Ревизия прав доступа',
+  enroll_hardware_token: 'Регистрация аппаратного токена',
+  manage_hardware_token: 'Управление аппаратным токеном',
 };
 
 @Injectable()
@@ -526,6 +567,8 @@ export class AuditService implements OnModuleInit {
       CLIENT_CERTIFICATE: 'Клиентский сертификат',
       LDAP_USER: 'Пользователь LDAP',
       TARGET_RESOURCE: 'Целевой ресурс',
+      HARDWARE_TOKEN: 'Аппаратный токен',
+      TOKEN_ENROLLMENT: 'Заявка регистрации токена',
     });
   }
 

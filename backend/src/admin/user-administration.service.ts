@@ -86,7 +86,9 @@ export class UserAdministrationService {
         throw error;
       }
 
-      this.logger.error('Could not list LDAP users');
+      this.logger.error(
+        `Could not list LDAP users: ${this.describeOperationalError(error)}`,
+      );
       throw new ServiceUnavailableException(
         'Не удалось получить список пользователей LDAP',
       );

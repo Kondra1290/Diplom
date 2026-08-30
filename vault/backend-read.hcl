@@ -37,3 +37,16 @@ path "secret/data/resources/efc0b987-d737-470c-82c0-0252509194bd" {
 path "transit/sign/pam-audit-checkpoint" {
   capabilities = ["update"]
 }
+
+# The backend can submit only pre-validated CSR requests to the constrained
+# client-certificate role. It cannot read or export the intermediate CA key.
+path "pki_int/sign/pam-client" {
+  capabilities = ["update"]
+}
+
+# The AppRole SecretID is intentionally single-use. The running backend keeps
+# its narrowly scoped periodic service token alive without requesting another
+# SecretID or persisting a token on disk.
+path "auth/token/renew-self" {
+  capabilities = ["update"]
+}

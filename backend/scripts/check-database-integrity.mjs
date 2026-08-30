@@ -71,6 +71,9 @@ try {
     'credential_references',
     'credential_rotation_jobs',
     'user_resource_access_policies',
+    'enrollment_stations',
+    'hardware_tokens',
+    'token_enrollment_requests',
     'schema_migrations',
   ];
   const missingTables = requiredTables.filter(
@@ -144,6 +147,10 @@ try {
       WHERE table_schema = 'public'
         AND column_name ~* '(password|secret|token|private.?key|credential)'
         AND column_name <> 'credential_reference_id'
+        AND NOT (
+          table_name = 'token_enrollment_requests'
+          AND column_name = 'token_id'
+        )
       ORDER BY table_name, column_name`,
   );
   addCheck(

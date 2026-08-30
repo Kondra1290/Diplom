@@ -285,6 +285,9 @@ try {
     'security_alerts',
     'notification_outbox',
     'resource_approval_policy_changes',
+    'enrollment_stations',
+    'hardware_tokens',
+    'token_enrollment_requests',
     'schema_migrations'
   )
   $tableList = ($requiredTables | ForEach-Object { "'$_'" }) -join ','

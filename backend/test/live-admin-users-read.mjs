@@ -15,7 +15,7 @@ for (const path of [certificatePath, keyPath, caPath]) {
   }
 }
 
-const status = await new Promise((resolve, reject) => {
+const result = await new Promise((resolve, reject) => {
   const request = https.request(
     {
       hostname: 'localhost',
@@ -32,8 +32,14 @@ const status = await new Promise((resolve, reject) => {
       },
     },
     (response) => {
-      response.resume();
-      response.once('end', () => resolve(response.statusCode));
+      const chunks = [];
+      response.on('data', (chunk) => chunks.push(chunk));
+      response.once('end', () =>
+        resolve({
+          status: response.statusCode,
+          body: Buffer.concat(chunks).toString('utf8'),
+        }),
+      );
     },
   );
 
@@ -41,10 +47,29 @@ const status = await new Promise((resolve, reject) => {
   request.end();
 });
 
-if (status !== 200) {
-  throw new Error(`Administrative LDAP read returned HTTP ${status}`);
+if (result.status !== 200) {
+  throw new Error(`Administrative LDAP read returned HTTP ${result.status}`);
+}
+
+const users = JSON.parse(result.body);
+
+if (!Array.isArray(users) || users.length === 0) {
+  throw new Error('Administrative LDAP read returned an empty user list');
+}
+
+if (!users.some((user) => user?.username === username)) {
+  throw new Error(`Administrative LDAP read did not return ${username}`);
 }
 
 process.stdout.write(
-  `${JSON.stringify({ managementReadSucceeded: true, status }, null, 2)}\n`,
+  `${JSON.stringify(
+    {
+      managementReadSucceeded: true,
+      status: result.status,
+      userCount: users.length,
+      systemAdministratorPresent: true,
+    },
+    null,
+    2,
+  )}\n`,
 );

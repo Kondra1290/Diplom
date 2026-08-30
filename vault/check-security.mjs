@@ -127,7 +127,7 @@ function verifyRole(
   const tokenCidrs = role.token_bound_cidrs ?? [];
 
   requireCondition(role.bind_secret_id === true, `${roleName}: SecretID is not required`);
-  requireCondition(role.token_type === 'batch', `${roleName}: token is not batch`);
+  requireCondition(role.token_type === 'service', `${roleName}: token is not a renewable service token`);
   requireCondition(
     Number(role.secret_id_ttl) > 0 &&
       Number(role.secret_id_ttl) <= maximumSecretIdTtlSeconds,
@@ -139,13 +139,8 @@ function verifyRole(
   );
   requireCondition(role.local_secret_ids === true, `${roleName}: SecretIDs are not local`);
   requireCondition(
-    Number(role.token_ttl) > 0 && Number(role.token_ttl) <= maximumTokenTtlSeconds,
-    `${roleName}: token TTL is too long`,
-  );
-  requireCondition(
-    Number(role.token_max_ttl) > 0 &&
-      Number(role.token_max_ttl) <= maximumTokenTtlSeconds,
-    `${roleName}: token maximum TTL is too long`,
+    Number(role.token_period) > 0 && Number(role.token_period) <= maximumTokenTtlSeconds,
+    `${roleName}: periodic token interval is missing or too long`,
   );
   requireCondition(
     Number(role.secret_id_num_uses) > 0 &&
@@ -172,7 +167,7 @@ function verifyRole(
   return {
     role: roleName,
     tokenType: role.token_type,
-    tokenTtlSeconds: Number(role.token_ttl),
+    tokenTtlSeconds: Number(role.token_period),
     secretIdMaximumUses: Number(role.secret_id_num_uses),
     secretIdTtlSeconds: Number(role.secret_id_ttl),
     activeSecretIds: accessors.length,
@@ -212,6 +207,43 @@ try {
     verifyRole('password-manager-backend', rootToken, 15 * 60, 7 * 24 * 60 * 60, 1000),
     verifyRole('password-manager-rotator', rootToken, 5 * 60, 7 * 24 * 60 * 60, 100),
   ];
+  const pkiResponse = JSON.parse(
+    runVault(['read', '-format=json', 'pki_int/roles/pam-client'], rootToken),
+  );
+  const pkiRole = pkiResponse.data ?? pkiResponse;
+  const allowedDomains = pkiRole.allowed_domains ?? [];
+  const allowedUriSans = pkiRole.allowed_uri_sans ?? [];
+  requireCondition(
+    pkiRole.allow_any_name === false,
+    'pam-client PKI role must not allow arbitrary names',
+  );
+  requireCondition(
+    allowedDomains.length === 1 &&
+      allowedDomains[0] === 'pam-hardware-client.corp.test' &&
+      pkiRole.allow_bare_domains === true &&
+      pkiRole.allow_subdomains === false,
+    'pam-client PKI role has an unexpected CN scope',
+  );
+  requireCondition(
+    allowedUriSans.length === 1 && allowedUriSans[0] === 'urn:pam:user:*',
+    'pam-client PKI role has an unexpected URI SAN scope',
+  );
+  requireCondition(
+    pkiRole.client_flag === true && pkiRole.server_flag === false,
+    'pam-client PKI role must issue ClientAuth-only certificates',
+  );
+  requireCondition(
+    Number(pkiRole.max_ttl) > 0 && Number(pkiRole.max_ttl) <= 825 * 24 * 60 * 60,
+    'pam-client PKI maximum TTL exceeds 825 days',
+  );
+  const backendPolicy = runVault(
+    ['policy', 'read', 'backend-read'],
+    rootToken,
+  );
+  requireCondition(
+    backendPolicy.includes('path "pki_int/sign/pam-client"'),
+    'backend-read policy cannot access the constrained PKI signing endpoint',
+  );
 
   process.stdout.write(
     `${JSON.stringify(
@@ -221,6 +253,14 @@ try {
           devices: ['file/', 'syslog/'],
           rawLogging: false,
           logHasEvents: isLocalVault ? true : 'verified-on-vault-host',
+        },
+        pki: {
+          mount: 'pki_int/',
+          role: 'pam-client',
+          commonName: 'pam-hardware-client.corp.test',
+          uriSans: 'urn:pam:user:*',
+          clientAuthenticationOnly: true,
+          maximumValidityDays: 825,
         },
         roles,
       },

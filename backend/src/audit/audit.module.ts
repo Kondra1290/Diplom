@@ -1,4 +1,4 @@
-import { Module } from '@nestjs/common';
+import { forwardRef, Module } from '@nestjs/common';
 import { HttpModule } from '@nestjs/axios';
 import { TypeOrmModule } from '@nestjs/typeorm';
 
@@ -39,7 +39,7 @@ export const AUDIT_ENTITIES = [
 @Module({
   imports: [
     TypeOrmModule.forFeature(AUDIT_ENTITIES),
-    AuthModule,
+    forwardRef(() => AuthModule),
     LdapModule,
     IntegrationsModule,
     HttpModule.register({ timeout: 5000, maxRedirects: 0 }),

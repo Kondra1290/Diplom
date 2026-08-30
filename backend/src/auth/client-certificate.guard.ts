@@ -2,6 +2,7 @@ import {
   CanActivate,
   ExecutionContext,
   Injectable,
+  Optional,
   UnauthorizedException,
 } from '@nestjs/common';
 import { TLSSocket } from 'node:tls';
@@ -9,11 +10,32 @@ import { TLSSocket } from 'node:tls';
 import { CertificateRevocationService } from './certificate-revocation.service';
 import { AuthenticatedRequest } from './client-identity.decorator';
 import { normalizeCertificateSerialNumber } from './certificate-revocation.service';
+import { HardwareTokenValidationService } from './hardware-token-validation.service';
 
 interface HardwareCertificateEnvironment {
   ADMIN_HARDWARE_CERTIFICATE_REQUIRED?: string;
   ADMIN_HARDWARE_USERNAME?: string;
   ADMIN_HARDWARE_CERTIFICATE_SERIALS?: string;
+}
+
+interface ClientCertificateIdentityFields {
+  subject?: { CN?: string | string[] };
+  subjectaltname?: string;
+}
+
+export function extractClientCertificateIdentity(
+  certificate: ClientCertificateIdentityFields,
+): string | undefined {
+  const uriIdentity = certificate.subjectaltname
+    ?.split(',')
+    .map((part) => part.trim())
+    .find((part) => part.startsWith('URI:urn:pam:user:'))
+    ?.slice('URI:urn:pam:user:'.length)
+    .trim();
+  if (uriIdentity) return uriIdentity;
+
+  const commonName = certificate.subject?.CN;
+  return (Array.isArray(commonName) ? commonName[0] : commonName)?.trim();
 }
 
 export function isHardwareAdminCertificateAllowed(
@@ -52,6 +74,8 @@ export function isHardwareAdminCertificateAllowed(
 export class ClientCertificateGuard implements CanActivate {
   constructor(
     private readonly certificateRevocationService: CertificateRevocationService,
+    @Optional()
+    private readonly hardwareTokens?: HardwareTokenValidationService,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -65,10 +89,7 @@ export class ClientCertificateGuard implements CanActivate {
     }
 
     const certificate = socket.getPeerCertificate();
-    const commonName = certificate.subject?.CN;
-    const identity = (
-      Array.isArray(commonName) ? commonName[0] : commonName
-    )?.trim();
+    const identity = extractClientCertificateIdentity(certificate);
 
     if (!identity) {
       throw new UnauthorizedException(
@@ -89,7 +110,18 @@ export class ClientCertificateGuard implements CanActivate {
       );
     }
 
-    if (!isHardwareAdminCertificateAllowed(identity, serialNumber)) {
+    const registeredHardwareToken = this.hardwareTokens
+      ? await this.hardwareTokens.validateAndActivateFirstUse(
+          identity,
+          serialNumber,
+          request.ip,
+        )
+      : false;
+
+    if (
+      !registeredHardwareToken &&
+      !isHardwareAdminCertificateAllowed(identity, serialNumber)
+    ) {
       throw new UnauthorizedException(
         'Для системного администратора требуется разрешённый аппаратный сертификат Рутокен',
       );

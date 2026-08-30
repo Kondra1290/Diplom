@@ -1,15 +1,17 @@
 import { NextFunction, Request, Response } from 'express';
 import { TLSSocket } from 'node:tls';
 
-const ADMINISTRATOR_PATHS = [
-  '/admin',
-  '/audit',
+// Only these boundary requests need to close the TLS connection. Closing every
+// /admin request forces a hardware token to perform a fresh signature for each
+// item loaded by the console and can stall CSP-backed tokens during bootstrap.
+// The presence endpoint is polled separately; closing its response makes the
+// following poll perform a new handshake and fail once the token is removed.
+const ADMINISTRATOR_HANDSHAKE_PATHS = new Set([
   '/ldap/admin-console',
   '/ldap/admin-login',
   '/ldap/admin-presence',
   '/ldap/login',
-  '/ldap/me',
-];
+]);
 
 export function requiresAdministratorConnectionIsolation(
   path: string,
@@ -19,9 +21,7 @@ export function requiresAdministratorConnectionIsolation(
 ): boolean {
   return (
     identity === administratorUsername &&
-    ADMINISTRATOR_PATHS.some(
-      (prefix) => path === prefix || path.startsWith(`${prefix}/`),
-    )
+    ADMINISTRATOR_HANDSHAKE_PATHS.has(path)
   );
 }
 

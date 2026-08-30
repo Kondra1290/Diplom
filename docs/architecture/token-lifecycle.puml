@@ -1,43 +1,43 @@
 @startuml
-title Жизненный цикл токена и сертификата
+title Жизненный цикл заявки и аппаратного токена
 
 skinparam shadowing false
 skinparam defaultFontName Arial
 
-[*] --> CREATED : администратор создал заявку
-CREATED --> TOKEN_DETECTED : совместимый токен обнаружен
-TOKEN_DETECTED --> INITIALIZED : контейнер и ключ созданы
-INITIALIZED --> CSR_RECEIVED : CSR принят backend
-CSR_RECEIVED --> CERTIFICATE_ISSUED : CA подписал CSR
-CERTIFICATE_ISSUED --> PROOF_VERIFIED : challenge подписан токеном
-PROOF_VERIFIED --> READY_FOR_HANDOFF : привязка сохранена
-READY_FOR_HANDOFF --> ACTIVE : токен передан сотруднику
+[*] --> PENDING_APPROVAL : admin1 создал заявку
+PENDING_APPROVAL --> APPROVED : approver одобрил
+PENDING_APPROVAL --> REJECTED : approver отклонил
+PENDING_APPROVAL --> EXPIRED : истёк срок
+APPROVED --> READY_FOR_ENROLLMENT : admin1 назначил станцию
+APPROVED --> EXPIRED : истёк срок
+READY_FOR_ENROLLMENT --> APPROVED : истекли 10 минут станции
+READY_FOR_ENROLLMENT --> CSR_RECEIVED : CSR принят
+CSR_RECEIVED --> CERTIFICATE_ISSUED : Vault Intermediate CA подписал
+CERTIFICATE_ISSUED --> FIRST_USE_PENDING : proof-of-possession проверен
+CERTIFICATE_ISSUED --> FAILED : подпись не подтверждена
+FIRST_USE_PENDING --> ACTIVE : первый mTLS-вход владельца
 
-CREATED --> EXPIRED : истёк одноразовый код
-CREATED --> CANCELLED : заявка отменена
-TOKEN_DETECTED --> FAILED : несовместимое устройство
-INITIALIZED --> FAILED : ошибка CSR/установки
-CERTIFICATE_ISSUED --> FAILED : proof-of-possession не пройден
-
-ACTIVE --> SUSPENDED : отпуск, расследование, потеря
-SUSPENDED --> ACTIVE : причина приостановки устранена
-ACTIVE --> REENROLLMENT_PENDING : плановая замена сертификата
-SUSPENDED --> REENROLLMENT_PENDING : восстановление/замена
-REENROLLMENT_PENDING --> ACTIVE : новый ключ проверен,\nстарый сертификат отозван
-REENROLLMENT_PENDING --> SUSPENDED : откат до отзыва старого
-
-ACTIVE --> REVOKED : компрометация или передача
-SUSPENDED --> REVOKED : потеря подтверждена
-REVOKED --> [*]
+state "Реестр физического токена" as Token {
+  [*] --> TOKEN_FIRST_USE_PENDING
+  TOKEN_FIRST_USE_PENDING --> TOKEN_ACTIVE : первый вход
+  TOKEN_FIRST_USE_PENDING --> SUSPENDED
+  TOKEN_ACTIVE --> SUSPENDED
+  SUSPENDED --> TOKEN_ACTIVE : восстановить
+  TOKEN_FIRST_USE_PENDING --> REVOKED
+  TOKEN_ACTIVE --> REVOKED
+  SUSPENDED --> REVOKED
+  TOKEN_FIRST_USE_PENDING --> REPLACED : новый ключ выпущен
+  TOKEN_ACTIVE --> REPLACED : новый ключ выпущен
+  SUSPENDED --> REPLACED : новый ключ выпущен
+}
 
 note right of REVOKED
   Необратимо для сертификата.
-  Повторное использование токена
-  требует очистки и новых ключей.
+  Активные сессии закрываются.
 end note
 
-note left of SUSPENDED
-  Обратимый запрет PAM.
-  Все активные сессии закрываются.
+note right of SUSPENDED
+  Обратимая временная блокировка.
+  Активные сессии закрываются.
 end note
 @enduml

@@ -1,0 +1,90 @@
+import { Injectable, UnauthorizedException } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { DataSource, Repository } from 'typeorm';
+import { randomUUID } from 'node:crypto';
+
+import { AuditService } from '../audit/audit.service';
+import { normalizeCertificateSerialNumber } from './certificate-revocation.service';
+import { HardwareToken } from './hardware-token.entity';
+
+@Injectable()
+export class HardwareTokenValidationService {
+  constructor(
+    @InjectRepository(HardwareToken)
+    private readonly repository: Repository<HardwareToken>,
+    private readonly dataSource: DataSource,
+    private readonly auditService: AuditService,
+  ) {}
+
+  async validateAndActivateFirstUse(
+    identity: string,
+    serialNumber: string,
+    ipAddress?: string,
+  ): Promise<boolean> {
+    const normalized = normalizeCertificateSerialNumber(serialNumber);
+    const token = await this.repository.findOneBy({
+      certificateSerial: normalized,
+    });
+
+    // Software certificates remain available for the explicit diploma/demo
+    // mode. Hardware-only enforcement is configured separately per user.
+    if (!token) return false;
+
+    if (token.ownerUsername !== identity) {
+      throw new UnauthorizedException(
+        'Аппаратный сертификат зарегистрирован для другого пользователя',
+      );
+    }
+
+    if (
+      token.status === 'SUSPENDED' ||
+      token.status === 'REVOKED' ||
+      token.status === 'REPLACED'
+    ) {
+      throw new UnauthorizedException(
+        'Аппаратный токен приостановлен, отозван или заменён',
+      );
+    }
+
+    if (token.certificateNotAfter.getTime() <= Date.now()) {
+      throw new UnauthorizedException('Срок действия сертификата токена истёк');
+    }
+
+    if (token.status !== 'FIRST_USE_PENDING') return true;
+
+    await this.dataSource.transaction(async (manager) => {
+      const changed = await manager
+        .getRepository(HardwareToken)
+        .update(
+          { id: token.id, status: 'FIRST_USE_PENDING' },
+          { status: 'ACTIVE', firstUsedAt: new Date() },
+        );
+      if (changed.affected !== 1) return;
+
+      await manager.query(
+        `UPDATE token_enrollment_requests
+            SET status = 'ACTIVE', completed_at = now()
+          WHERE token_id = $1 AND status = 'FIRST_USE_PENDING'`,
+        [token.id],
+      );
+
+      await this.auditService.record(
+        {
+          correlationId: randomUUID(),
+          eventTypeCode: 'HARDWARE_TOKEN_FIRST_USE_ACTIVATED',
+          resultCode: 'SUCCESS',
+          severityCode: 'INFO',
+          actionCode: 'enroll_hardware_token',
+          objectTypeCode: 'HARDWARE_TOKEN',
+          actorUsername: identity,
+          objectName: token.id,
+          ipAddress,
+          message:
+            'Аппаратный токен активирован при первом успешном mTLS-входе',
+        },
+        manager,
+      );
+    });
+    return true;
+  }
+}

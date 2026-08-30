@@ -5,6 +5,7 @@ skinparam shadowing false
 skinparam defaultFontName Arial
 
 actor "Администратор admin1" as Admin
+actor "Согласующий approver" as Approver
 participant "Консоль управления" as UI
 participant "PAM Backend" as Backend
 database "OpenLDAP" as LDAP
@@ -20,15 +21,20 @@ Admin -> UI : «Зарегистрировать аппаратный токен
 UI -> Backend : создать enrollment-заявку (mTLS)
 Backend -> LDAP : проверить пользователя и полномочия
 LDAP --> Backend : uid, группы
-Backend -> DB : CREATED + хеш одноразового кода + аудит
-Backend --> UI : идентификатор и одноразовый запуск Agent
+Backend -> DB : PENDING_APPROVAL + аудит
+Approver -> Backend : одобрить заявку (mTLS)
+Backend -> DB : APPROVED + аудит
+Admin -> UI : выбрать доверенную Enrollment Station
+UI -> Backend : авторизовать станцию на 10 минут
+Backend -> DB : READY_FOR_ENROLLMENT
 
 Admin -> Agent : вставить токен и запустить enrollment
 Agent -> Provider : обнаружить устройство и возможности
 Provider -> Token : создать неэкспортируемый ключ
 Token --> Provider : открытый ключ
 Provider --> Agent : CSR
-Agent -> Backend : погасить одноразовый код, передать CSR
+Agent -> Backend : mTLS станции, получить назначенную заявку
+Agent -> Backend : передать CSR
 Backend -> DB : CSR_RECEIVED
 Backend -> CA : подписать CSR
 CA --> Backend : клиентский сертификат
@@ -44,11 +50,12 @@ Agent -> Backend : подпись challenge
 Backend -> Backend : проверить открытым ключом
 
 alt подпись и привязка корректны
-  Backend -> DB : PROOF_VERIFIED, READY_FOR_HANDOFF
+  Backend -> DB : FIRST_USE_PENDING
   Backend --> UI : токен готов к передаче
   Admin -> User : передать токен с транспортным PIN
   User -> Token : задать постоянный PIN
-  Backend -> DB : ACTIVE + аудит выдачи
+  User -> Backend : первый mTLS-вход сертификатом токена
+  Backend -> DB : ACTIVE + аудит активации
 else ошибка или несовместимый токен
   Backend -> DB : FAILED + причина без секретов
   Backend --> UI : безопасный отказ
