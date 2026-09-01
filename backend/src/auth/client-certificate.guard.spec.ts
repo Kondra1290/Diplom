@@ -13,7 +13,7 @@ describe('extractClientCertificateIdentity', () => {
     ).toBe('ivanov');
   });
 
-  it('keeps CN compatibility for explicit diploma PFX certificates', () => {
+  it('keeps CN compatibility for existing demonstration certificates', () => {
     expect(
       extractClientCertificateIdentity({ subject: { CN: 'petrov' } }),
     ).toBe('petrov');

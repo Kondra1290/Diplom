@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import "./App.css";
+import { TokenEnrollmentPanels } from "./TokenEnrollmentPanels";
 
 const CONFIGURED_API_URL = (
   import.meta.env.VITE_API_URL ?? "https://localhost:3000"
@@ -10,6 +11,9 @@ const FRONTEND_URL = (
 ).replace(/\/+$/, "");
 const ADMIN_API_URL = (() => {
   const url = new URL(CONFIGURED_API_URL);
+  if (url.hostname === "localhost") {
+    url.hostname = "127.0.0.1";
+  }
   return url.toString().replace(/\/+$/, "");
 })();
 const initialNormalizedPath =
@@ -201,78 +205,6 @@ interface CertificateRevocationSummary {
   revokedAt: string | null;
   restoredAt: string | null;
 }
-
-type TokenEnrollmentStatus =
-  | "PENDING_APPROVAL"
-  | "APPROVED"
-  | "REJECTED"
-  | "READY_FOR_ENROLLMENT"
-  | "CSR_RECEIVED"
-  | "CERTIFICATE_ISSUED"
-  | "FIRST_USE_PENDING"
-  | "ACTIVE"
-  | "CANCELLED"
-  | "EXPIRED"
-  | "FAILED";
-
-interface EnrollmentStationSummary {
-  id: string;
-  name: string;
-  certificateSerial: string;
-  active: boolean;
-  createdBy: string;
-  createdAt: string;
-}
-
-interface HardwareTokenSummary {
-  id: string;
-  ownerUsername: string;
-  manufacturer: string;
-  model: string;
-  deviceSerial: string | null;
-  providerName: string;
-  certificateSerial: string;
-  certificateNotAfter: string;
-  assuranceLevel:
-    "REMOVABLE_KEY_CONTAINER" | "HARDWARE_CRYPTOGRAPHIC_KEY" | "UNKNOWN";
-  status: "FIRST_USE_PENDING" | "ACTIVE" | "SUSPENDED" | "REVOKED" | "REPLACED";
-  firstUsedAt: string | null;
-}
-
-interface TokenEnrollmentSummary {
-  id: string;
-  username: string;
-  operation: "NEW" | "REENROLL" | "REPLACE";
-  status: TokenEnrollmentStatus;
-  requestedBy: string;
-  requestedAt: string;
-  expiresAt: string;
-  requestedValidityDays: number;
-  decidedBy: string | null;
-  decidedAt: string | null;
-  decisionComment: string | null;
-  station: EnrollmentStationSummary | null;
-  manufacturer: string | null;
-  model: string | null;
-  deviceSerial: string | null;
-  certificateSerial: string | null;
-  certificateNotAfter: string | null;
-  failureMessage: string | null;
-}
-
-const TOKEN_ENROLLMENT_STATUS_LABELS: Record<TokenEnrollmentStatus, string> = {
-  PENDING_APPROVAL: "Ожидает согласования",
-  APPROVED: "Согласована",
-  REJECTED: "Отклонена",
-  READY_FOR_ENROLLMENT: "Передана станции регистрации",
-  CSR_RECEIVED: "Получен запрос сертификата",
-  CERTIFICATE_ISSUED: "Сертификат выпущен",
-  FIRST_USE_PENDING: "Ожидает первого входа пользователя",
-  ACTIVE: "Активирована",
-  CANCELLED: "Отменена",
-  EXPIRED: "Истекла",
-  FAILED: "Ошибка регистрации",
-};
 
 interface ResourceAdministrationSummary {
   code: string;
@@ -1164,7 +1096,11 @@ function readErrorMessage(status: number, payload: ErrorResponse): string {
   }
 
   if (status === 503) {
-    return "Сервис временно недоступен.";
+    if (Array.isArray(payload.message)) {
+      return payload.message.join(" ");
+    }
+
+    return payload.message ?? "Сервис временно недоступен.";
   }
 
   if (Array.isArray(payload.message)) {
@@ -1175,24 +1111,9 @@ function readErrorMessage(status: number, payload: ErrorResponse): string {
 }
 
 async function getJson<T>(path: string): Promise<T> {
-  const controller = new AbortController();
-  const timeout = window.setTimeout(() => controller.abort(), 10_000);
-  let response: Response;
-  try {
-    response = await fetch(`${API_URL}${path}`, {
-      cache: "no-store",
-      signal: controller.signal,
-    });
-  } catch (requestError: unknown) {
-    if (requestError instanceof DOMException && requestError.name === "AbortError") {
-      throw new Error(`Сервис не ответил за 10 секунд: ${path}`, {
-        cause: requestError,
-      });
-    }
-    throw requestError;
-  } finally {
-    window.clearTimeout(timeout);
-  }
+  const response = await fetch(`${API_URL}${path}`, {
+    cache: "no-store",
+  });
   const payload = (await response.json()) as T | ErrorResponse;
 
   if (!response.ok) {
@@ -1279,29 +1200,6 @@ function App() {
   const [revocations, setRevocations] = useState<
     CertificateRevocationSummary[]
   >([]);
-  const [tokenEnrollments, setTokenEnrollments] = useState<
-    TokenEnrollmentSummary[]
-  >([]);
-  const [hardwareTokens, setHardwareTokens] = useState<HardwareTokenSummary[]>(
-    [],
-  );
-  const [enrollmentStations, setEnrollmentStations] = useState<
-    EnrollmentStationSummary[]
-  >([]);
-  const [tokenEnrollmentUsername, setTokenEnrollmentUsername] = useState("");
-  const [tokenEnrollmentOperation, setTokenEnrollmentOperation] = useState<
-    "NEW" | "REENROLL" | "REPLACE"
-  >("NEW");
-  const [tokenEnrollmentValidityDays, setTokenEnrollmentValidityDays] =
-    useState(365);
-  const [newStationName, setNewStationName] = useState("");
-  const [newStationCertificateSerial, setNewStationCertificateSerial] =
-    useState("");
-  const [tokenEnrollmentError, setTokenEnrollmentError] = useState<string>();
-  const [tokenEnrollmentMessage, setTokenEnrollmentMessage] =
-    useState<string>();
-  const [isTokenEnrollmentLoading, setIsTokenEnrollmentLoading] =
-    useState(false);
   const [adminResources, setAdminResources] = useState<
     ResourceAdministrationSummary[]
   >([]);
@@ -1378,12 +1276,8 @@ function App() {
   const [adminApprovals, setAdminApprovals] = useState<AccessApprovalSummary[]>(
     [],
   );
-  const [securityAlerts, setSecurityAlerts] = useState<SecurityAlertSummary[]>(
-    [],
-  );
-  const [accessReviews, setAccessReviews] = useState<
-    AccessReviewCampaignSummary[]
-  >([]);
+  const [securityAlerts, setSecurityAlerts] = useState<SecurityAlertSummary[]>([]);
+  const [accessReviews, setAccessReviews] = useState<AccessReviewCampaignSummary[]>([]);
   const [resourcePolicyChanges, setResourcePolicyChanges] = useState<
     ResourcePolicyChangeSummary[]
   >([]);
@@ -1409,7 +1303,9 @@ function App() {
   )!;
   const newResourceSessionTtlValue = Math.max(
     newResourceTtlDefinition.min,
-    Math.round(newResourceSessionTtl / newResourceTtlDefinition.multiplier),
+    Math.round(
+      newResourceSessionTtl / newResourceTtlDefinition.multiplier,
+    ),
   );
   const hasOpenApprovalForSelectedResource =
     pendingApproval?.resourceCode === resource &&
@@ -1479,14 +1375,6 @@ function App() {
           setResources(availableResources);
         }
         setIdentity(currentIdentity);
-
-        // Identity is sufficient to render a management console. The
-        // individual panels continue loading below and report their own
-        // errors, but a slow optional integration must not leave the whole
-        // interface on an endless loading screen.
-        if (isManagementConsole) {
-          setIsCatalogLoading(false);
-        }
 
         if (availableResources.length > 0) {
           setResource(availableResources[0].code);
@@ -1613,31 +1501,6 @@ function App() {
           }
 
           try {
-            const [enrollments, tokens, stations] = await Promise.all([
-              getJson<TokenEnrollmentSummary[]>("/admin/token-enrollments"),
-              getJson<HardwareTokenSummary[]>(
-                "/admin/token-enrollments/tokens",
-              ),
-              getJson<EnrollmentStationSummary[]>(
-                "/admin/token-enrollments/stations",
-              ),
-            ]);
-            if (!cancelled) {
-              setTokenEnrollments(enrollments);
-              setHardwareTokens(tokens);
-              setEnrollmentStations(stations);
-            }
-          } catch (loadEnrollmentError: unknown) {
-            if (!cancelled) {
-              setTokenEnrollmentError(
-                loadEnrollmentError instanceof Error
-                  ? loadEnrollmentError.message
-                  : "Не удалось загрузить регистрацию аппаратных токенов.",
-              );
-            }
-          }
-
-          try {
             const [catalog, rotations] = await Promise.all([
               getJson<ResourceAdministrationSummary[]>("/admin/resources"),
               getJson<CredentialRotationSummary[]>(
@@ -1665,7 +1528,6 @@ function App() {
 
             if (!cancelled) {
               setAdminUsers(users);
-              setUserAdminError(undefined);
             }
           } catch (loadUserError: unknown) {
             if (!cancelled) {
@@ -1684,17 +1546,15 @@ function App() {
           !currentIdentity.canManageSystem
         ) {
           try {
-            const [approvals, policyChanges, enrollments] = await Promise.all([
+            const [approvals, policyChanges] = await Promise.all([
               getJson<AccessApprovalSummary[]>("/approver/access-approvals"),
               getJson<ResourcePolicyChangeSummary[]>(
                 "/approver/resource-policy-changes",
               ),
-              getJson<TokenEnrollmentSummary[]>("/approver/token-enrollments"),
             ]);
             if (!cancelled) {
               setAdminApprovals(approvals);
               setResourcePolicyChanges(policyChanges);
-              setTokenEnrollments(enrollments);
             }
           } catch (loadApprovalError: unknown) {
             if (!cancelled) {
@@ -1877,9 +1737,7 @@ function App() {
 
           setNewResourceTargetUrl(analysis.targetUrl);
           setNewResourceConnectorType(analysis.connectorType);
-          setTargetAnalysisLabel(
-            `Определено автоматически: ${analysis.connectorLabel}`,
-          );
+          setTargetAnalysisLabel(`Определено автоматически: ${analysis.connectorLabel}`);
           setCredentialReferences(analysis.credentialReferences);
           setNewResourceCredentialReferenceId((current) =>
             analysis.credentialReferences.some(
@@ -2016,7 +1874,9 @@ function App() {
     const updateRemainingTime = () => {
       const seconds = Math.max(
         0,
-        Math.ceil((new Date(expiresAt).getTime() - Date.now()) / 1000),
+        Math.ceil(
+          (new Date(expiresAt).getTime() - Date.now()) / 1000,
+        ),
       );
       setSessionSecondsRemaining(seconds);
 
@@ -2494,17 +2354,17 @@ function App() {
             resourceInput,
           )
         : await postJson<ResourceAdministrationSummary>("/admin/resources", {
-            code: newResourceCode,
-            ...resourceInput,
-            active: true,
-            accessAllowedCidrs: ["0.0.0.0/0", "::/0"],
-            accessTimezone: "Europe/Moscow",
-            accessStartHour: 0,
-            accessEndHour: 24,
-            accessAllowedWeekdays: ACCESS_WEEKDAY_OPTIONS.map(
-              (option) => option.value,
-            ),
-          });
+          code: newResourceCode,
+          ...resourceInput,
+          active: true,
+          accessAllowedCidrs: ["0.0.0.0/0", "::/0"],
+          accessTimezone: "Europe/Moscow",
+          accessStartHour: 0,
+          accessEndHour: 24,
+          accessAllowedWeekdays: ACCESS_WEEKDAY_OPTIONS.map(
+            (option) => option.value,
+          ),
+        });
 
       setResourceAdminMessage(
         editingResourceCode
@@ -2941,225 +2801,10 @@ function App() {
     const endpoint = isApproverConsole
       ? "/approver/access-approvals"
       : "/admin/access-approvals";
-    const approvals = await getJson<AccessApprovalSummary[]>(endpoint);
+    const approvals = await getJson<AccessApprovalSummary[]>(
+      endpoint,
+    );
     setAdminApprovals(approvals);
-  }
-
-  async function refreshTokenEnrollment(): Promise<void> {
-    if (isAdminConsole) {
-      setIsTokenEnrollmentLoading(true);
-      const userRefresh = refreshAdminUsers();
-      try {
-        const [enrollments, tokens, stations] = await Promise.all([
-          getJson<TokenEnrollmentSummary[]>("/admin/token-enrollments"),
-          getJson<HardwareTokenSummary[]>("/admin/token-enrollments/tokens"),
-          getJson<EnrollmentStationSummary[]>(
-            "/admin/token-enrollments/stations",
-          ),
-        ]);
-        setTokenEnrollments(enrollments);
-        setHardwareTokens(tokens);
-        setEnrollmentStations(stations);
-        setTokenEnrollmentError(undefined);
-      } catch (refreshError: unknown) {
-        setTokenEnrollmentError(
-          refreshError instanceof Error
-            ? refreshError.message
-            : "Не удалось обновить регистрацию аппаратных токенов.",
-        );
-      } finally {
-        await userRefresh;
-        setIsTokenEnrollmentLoading(false);
-      }
-      return;
-    }
-
-    if (isApproverConsole) {
-      setTokenEnrollments(
-        await getJson<TokenEnrollmentSummary[]>("/approver/token-enrollments"),
-      );
-    }
-  }
-
-  async function createTokenEnrollment(): Promise<void> {
-    setIsTokenEnrollmentLoading(true);
-    setTokenEnrollmentError(undefined);
-    setTokenEnrollmentMessage(undefined);
-    try {
-      await postJson<TokenEnrollmentSummary>("/admin/token-enrollments", {
-        username: tokenEnrollmentUsername,
-        operation: tokenEnrollmentOperation,
-        validityDays: tokenEnrollmentValidityDays,
-      });
-      setTokenEnrollmentUsername("");
-      setTokenEnrollmentMessage(
-        "Заявка создана и передана отдельному согласующему.",
-      );
-      await refreshTokenEnrollment();
-      await refreshAudit();
-    } catch (requestError: unknown) {
-      setTokenEnrollmentError(
-        requestError instanceof Error
-          ? requestError.message
-          : "Не удалось создать заявку регистрации токена.",
-      );
-    } finally {
-      setIsTokenEnrollmentLoading(false);
-    }
-  }
-
-  async function registerEnrollmentStation(): Promise<void> {
-    setIsTokenEnrollmentLoading(true);
-    setTokenEnrollmentError(undefined);
-    setTokenEnrollmentMessage(undefined);
-    try {
-      await postJson<EnrollmentStationSummary>(
-        "/admin/token-enrollments/stations",
-        {
-          name: newStationName,
-          certificateSerial: newStationCertificateSerial,
-        },
-      );
-      setNewStationName("");
-      setNewStationCertificateSerial("");
-      setTokenEnrollmentMessage("Станция регистрации добавлена.");
-      await refreshTokenEnrollment();
-    } catch (requestError: unknown) {
-      setTokenEnrollmentError(
-        requestError instanceof Error
-          ? requestError.message
-          : "Не удалось зарегистрировать станцию.",
-      );
-    } finally {
-      setIsTokenEnrollmentLoading(false);
-    }
-  }
-
-  async function disableEnrollmentStation(id: string): Promise<void> {
-    if (!window.confirm("Отключить доверие к этой Enrollment Station?")) {
-      return;
-    }
-    setIsTokenEnrollmentLoading(true);
-    setTokenEnrollmentError(undefined);
-    try {
-      await postJson<EnrollmentStationSummary>(
-        `/admin/token-enrollments/stations/${encodeURIComponent(id)}/disable`,
-        {},
-      );
-      await refreshTokenEnrollment();
-      await refreshAudit();
-    } catch (requestError: unknown) {
-      setTokenEnrollmentError(
-        requestError instanceof Error
-          ? requestError.message
-          : "Не удалось отключить станцию регистрации.",
-      );
-    } finally {
-      setIsTokenEnrollmentLoading(false);
-    }
-  }
-
-  async function decideTokenEnrollment(
-    id: string,
-    decision: "approve" | "reject",
-  ): Promise<void> {
-    setIsTokenEnrollmentLoading(true);
-    setTokenEnrollmentError(undefined);
-    try {
-      await postJson<TokenEnrollmentSummary>(
-        `/approver/token-enrollments/${encodeURIComponent(id)}/${decision}`,
-        {},
-      );
-      await refreshTokenEnrollment();
-    } catch (requestError: unknown) {
-      setTokenEnrollmentError(
-        requestError instanceof Error
-          ? requestError.message
-          : "Не удалось обработать заявку регистрации токена.",
-      );
-    } finally {
-      setIsTokenEnrollmentLoading(false);
-    }
-  }
-
-  async function cancelTokenEnrollment(id: string): Promise<void> {
-    if (!window.confirm("Отменить заявку регистрации токена?")) return;
-    setIsTokenEnrollmentLoading(true);
-    setTokenEnrollmentError(undefined);
-    try {
-      await postJson<TokenEnrollmentSummary>(
-        `/admin/token-enrollments/${encodeURIComponent(id)}/cancel`,
-        {},
-      );
-      await refreshTokenEnrollment();
-      await refreshAudit();
-    } catch (requestError: unknown) {
-      setTokenEnrollmentError(
-        requestError instanceof Error
-          ? requestError.message
-          : "Не удалось отменить заявку регистрации токена.",
-      );
-    } finally {
-      setIsTokenEnrollmentLoading(false);
-    }
-  }
-
-  async function authorizeEnrollmentStation(
-    requestId: string,
-    stationId: string,
-  ): Promise<void> {
-    setIsTokenEnrollmentLoading(true);
-    setTokenEnrollmentError(undefined);
-    try {
-      await postJson<TokenEnrollmentSummary>(
-        `/admin/token-enrollments/${encodeURIComponent(requestId)}/authorize-station`,
-        { stationId },
-      );
-      setTokenEnrollmentMessage(
-        "Задание доступно выбранной станции в течение 10 минут.",
-      );
-      await refreshTokenEnrollment();
-    } catch (requestError: unknown) {
-      setTokenEnrollmentError(
-        requestError instanceof Error
-          ? requestError.message
-          : "Не удалось назначить станцию регистрации.",
-      );
-    } finally {
-      setIsTokenEnrollmentLoading(false);
-    }
-  }
-
-  async function changeHardwareTokenStatus(
-    tokenId: string,
-    action: "suspend" | "restore" | "revoke",
-  ): Promise<void> {
-    if (
-      action === "revoke" &&
-      !window.confirm(
-        "Отзыв окончателен: этот сертификат и токен нельзя будет восстановить. Продолжить?",
-      )
-    ) {
-      return;
-    }
-    setIsTokenEnrollmentLoading(true);
-    setTokenEnrollmentError(undefined);
-    try {
-      await postJson<HardwareTokenSummary>(
-        `/admin/token-enrollments/tokens/${encodeURIComponent(tokenId)}/${action}`,
-        {},
-      );
-      await refreshTokenEnrollment();
-      await refreshAudit();
-    } catch (requestError: unknown) {
-      setTokenEnrollmentError(
-        requestError instanceof Error
-          ? requestError.message
-          : "Не удалось изменить состояние аппаратного токена.",
-      );
-    } finally {
-      setIsTokenEnrollmentLoading(false);
-    }
   }
 
   async function refreshSecurityControls(): Promise<void> {
@@ -3200,9 +2845,7 @@ function App() {
         },
       );
       await refreshSecurityControls();
-      setResourceAdminMessage(
-        "Заявка изменения политики отправлена согласующему.",
-      );
+      setResourceAdminMessage("Заявка изменения политики отправлена согласующему.");
     } catch (requestError: unknown) {
       setResourceAdminError(
         requestError instanceof Error
@@ -3340,10 +2983,7 @@ function App() {
   if (requiresLoginChoice && !selectedLoginChoice) {
     return (
       <main className="login-choice-shell">
-        <section
-          className="login-choice-panel"
-          aria-labelledby="login-choice-title"
-        >
+        <section className="login-choice-panel" aria-labelledby="login-choice-title">
           <div className="login-choice-brand" aria-hidden="true">
             PM
           </div>
@@ -3355,10 +2995,7 @@ function App() {
           </p>
 
           {loginSelectionError && (
-            <div
-              className="message error-message login-choice-error"
-              role="alert"
-            >
+            <div className="message error-message login-choice-error" role="alert">
               <strong>Вход не выполнен</strong>
               <p>{loginSelectionError}</p>
             </div>
@@ -3393,10 +3030,7 @@ function App() {
   if (requiresLoginChoice && selectedLoginChoice && isCatalogLoading) {
     return (
       <main className="login-choice-shell">
-        <section
-          className="login-choice-panel login-verification"
-          aria-live="polite"
-        >
+        <section className="login-choice-panel login-verification" aria-live="polite">
           <div className="login-choice-brand" aria-hidden="true">
             PM
           </div>
@@ -3437,9 +3071,9 @@ function App() {
                 ? "system administrator"
                 : identity.canApproveAccess
                   ? "access approver"
-                  : identity.role === "admin"
-                    ? "privileged resource user"
-                    : "user"}
+                : identity.role === "admin"
+                  ? "privileged resource user"
+                  : "user"}
             </span>
           )}
         </div>
@@ -3467,42 +3101,12 @@ function App() {
             <a href="#ldap-users">Пользователи</a>
             <a href="#resource-catalog">Каталог ресурсов</a>
             <a href="#certificate-revocations">Сертификаты</a>
-            <a href="#hardware-token-enrollment">Аппаратные токены</a>
+            <a href="#hardware-tokens">Аппаратные токены</a>
             <a href="#security-controls">Контроли безопасности</a>
             <a href="#audit-log">Журнал аудита</a>
           </nav>
         </section>
       )}
-
-      {isApproverConsole &&
-        identity?.canApproveAccess &&
-        !identity.canManageSystem && (
-          <section
-            className="admin-navigation"
-            aria-labelledby="approver-title"
-          >
-            <div>
-              <p className="eyebrow">Консоль согласования доступа</p>
-              <h2 id="approver-title">Заявки, требующие решения</h2>
-              <p>
-                Заявки на доступ и регистрацию аппаратных токенов находятся в
-                отдельных разделах.
-              </p>
-            </div>
-            <nav aria-label="Разделы согласования">
-              <a href="#access-approvals">Доступ к ресурсам</a>
-              <a href="#hardware-token-enrollment">
-                Регистрация токенов (
-                {
-                  tokenEnrollments.filter(
-                    (request) => request.status === "PENDING_APPROVAL",
-                  ).length
-                }
-                )
-              </a>
-            </nav>
-          </section>
-        )}
 
       {((isAdminConsole && identity?.canManageSystem) ||
         (isApproverConsole &&
@@ -3674,19 +3278,18 @@ function App() {
                             </button>
                           </div>
                         )}
-                        {isApproverConsole &&
-                          approval.status === "APPROVED" && (
-                            <button
-                              type="button"
-                              className="secondary table-action"
-                              disabled={isResourceActionLoading}
-                              onClick={() =>
-                                void decideApproval(approval.id, "reject")
-                              }
-                            >
-                              Отозвать разрешение
-                            </button>
-                          )}
+                        {isApproverConsole && approval.status === "APPROVED" && (
+                          <button
+                            type="button"
+                            className="secondary table-action"
+                            disabled={isResourceActionLoading}
+                            onClick={() =>
+                              void decideApproval(approval.id, "reject")
+                            }
+                          >
+                            Отозвать разрешение
+                          </button>
+                        )}
                         {!isApproverConsole ||
                         ["REJECTED", "CONSUMED", "EXPIRED"].includes(
                           approval.status,
@@ -3715,431 +3318,22 @@ function App() {
         </section>
       )}
 
-      {((isAdminConsole && identity?.canManageSystem) ||
-        (isApproverConsole &&
-          identity?.canApproveAccess &&
-          !identity.canManageSystem)) && (
-        <section className="admin-panel" id="hardware-token-enrollment">
-          <div className="audit-heading">
-            <div>
-              <p className="eyebrow">Аппаратная аутентификация</p>
-              <h2>Регистрация и привязка токенов</h2>
-              <p className="section-explanation">
-                Закрытый ключ создаётся внутри аппаратного токена. В PAM
-                поступают только запрос сертификата и подтверждение владения
-                закрытым ключом.
-              </p>
-            </div>
-            <button
-              type="button"
-              className="secondary"
-              disabled={isTokenEnrollmentLoading}
-              onClick={() => void refreshTokenEnrollment()}
-            >
-              Обновить
-            </button>
-          </div>
-
-          {tokenEnrollmentError && (
-            <div className="message error-message">{tokenEnrollmentError}</div>
-          )}
-          {tokenEnrollmentMessage && (
-            <div className="message success-message">
-              {tokenEnrollmentMessage}
-            </div>
-          )}
-
-          {isAdminConsole && (
-            <>
-              <div className="token-enrollment-forms">
-                <form
-                  className="token-enrollment-card"
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    void createTokenEnrollment();
-                  }}
-                >
-                  <h3>Новая заявка</h3>
-                  <label>
-                    Пользователь
-                    <select
-                      required
-                      value={tokenEnrollmentUsername}
-                      onChange={(event) =>
-                        setTokenEnrollmentUsername(event.target.value)
-                      }
-                    >
-                      <option value="">
-                        {userAdminError
-                          ? "Не удалось загрузить пользователей — нажмите «Обновить»"
-                          : adminUsers.length === 0
-                            ? "Пользователи не найдены"
-                            : "Выберите пользователя"}
-                      </option>
-                      {adminUsers.map((user) => (
-                        <option key={user.username} value={user.username}>
-                          {user.username} — {user.displayName}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label>
-                    Операция
-                    <select
-                      value={tokenEnrollmentOperation}
-                      onChange={(event) =>
-                        setTokenEnrollmentOperation(
-                          event.target.value as "NEW" | "REENROLL" | "REPLACE",
-                        )
-                      }
-                    >
-                      <option value="NEW">Новый токен</option>
-                      <option value="REENROLL">Повторная регистрация</option>
-                      <option value="REPLACE">Замена токена</option>
-                    </select>
-                  </label>
-                  <label>
-                    Срок сертификата, дней
-                    <input
-                      type="number"
-                      min={1}
-                      max={825}
-                      value={tokenEnrollmentValidityDays}
-                      onChange={(event) =>
-                        setTokenEnrollmentValidityDays(
-                          Number(event.target.value),
-                        )
-                      }
-                    />
-                  </label>
-                  <button
-                    type="submit"
-                    disabled={
-                      isTokenEnrollmentLoading || !tokenEnrollmentUsername
-                    }
-                  >
-                    Отправить на согласование
-                  </button>
-                </form>
-
-                <form
-                  className="token-enrollment-card"
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    void registerEnrollmentStation();
-                  }}
-                >
-                  <h3>Доверенная станция регистрации</h3>
-                  <label>
-                    Название рабочего места
-                    <input
-                      required
-                      minLength={3}
-                      value={newStationName}
-                      onChange={(event) =>
-                        setNewStationName(event.target.value)
-                      }
-                      placeholder="Рабочее место admin1"
-                    />
-                  </label>
-                  <label>
-                    Серийный номер сертификата станции
-                    <input
-                      required
-                      value={newStationCertificateSerial}
-                      onChange={(event) =>
-                        setNewStationCertificateSerial(event.target.value)
-                      }
-                      placeholder="Без пробелов или с двоеточиями"
-                    />
-                  </label>
-                  <button
-                    type="submit"
-                    disabled={
-                      isTokenEnrollmentLoading ||
-                      !newStationName ||
-                      !newStationCertificateSerial
-                    }
-                  >
-                    Зарегистрировать станцию
-                  </button>
-                </form>
-              </div>
-
-              <h3>Доверенные станции</h3>
-              <div className="audit-table-wrap">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Название</th>
-                      <th>Серийный номер сертификата</th>
-                      <th>Статус</th>
-                      <th>Создал</th>
-                      <th>Действие</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {enrollmentStations.map((station) => (
-                      <tr key={station.id}>
-                        <td>{station.name}</td>
-                        <td>
-                          <code>{station.certificateSerial}</code>
-                        </td>
-                        <td>{station.active ? "Активна" : "Отключена"}</td>
-                        <td>{station.createdBy}</td>
-                        <td>
-                          {station.active ? (
-                            <button
-                              type="button"
-                              className="secondary table-action"
-                              disabled={isTokenEnrollmentLoading}
-                              onClick={() =>
-                                void disableEnrollmentStation(station.id)
-                              }
-                            >
-                              Отключить
-                            </button>
-                          ) : (
-                            "—"
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                    {enrollmentStations.length === 0 && (
-                      <tr>
-                        <td colSpan={5}>Станции ещё не зарегистрированы.</td>
-                      </tr>
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </>
-          )}
-
-          <h3>Заявки регистрации</h3>
-          <div className="audit-table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Создана</th>
-                  <th>Пользователь</th>
-                  <th>Операция</th>
-                  <th>Статус</th>
-                  <th>Согласующий</th>
-                  <th>Станция / действие</th>
-                </tr>
-              </thead>
-              <tbody>
-                {tokenEnrollments.map((request) => (
-                  <tr key={request.id}>
-                    <td>
-                      {new Date(request.requestedAt).toLocaleString("ru-RU")}
-                    </td>
-                    <td>{request.username}</td>
-                    <td>{request.operation}</td>
-                    <td>
-                      <span
-                        className={`approval-status approval-status-${request.status.toLowerCase()}`}
-                      >
-                        {TOKEN_ENROLLMENT_STATUS_LABELS[request.status]}
-                      </span>
-                      {request.failureMessage && (
-                        <small>{request.failureMessage}</small>
-                      )}
-                    </td>
-                    <td>{request.decidedBy ?? "—"}</td>
-                    <td>
-                      {isApproverConsole &&
-                      request.status === "PENDING_APPROVAL" ? (
-                        <div className="table-action-group">
-                          <button
-                            type="button"
-                            className="table-action"
-                            disabled={isTokenEnrollmentLoading}
-                            onClick={() =>
-                              void decideTokenEnrollment(request.id, "approve")
-                            }
-                          >
-                            Одобрить
-                          </button>
-                          <button
-                            type="button"
-                            className="secondary table-action"
-                            disabled={isTokenEnrollmentLoading}
-                            onClick={() =>
-                              void decideTokenEnrollment(request.id, "reject")
-                            }
-                          >
-                            Отклонить
-                          </button>
-                        </div>
-                      ) : isAdminConsole &&
-                        [
-                          "PENDING_APPROVAL",
-                          "APPROVED",
-                          "READY_FOR_ENROLLMENT",
-                        ].includes(request.status) ? (
-                        <div className="table-action-group">
-                          {request.status === "APPROVED" && (
-                            <form
-                              className="station-authorization-form"
-                              onSubmit={(event: FormEvent<HTMLFormElement>) => {
-                                event.preventDefault();
-                                const stationId = new FormData(
-                                  event.currentTarget,
-                                ).get("stationId");
-                                if (
-                                  typeof stationId === "string" &&
-                                  stationId
-                                ) {
-                                  void authorizeEnrollmentStation(
-                                    request.id,
-                                    stationId,
-                                  );
-                                }
-                              }}
-                            >
-                              <select name="stationId" required defaultValue="">
-                                <option value="">Выберите станцию</option>
-                                {enrollmentStations
-                                  .filter((station) => station.active)
-                                  .map((station) => (
-                                    <option key={station.id} value={station.id}>
-                                      {station.name}
-                                    </option>
-                                  ))}
-                              </select>
-                              <button
-                                type="submit"
-                                className="table-action"
-                                disabled={isTokenEnrollmentLoading}
-                              >
-                                Начать регистрацию
-                              </button>
-                            </form>
-                          )}
-                          {request.status === "READY_FOR_ENROLLMENT" && (
-                            <span>{request.station?.name}</span>
-                          )}
-                          <button
-                            type="button"
-                            className="secondary table-action"
-                            disabled={isTokenEnrollmentLoading}
-                            onClick={() =>
-                              void cancelTokenEnrollment(request.id)
-                            }
-                          >
-                            Отменить
-                          </button>
-                        </div>
-                      ) : (
-                        (request.station?.name ?? "—")
-                      )}
-                    </td>
-                  </tr>
-                ))}
-                {tokenEnrollments.length === 0 && (
-                  <tr>
-                    <td colSpan={6}>Заявок регистрации пока нет.</td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-
-          {isAdminConsole && (
-            <>
-              <h3>Зарегистрированные аппаратные токены</h3>
-              <div className="audit-table-wrap">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Пользователь</th>
-                      <th>Устройство</th>
-                      <th>Сертификат</th>
-                      <th>Статус</th>
-                      <th>Действие</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {hardwareTokens.map((token) => (
-                      <tr key={token.id}>
-                        <td>{token.ownerUsername}</td>
-                        <td>
-                          {token.manufacturer} {token.model}
-                        </td>
-                        <td>
-                          <code>{token.certificateSerial}</code>
-                        </td>
-                        <td>{token.status}</td>
-                        <td>
-                          <div className="table-action-group">
-                            {["ACTIVE", "FIRST_USE_PENDING"].includes(
-                              token.status,
-                            ) && (
-                              <button
-                                type="button"
-                                className="secondary table-action"
-                                disabled={isTokenEnrollmentLoading}
-                                onClick={() =>
-                                  void changeHardwareTokenStatus(
-                                    token.id,
-                                    "suspend",
-                                  )
-                                }
-                              >
-                                Приостановить
-                              </button>
-                            )}
-                            {token.status === "SUSPENDED" && (
-                              <button
-                                type="button"
-                                className="secondary table-action"
-                                disabled={isTokenEnrollmentLoading}
-                                onClick={() =>
-                                  void changeHardwareTokenStatus(
-                                    token.id,
-                                    "restore",
-                                  )
-                                }
-                              >
-                                Восстановить
-                              </button>
-                            )}
-                            {token.status !== "REVOKED" &&
-                              token.status !== "REPLACED" && (
-                                <button
-                                  type="button"
-                                  className="danger table-action"
-                                  disabled={isTokenEnrollmentLoading}
-                                  onClick={() =>
-                                    void changeHardwareTokenStatus(
-                                      token.id,
-                                      "revoke",
-                                    )
-                                  }
-                                >
-                                  Отозвать
-                                </button>
-                              )}
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
-                    {hardwareTokens.length === 0 && (
-                      <tr>
-                        <td colSpan={5}>
-                          Аппаратные токены ещё не зарегистрированы.
-                        </td>
-                      </tr>
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </>
-          )}
-        </section>
+      {isAdminConsole && identity?.canManageSystem && (
+        <TokenEnrollmentPanels
+          apiUrl={API_URL}
+          mode="admin"
+          users={adminUsers.map((user) => ({
+            username: user.username,
+            displayName: user.displayName,
+          }))}
+        />
       )}
+
+      {isApproverConsole &&
+        identity?.canApproveAccess &&
+        !identity.canManageSystem && (
+          <TokenEnrollmentPanels apiUrl={API_URL} mode="approver" />
+        )}
 
       {isManagementConsole && identity && resourcePolicyChanges.length > 0 && (
         <section className="admin-panel" id="resource-policy-changes">
@@ -4164,9 +3358,7 @@ function App() {
               <tbody>
                 {resourcePolicyChanges.map((change) => (
                   <tr key={change.id}>
-                    <td>
-                      <code>{change.resourceCode}</code>
-                    </td>
+                    <td><code>{change.resourceCode}</code></td>
                     <td>
                       {change.requestedApprovalRequired
                         ? "Включить согласование"
@@ -4182,9 +3374,7 @@ function App() {
                             type="button"
                             className="table-action"
                             disabled={isResourceActionLoading}
-                            onClick={() =>
-                              void decidePolicyChange(change.id, "approve")
-                            }
+                            onClick={() => void decidePolicyChange(change.id, "approve")}
                           >
                             Одобрить
                           </button>
@@ -4192,16 +3382,12 @@ function App() {
                             type="button"
                             className="secondary table-action"
                             disabled={isResourceActionLoading}
-                            onClick={() =>
-                              void decidePolicyChange(change.id, "reject")
-                            }
+                            onClick={() => void decidePolicyChange(change.id, "reject")}
                           >
                             Отклонить
                           </button>
                         </div>
-                      ) : (
-                        "—"
-                      )}
+                      ) : "—"}
                     </td>
                   </tr>
                 ))}
@@ -4243,16 +3429,7 @@ function App() {
           <h3>Открытые оповещения</h3>
           <div className="audit-table-wrapper">
             <table>
-              <thead>
-                <tr>
-                  <th>Время</th>
-                  <th>Событие</th>
-                  <th>Пользователь</th>
-                  <th>Объект</th>
-                  <th>Статус</th>
-                  <th>Действие</th>
-                </tr>
-              </thead>
+              <thead><tr><th>Время</th><th>Событие</th><th>Пользователь</th><th>Объект</th><th>Статус</th><th>Действие</th></tr></thead>
               <tbody>
                 {securityAlerts.map((alert) => (
                   <tr key={alert.id}>
@@ -4263,93 +3440,45 @@ function App() {
                     <td>{alert.status}</td>
                     <td>
                       {alert.status === "OPEN" ? (
-                        <button
-                          type="button"
-                          className="secondary table-action"
-                          onClick={() => void acknowledgeAlert(alert.id)}
-                        >
+                        <button type="button" className="secondary table-action" onClick={() => void acknowledgeAlert(alert.id)}>
                           Подтвердить просмотр
                         </button>
-                      ) : (
-                        "—"
-                      )}
+                      ) : "—"}
                     </td>
                   </tr>
                 ))}
-                {securityAlerts.length === 0 && (
-                  <tr>
-                    <td colSpan={6}>Оповещений нет.</td>
-                  </tr>
-                )}
+                {securityAlerts.length === 0 && <tr><td colSpan={6}>Оповещений нет.</td></tr>}
               </tbody>
             </table>
           </div>
 
-          {accessReviews
-            .filter((campaign) => campaign.status === "OPEN")
-            .map((campaign) => (
-              <div key={campaign.id}>
-                <h3>
-                  Текущая ревизия до{" "}
-                  {new Date(campaign.dueAt).toLocaleDateString("ru-RU")}
-                </h3>
-                <div className="audit-table-wrapper">
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>Пользователь</th>
-                        <th>Ресурс</th>
-                        <th>Решение</th>
-                        <th>Действие</th>
+          {accessReviews.filter((campaign) => campaign.status === "OPEN").map((campaign) => (
+            <div key={campaign.id}>
+              <h3>Текущая ревизия до {new Date(campaign.dueAt).toLocaleDateString("ru-RU")}</h3>
+              <div className="audit-table-wrapper">
+                <table>
+                  <thead><tr><th>Пользователь</th><th>Ресурс</th><th>Решение</th><th>Действие</th></tr></thead>
+                  <tbody>
+                    {campaign.items.map((item) => (
+                      <tr key={item.id}>
+                        <td>{item.username}</td>
+                        <td><code>{item.resourceCode}</code></td>
+                        <td>{item.decision}</td>
+                        <td>
+                          {item.decision === "PENDING" ? (
+                            <div className="table-action-group">
+                              <button type="button" className="table-action" onClick={() => void decideAccessReview(item.id, "CONFIRMED")}>Подтвердить</button>
+                              <button type="button" className="danger table-action" onClick={() => void decideAccessReview(item.id, "REVOKE_REQUIRED")}>Отозвать доступ</button>
+                            </div>
+                          ) : "—"}
+                        </td>
                       </tr>
-                    </thead>
-                    <tbody>
-                      {campaign.items.map((item) => (
-                        <tr key={item.id}>
-                          <td>{item.username}</td>
-                          <td>
-                            <code>{item.resourceCode}</code>
-                          </td>
-                          <td>{item.decision}</td>
-                          <td>
-                            {item.decision === "PENDING" ? (
-                              <div className="table-action-group">
-                                <button
-                                  type="button"
-                                  className="table-action"
-                                  onClick={() =>
-                                    void decideAccessReview(
-                                      item.id,
-                                      "CONFIRMED",
-                                    )
-                                  }
-                                >
-                                  Подтвердить
-                                </button>
-                                <button
-                                  type="button"
-                                  className="danger table-action"
-                                  onClick={() =>
-                                    void decideAccessReview(
-                                      item.id,
-                                      "REVOKE_REQUIRED",
-                                    )
-                                  }
-                                >
-                                  Отозвать доступ
-                                </button>
-                              </div>
-                            ) : (
-                              "—"
-                            )}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                    ))}
+                  </tbody>
+                </table>
               </div>
-            ))}
+            </div>
+          ))}
         </section>
       )}
 
@@ -4396,219 +3525,219 @@ function App() {
         !isCatalogLoading &&
         !identity?.canManageSystem &&
         !identity?.canApproveAccess && (
-          <div
-            className={`content-grid ${hasRequestedAccess ? "" : "result-hidden"}`}
-          >
-            <section className="panel">
-              <div className="panel-heading">
-                <div>
-                  <p className="eyebrow">Новый запрос</p>
-                  <h2>Выберите ресурс</h2>
-                </div>
-                <span className="step">01</span>
+        <div
+          className={`content-grid ${hasRequestedAccess ? "" : "result-hidden"}`}
+        >
+          <section className="panel">
+            <div className="panel-heading">
+              <div>
+                <p className="eyebrow">Новый запрос</p>
+                <h2>Выберите ресурс</h2>
               </div>
+              <span className="step">01</span>
+            </div>
 
-              {catalogError && (
-                <div className="message error-message">
-                  <strong>Каталог недоступен</strong>
-                  <p>{catalogError}</p>
+            {catalogError && (
+              <div className="message error-message">
+                <strong>Каталог недоступен</strong>
+                <p>{catalogError}</p>
+              </div>
+            )}
+
+            <form onSubmit={requestAccess}>
+              <label>
+                Ресурс
+                <select
+                  value={resource}
+                  onChange={(event) => changeResource(event.target.value)}
+                  required
+                  disabled={isCatalogLoading || resources.length === 0}
+                >
+                  {resources.length === 0 && (
+                    <option value="">
+                      {isCatalogLoading
+                        ? "Загрузка каталога…"
+                        : "Нет доступных ресурсов"}
+                    </option>
+                  )}
+                  {resources.map((item) => (
+                    <option key={item.code} value={item.code}>
+                      {item.name}
+                      {item.approvalRequired ? " — по заявке" : ""}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              {selectedResource && !selectedResource.approvalRequired && (
+                <p className="resource-access-mode">
+                  Для этого ресурса согласование выключено. После проверки
+                  политик система сразу попытается создать доступ.
+                </p>
+              )}
+
+              {selectedResource?.approvalRequired && (
+                <div className="approval-request-box">
+                  <div>
+                    <strong>Для ресурса требуется согласование</strong>
+                    <p>
+                      Заявку составляет {identity?.displayName ?? "сотрудник"}
+                      {identity?.username ? ` (${identity.username})` : ""}.
+                      После отправки она появится в консоли системного
+                      администратора.
+                    </p>
+                  </div>
+                  <label>
+                    Обоснование заявки
+                    <textarea
+                      value={accessJustification}
+                      onChange={(event) =>
+                        setAccessJustification(event.target.value)
+                      }
+                      maxLength={1000}
+                      placeholder="Например: диагностика отчётов по рабочей задаче № 125"
+                      required
+                      disabled={hasOpenApprovalForSelectedResource}
+                    />
+                  </label>
                 </div>
               )}
 
-              <form onSubmit={requestAccess}>
-                <label>
-                  Ресурс
-                  <select
-                    value={resource}
-                    onChange={(event) => changeResource(event.target.value)}
-                    required
-                    disabled={isCatalogLoading || resources.length === 0}
-                  >
-                    {resources.length === 0 && (
-                      <option value="">
-                        {isCatalogLoading
-                          ? "Загрузка каталога…"
-                          : "Нет доступных ресурсов"}
-                      </option>
-                    )}
-                    {resources.map((item) => (
-                      <option key={item.code} value={item.code}>
-                        {item.name}
-                        {item.approvalRequired ? " — по заявке" : ""}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+              <button
+                type="submit"
+                disabled={
+                  isLoading ||
+                  isCatalogLoading ||
+                  !resource ||
+                  hasOpenApprovalForSelectedResource
+                }
+              >
+                {isLoading
+                  ? "Обрабатываем запрос…"
+                  : hasOpenApprovalForSelectedResource
+                    ? "Заявка уже отправлена"
+                    : selectedResource?.approvalRequired
+                      ? "Отправить заявку"
+                      : "Получить доступ"}
+              </button>
+            </form>
+          </section>
 
-                {selectedResource && !selectedResource.approvalRequired && (
-                  <p className="resource-access-mode">
-                    Для этого ресурса согласование выключено. После проверки
-                    политик система сразу попытается создать доступ.
-                  </p>
-                )}
-
-                {selectedResource?.approvalRequired && (
-                  <div className="approval-request-box">
-                    <div>
-                      <strong>Для ресурса требуется согласование</strong>
-                      <p>
-                        Заявку составляет {identity?.displayName ?? "сотрудник"}
-                        {identity?.username ? ` (${identity.username})` : ""}.
-                        После отправки она появится в консоли системного
-                        администратора.
-                      </p>
-                    </div>
-                    <label>
-                      Обоснование заявки
-                      <textarea
-                        value={accessJustification}
-                        onChange={(event) =>
-                          setAccessJustification(event.target.value)
-                        }
-                        maxLength={1000}
-                        placeholder="Например: диагностика отчётов по рабочей задаче № 125"
-                        required
-                        disabled={hasOpenApprovalForSelectedResource}
-                      />
-                    </label>
-                  </div>
-                )}
-
-                <button
-                  type="submit"
-                  disabled={
-                    isLoading ||
-                    isCatalogLoading ||
-                    !resource ||
-                    hasOpenApprovalForSelectedResource
-                  }
-                >
-                  {isLoading
-                    ? "Обрабатываем запрос…"
-                    : hasOpenApprovalForSelectedResource
-                      ? "Заявка уже отправлена"
-                      : selectedResource?.approvalRequired
-                        ? "Отправить заявку"
-                        : "Получить доступ"}
-                </button>
-              </form>
-            </section>
-
-            {hasRequestedAccess && (
-              <section className="panel result-panel" aria-live="polite">
-                <div className="panel-heading">
-                  <div>
-                    <p className="eyebrow">Результат</p>
-                    <h2>Решение системы</h2>
-                  </div>
-                  <span className="step">02</span>
+          {hasRequestedAccess && (
+            <section className="panel result-panel" aria-live="polite">
+              <div className="panel-heading">
+                <div>
+                  <p className="eyebrow">Результат</p>
+                  <h2>Решение системы</h2>
                 </div>
+                <span className="step">02</span>
+              </div>
 
-                {isLoading && !result && !error && !sessionNotice && (
-                  <div className="empty-state">
-                    <p>Обработка запроса…</p>
-                  </div>
-                )}
+              {isLoading && !result && !error && !sessionNotice && (
+                <div className="empty-state">
+                  <p>Обработка запроса…</p>
+                </div>
+              )}
 
-                {!result && !error && sessionNotice && (
+              {!result && !error && sessionNotice && (
+                <div className="message success-message">
+                  <strong>Сессия завершена</strong>
+                  <p>{sessionNotice}</p>
+                </div>
+              )}
+
+              {error && (
+                <div className="message error-message">
+                  <strong>Доступ не получен</strong>
+                  <p>{error}</p>
+                </div>
+              )}
+
+              {result && (
+                <div className="session-card">
                   <div className="message success-message">
-                    <strong>Сессия завершена</strong>
-                    <p>{sessionNotice}</p>
+                    <strong>Сессия доступа готова</strong>
+                    <p>
+                      {result.session.expiresAt === null
+                        ? "Сессия действует без ограничения времени."
+                        : `До завершения сессии: ${sessionSecondsRemaining} сек.`}
+                    </p>
                   </div>
-                )}
-
-                {error && (
-                  <div className="message error-message">
-                    <strong>Доступ не получен</strong>
-                    <p>{error}</p>
-                  </div>
-                )}
-
-                {result && (
-                  <div className="session-card">
-                    <div className="message success-message">
-                      <strong>Сессия доступа готова</strong>
-                      <p>
-                        {result.session.expiresAt === null
-                          ? "Сессия действует без ограничения времени."
-                          : `До завершения сессии: ${sessionSecondsRemaining} сек.`}
-                      </p>
+                  {sessionActionError && (
+                    <div className="message error-message">
+                      <strong>Не удалось завершить сессию</strong>
+                      <p>{sessionActionError}</p>
                     </div>
-                    {sessionActionError && (
-                      <div className="message error-message">
-                        <strong>Не удалось завершить сессию</strong>
-                        <p>{sessionActionError}</p>
-                      </div>
-                    )}
-                    <div className="session-actions">
-                      <button type="button" onClick={openResource}>
-                        Открыть ресурс
-                      </button>
-                      <button
-                        className="secondary"
-                        type="button"
-                        onClick={() => void closeSession()}
-                      >
-                        Завершить сессию
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                {pendingApproval && !result && (
-                  <div className="session-card">
-                    <div
-                      className={`message ${pendingApproval.status === "REJECTED" || pendingApproval.status === "EXPIRED" ? "error-message" : "success-message"}`}
+                  )}
+                  <div className="session-actions">
+                    <button type="button" onClick={openResource}>
+                      Открыть ресурс
+                    </button>
+                    <button
+                      className="secondary"
+                      type="button"
+                      onClick={() => void closeSession()}
                     >
-                      <strong>
-                        {pendingApproval.status === "PENDING"
-                          ? "Заявка ожидает согласования"
-                          : pendingApproval.status === "APPROVED"
-                            ? "Заявка одобрена"
-                            : pendingApproval.status === "REJECTED"
-                              ? "Заявка отклонена"
-                              : "Срок согласования истёк"}
-                      </strong>
-                      <p>{pendingApproval.justification}</p>
-                      {pendingApproval.status === "APPROVED" && (
-                        <p>
-                          Разрешение выдано. Для создания сессии нажмите
-                          «Получить доступ» до окончания срока согласования.
-                        </p>
-                      )}
-                    </div>
-                    <div className="session-actions">
-                      {pendingApproval.status === "APPROVED" ? (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            void performAccessRequest(pendingApproval.id)
-                          }
-                        >
-                          Получить доступ
-                        </button>
-                      ) : pendingApproval.status === "PENDING" ? (
-                        <button
-                          type="button"
-                          className="secondary"
-                          onClick={() => void refreshPendingApproval()}
-                        >
-                          Проверить решение
-                        </button>
-                      ) : null}
-                    </div>
+                      Завершить сессию
+                    </button>
                   </div>
-                )}
+                </div>
+              )}
 
-                {correlationId && (
-                  <p className="correlation">
-                    Correlation ID <code>{correlationId}</code>
-                  </p>
-                )}
-              </section>
-            )}
-          </div>
-        )}
+              {pendingApproval && !result && (
+                <div className="session-card">
+                  <div
+                    className={`message ${pendingApproval.status === "REJECTED" || pendingApproval.status === "EXPIRED" ? "error-message" : "success-message"}`}
+                  >
+                    <strong>
+                      {pendingApproval.status === "PENDING"
+                        ? "Заявка ожидает согласования"
+                        : pendingApproval.status === "APPROVED"
+                          ? "Заявка одобрена"
+                          : pendingApproval.status === "REJECTED"
+                            ? "Заявка отклонена"
+                            : "Срок согласования истёк"}
+                    </strong>
+                    <p>{pendingApproval.justification}</p>
+                    {pendingApproval.status === "APPROVED" && (
+                      <p>
+                        Разрешение выдано. Для создания сессии нажмите
+                        «Получить доступ» до окончания срока согласования.
+                      </p>
+                    )}
+                  </div>
+                  <div className="session-actions">
+                    {pendingApproval.status === "APPROVED" ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void performAccessRequest(pendingApproval.id)
+                        }
+                      >
+                        Получить доступ
+                      </button>
+                    ) : pendingApproval.status === "PENDING" ? (
+                      <button
+                        type="button"
+                        className="secondary"
+                        onClick={() => void refreshPendingApproval()}
+                      >
+                        Проверить решение
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+              )}
+
+              {correlationId && (
+                <p className="correlation">
+                  Correlation ID <code>{correlationId}</code>
+                </p>
+              )}
+            </section>
+          )}
+        </div>
+      )}
 
       {isAdminConsole && identity?.canManageSystem && (
         <section className="admin-panel" id="ldap-users">
@@ -5138,8 +4267,7 @@ function App() {
                               ? "result-SUCCESS"
                               : rotation?.status === "FAILED" ||
                                   rotation?.status === "RECOVERY_REQUIRED" ||
-                                  rotation?.status ===
-                                    "MANUAL_RECOVERY_REQUIRED"
+                                  rotation?.status === "MANUAL_RECOVERY_REQUIRED"
                                 ? "result-DENY"
                                 : ""
                           }`}
@@ -5190,16 +4318,13 @@ function App() {
                               : "Сменить пароль"}
                           </button>
                           {(rotation?.status === "RECOVERY_REQUIRED" ||
-                            rotation?.status ===
-                              "MANUAL_RECOVERY_REQUIRED") && (
+                            rotation?.status === "MANUAL_RECOVERY_REQUIRED") && (
                             <button
                               data-testid={`recover-${item.code}`}
                               className="secondary table-action"
                               type="button"
                               disabled={Boolean(rotatingResourceCode)}
-                              onClick={() =>
-                                void retryRotationRecovery(rotation)
-                              }
+                              onClick={() => void retryRotationRecovery(rotation)}
                             >
                               {rotatingResourceCode === item.code
                                 ? "Восстановление…"
@@ -5320,10 +4445,7 @@ function App() {
                 Тип ресурса
                 <input
                   type="text"
-                  value={targetAnalysisLabel.replace(
-                    "Определено автоматически: ",
-                    "",
-                  )}
+                  value={targetAnalysisLabel.replace("Определено автоматически: ", "")}
                   placeholder="Определяется автоматически по URL"
                   readOnly
                 />
@@ -5415,9 +4537,7 @@ function App() {
 
               {newResourceConnectorType === "postgres_broker" && (
                 <label className="resource-modal-checkbox resource-setting-row resource-modal-wide-field">
-                  <span>
-                    Создавать индивидуальную учётную запись на время сессии
-                  </span>
+                  <span>Создавать индивидуальную учётную запись на время сессии</span>
                   <input
                     type="checkbox"
                     checked={newResourceDynamicAccounts}

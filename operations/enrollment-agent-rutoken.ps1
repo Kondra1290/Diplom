@@ -2,17 +2,48 @@
 param(
   [string]$ApiUrl = 'https://localhost:3000',
   [string]$StationCertificateSubject = 'CN=pam-enrollment-station-01',
+  [ValidateSet('LocalMachine', 'CurrentUser')]
+  [string]$StationCertificateStore = 'LocalMachine',
   [string]$ProviderName = 'Aktiv ruToken CSP v1.0',
-  [string]$Manufacturer = 'Aktiv',
-  [string]$Model = 'Rutoken Lite',
   [Parameter(Mandatory=$true)]
   [ValidatePattern('^[A-Za-z0-9._:-]{3,128}$')]
   [string]$DeviceSerial
 )
 
+$minimumPowerShellMajorVersion = 7
+if ($PSVersionTable.PSVersion.Major -lt $minimumPowerShellMajorVersion) {
+  $modernPowerShell = Get-Command pwsh.exe -ErrorAction SilentlyContinue
+  if ($null -eq $modernPowerShell) {
+    throw 'Enrollment Agent requires PowerShell 7 or newer. Install PowerShell 7 and run the same command again; Windows PowerShell 5.1 cannot create a PKCS#10 request with the existing Rutoken CSP key safely.'
+  }
+
+  $relayArguments = @(
+    '-NoLogo',
+    '-NoProfile',
+    '-ExecutionPolicy', 'Bypass',
+    '-File', $PSCommandPath,
+    '-ApiUrl', $ApiUrl,
+    '-StationCertificateSubject', $StationCertificateSubject,
+    '-StationCertificateStore', $StationCertificateStore,
+    '-ProviderName', $ProviderName,
+    '-DeviceSerial', $DeviceSerial
+  )
+  & $modernPowerShell.Source @relayArguments
+  if ($LASTEXITCODE -ne 0) {
+    throw "PowerShell 7 Enrollment Agent failed with exit code $LASTEXITCODE."
+  }
+  return
+}
+
 $ErrorActionPreference = 'Stop'
 $temporaryDirectory = Join-Path $env:TEMP "pam-token-enrollment-$([guid]::NewGuid())"
 New-Item -ItemType Directory -Path $temporaryDirectory -Force | Out-Null
+$hardwareKey = $null
+$containerName = $null
+$installedThumbprint = $null
+$registrationCompleted = $false
+$adapterManufacturer = 'Aktiv'
+$adapterModel = 'Rutoken Lite'
 
 function Invoke-StationApi {
   param(
@@ -45,26 +76,14 @@ function Invoke-StationApi {
   }
 }
 
-function Get-ProviderContainers {
-  $lines = @(& certutil.exe -user -csp $ProviderName -key 2>&1)
-  if ($LASTEXITCODE -ne 0) { throw "Cannot enumerate containers for $ProviderName." }
-  $result = [Collections.Generic.List[string]]::new()
-  for ($index = 0; $index -lt ($lines.Count - 1); $index++) {
-    $match = [regex]::Match([string]$lines[$index], '^\s{2}(\S.*?)(?:\s+\[.*\])?\s*$')
-    if ($match.Success -and [string]$lines[$index + 1] -match '^\s{2}RSA\s*$') {
-      $result.Add($match.Groups[1].Value.Trim())
-    }
-  }
-  return @($result | Select-Object -Unique)
-}
-
 try {
-  $script:stationCertificate = Get-ChildItem Cert:\CurrentUser\My |
+  $stationStorePath = "Cert:\$StationCertificateStore\My"
+  $script:stationCertificate = Get-ChildItem $stationStorePath |
     Where-Object { $_.Subject -eq $StationCertificateSubject -and $_.HasPrivateKey -and $_.NotAfter -gt (Get-Date) } |
     Sort-Object NotAfter -Descending |
     Select-Object -First 1
   if ($null -eq $script:stationCertificate) {
-    throw "Active Enrollment Station certificate '$StationCertificateSubject' was not found in Cert:\CurrentUser\My."
+    throw "Active Enrollment Station certificate '$StationCertificateSubject' was not found in $stationStorePath."
   }
   $providerList = (& certutil.exe -csplist 2>&1 | Out-String)
   if ($LASTEXITCODE -ne 0 -or $providerList -notmatch [regex]::Escape($ProviderName)) {
@@ -82,15 +101,11 @@ try {
   if ($rutokenControlCenter.Count -gt 0) {
     throw 'Close Rutoken Control Center before enrollment. It can hold the token and prevent the CSP from creating a key container.'
   }
-  $infPath = Join-Path $temporaryDirectory 'token.inf'
-  $csrPath = Join-Path $temporaryDirectory 'token.csr'
   $certificatePath = Join-Path $temporaryDirectory 'token-cert.pem'
   $chainDirectory = Join-Path $temporaryDirectory 'chain'
   New-Item -ItemType Directory -Path $chainDirectory -Force | Out-Null
-  # certreq can ask some legacy CSPs to generate an anonymous temporary
-  # container and then lose that container before PKCS#10 is built
-  # (STATUS_NOT_FOUND). Create the non-exportable hardware key explicitly and
-  # tell certreq to use this exact container instead.
+  # Create the key and PKCS#10 request through the same CSP object. This avoids
+  # certreq reopening a legacy CSP container and failing with STATUS_NOT_FOUND.
   $containerName = "pam-$($job.username)-$([guid]::NewGuid().ToString('N'))"
   $cspParameters = [Security.Cryptography.CspParameters]::new(
     1,
@@ -99,58 +114,51 @@ try {
   )
   $cspParameters.KeyNumber = [int][Security.Cryptography.KeyNumber]::Exchange
   $cspParameters.Flags = [Security.Cryptography.CspProviderFlags]::UseNonExportableKey
-  $hardwareKey = $null
-  try {
-    $hardwareKey = [Security.Cryptography.RSACryptoServiceProvider]::new(
-      2048,
-      $cspParameters
+  $hardwareKey = [Security.Cryptography.RSACryptoServiceProvider]::new(
+    2048,
+    $cspParameters
+  )
+  $hardwareKey.PersistKeyInCsp = $true
+  if (
+    $hardwareKey.CspKeyContainerInfo.ProviderName -ne $ProviderName -or
+    $hardwareKey.CspKeyContainerInfo.KeyContainerName -ne $containerName -or
+    -not (
+      $hardwareKey.CspKeyContainerInfo.HardwareDevice -or
+      $hardwareKey.CspKeyContainerInfo.Removable
     )
-    $hardwareKey.PersistKeyInCsp = $true
-    if (
-      $hardwareKey.CspKeyContainerInfo.ProviderName -ne $ProviderName -or
-      $hardwareKey.CspKeyContainerInfo.KeyContainerName -ne $containerName -or
-      -not (
-        $hardwareKey.CspKeyContainerInfo.HardwareDevice -or
-        $hardwareKey.CspKeyContainerInfo.Removable
-      )
-    ) {
-      throw 'The generated key is not backed by the selected Rutoken CSP.'
-    }
-  } finally {
-    if ($null -ne $hardwareKey) { $hardwareKey.Dispose() }
+  ) {
+    throw 'The generated key is not backed by the selected Rutoken CSP.'
   }
-  $inf = @"
-[Version]
-Signature="`$Windows NT`$"
 
-[NewRequest]
-Subject = "CN=$($job.username)"
-HashAlgorithm = sha256
-KeySpec = 1
-KeyUsage = 0xa0
-MachineKeySet = FALSE
-ProviderName = "$ProviderName"
-ProviderType = 1
-KeyContainer = "$containerName"
-RequestType = PKCS10
-SMIME = FALSE
-UseExistingKeySet = TRUE
-FriendlyName = "$($job.username) PAM hardware token"
-
-[EnhancedKeyUsageExtension]
-OID=1.3.6.1.5.5.7.3.2
-"@
-  [IO.File]::WriteAllText($infPath, $inf, [Text.UTF8Encoding]::new($false))
-  & certreq.exe -user -new $infPath $csrPath
-  $certreqExitCode = $LASTEXITCODE
-  if ($certreqExitCode -ne 0) {
-    & certutil.exe -user -csp $ProviderName -delkey $containerName | Out-Null
-    throw 'Rutoken CSR creation failed. The explicitly created hardware container was removed. No software-key fallback was used.'
-  }
-  $csrPem = Get-Content -LiteralPath $csrPath -Raw
+  $certificateRequest = [Security.Cryptography.X509Certificates.CertificateRequest]::new(
+    "CN=$($job.username)",
+    $hardwareKey,
+    [Security.Cryptography.HashAlgorithmName]::SHA256,
+    [Security.Cryptography.RSASignaturePadding]::Pkcs1
+  )
+  $certificateRequest.CertificateExtensions.Add(
+    [Security.Cryptography.X509Certificates.X509KeyUsageExtension]::new(
+      [Security.Cryptography.X509Certificates.X509KeyUsageFlags]::DigitalSignature,
+      $true
+    )
+  )
+  $enhancedKeyUsages = [Security.Cryptography.OidCollection]::new()
+  [void]$enhancedKeyUsages.Add([Security.Cryptography.Oid]::new('1.3.6.1.5.5.7.3.2'))
+  $certificateRequest.CertificateExtensions.Add(
+    [Security.Cryptography.X509Certificates.X509EnhancedKeyUsageExtension]::new(
+      $enhancedKeyUsages,
+      $false
+    )
+  )
+  $csrBytes = $certificateRequest.CreateSigningRequest()
+  $csrBody = [Convert]::ToBase64String(
+    $csrBytes,
+    [Base64FormattingOptions]::InsertLineBreaks
+  )
+  $csrPem = "-----BEGIN CERTIFICATE REQUEST-----`r`n$csrBody`r`n-----END CERTIFICATE REQUEST-----`r`n"
   $issued = Invoke-StationApi -Method POST -Path "/enrollment-station/jobs/$($job.id)/csr" -Body @{
-    manufacturer = $Manufacturer
-    model = $Model
+    manufacturer = $adapterManufacturer
+    model = $adapterModel
     deviceSerial = $DeviceSerial.Trim()
     providerName = $ProviderName
     containerId = $containerName
@@ -182,10 +190,28 @@ OID=1.3.6.1.5.5.7.3.2
       }
     }
   }
-  & certreq.exe -user -accept $certificatePath
-  if ($LASTEXITCODE -ne 0) { throw 'Windows failed to install the issued certificate into the Rutoken container.' }
-  $publicCertificate = [Security.Cryptography.X509Certificates.X509Certificate2]::new($certificatePath)
-  $installed = Get-ChildItem Cert:\CurrentUser\My | Where-Object Thumbprint -eq $publicCertificate.Thumbprint | Select-Object -First 1
+  $publicCertificate = [Security.Cryptography.X509Certificates.X509Certificate2]::CreateFromPem(
+    [string]$issued.certificate
+  )
+  $boundCertificate = [Security.Cryptography.X509Certificates.RSACertificateExtensions]::CopyWithPrivateKey(
+    $publicCertificate,
+    $hardwareKey
+  )
+  $boundCertificate.FriendlyName = "$($job.username) PAM hardware token"
+  $store = [Security.Cryptography.X509Certificates.X509Store]::new(
+    [Security.Cryptography.X509Certificates.StoreName]::My,
+    [Security.Cryptography.X509Certificates.StoreLocation]::CurrentUser
+  )
+  try {
+    $store.Open([Security.Cryptography.X509Certificates.OpenFlags]::ReadWrite)
+    $store.Add($boundCertificate)
+  } finally {
+    $store.Close()
+  }
+  $installedThumbprint = $boundCertificate.Thumbprint
+  $boundCertificate.Dispose()
+  $publicCertificate.Dispose()
+  $installed = Get-ChildItem Cert:\CurrentUser\My | Where-Object Thumbprint -eq $installedThumbprint | Select-Object -First 1
   if ($null -eq $installed -or -not $installed.HasPrivateKey) {
     throw 'Issued certificate is not bound to the Rutoken private key.'
   }
@@ -206,10 +232,31 @@ OID=1.3.6.1.5.5.7.3.2
     challenge = [string]$issued.challenge
     signature = [Convert]::ToBase64String($signature)
   }
+  $registrationCompleted = $true
   Write-Output "Token registration completed with state: $($completed.status)"
   Write-Output 'The token is FIRST_USE_PENDING until its owner completes the first mTLS login.'
   Write-Output 'No PIN or private key was sent to the backend or written to the project.'
 } finally {
+  if ($null -ne $hardwareKey) {
+    $hardwareKey.Dispose()
+  }
+  if (-not $registrationCompleted -and $null -ne $installedThumbprint) {
+    $failedCertificate = Get-ChildItem Cert:\CurrentUser\My |
+      Where-Object Thumbprint -eq $installedThumbprint |
+      Select-Object -First 1
+    if ($null -ne $failedCertificate) {
+      $failedStore = [Security.Cryptography.X509Certificates.X509Store]::new('My', 'CurrentUser')
+      try {
+        $failedStore.Open([Security.Cryptography.X509Certificates.OpenFlags]::ReadWrite)
+        $failedStore.Remove($failedCertificate)
+      } finally {
+        $failedStore.Close()
+      }
+    }
+  }
+  if (-not $registrationCompleted -and -not [string]::IsNullOrWhiteSpace($containerName)) {
+    & certutil.exe -user -csp $ProviderName -delkey $containerName 2>$null | Out-Null
+  }
   if (Test-Path -LiteralPath $temporaryDirectory) {
     Remove-Item -LiteralPath $temporaryDirectory -Recurse -Force
   }

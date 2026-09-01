@@ -31,6 +31,9 @@ if (normalizedPath === '/') {
   const loginUrl = new URL(
     import.meta.env.VITE_API_URL ?? 'https://localhost:3000',
   )
+  if (loginUrl.hostname === 'localhost') {
+    loginUrl.hostname = '127.0.0.1'
+  }
   loginUrl.pathname = '/ldap/login'
   loginUrl.search = ''
   loginUrl.hash = ''

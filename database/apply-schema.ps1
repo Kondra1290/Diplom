@@ -20,6 +20,38 @@ if (-not (Test-Path -LiteralPath $psqlPath)) {
 
 $previousPgPassword = $env:PGPASSWORD
 
+function Get-SqlMigrationChecksums {
+  param(
+    [Parameter(Mandatory)]
+    [string]$Path
+  )
+
+  $rawChecksum = (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
+  $content = [System.IO.File]::ReadAllText($Path)
+  $normalizedContent = $content -replace "`r`n|`r", "`n"
+  $utf8WithoutBom = New-Object System.Text.UTF8Encoding($false)
+  $sha256 = [System.Security.Cryptography.SHA256]::Create()
+
+  try {
+    $lfChecksum = [System.BitConverter]::ToString(
+      $sha256.ComputeHash($utf8WithoutBom.GetBytes($normalizedContent))
+    ).Replace('-', '').ToLowerInvariant()
+
+    $sha256.Initialize()
+    $crlfContent = $normalizedContent -replace "`n", "`r`n"
+    $crlfChecksum = [System.BitConverter]::ToString(
+      $sha256.ComputeHash($utf8WithoutBom.GetBytes($crlfContent))
+    ).Replace('-', '').ToLowerInvariant()
+  } finally {
+    $sha256.Dispose()
+  }
+
+  return [pscustomobject]@{
+    Canonical = $lfChecksum
+    Compatible = @($rawChecksum, $lfChecksum, $crlfChecksum) | Select-Object -Unique
+  }
+}
+
 Get-Content -LiteralPath $resolvedEnvironmentPath | ForEach-Object {
   if ($_ -match '^\s*([^#=\s]+)\s*=\s*(.*)\s*$') {
     $name = $matches[1]
@@ -80,7 +112,8 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
       throw "Unsafe migration version derived from file name: $version"
     }
 
-    $checksum = (Get-FileHash -LiteralPath $migrationFile.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+    $checksumInfo = Get-SqlMigrationChecksums -Path $migrationFile.FullName
+    $checksum = $checksumInfo.Canonical
     $existingChecksumOutput = @(
       & $psqlPath `
         @connectionArguments `
@@ -103,7 +136,7 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
     if ($existingChecksum) {
       $existingChecksum = $existingChecksum.Trim().ToLowerInvariant()
 
-      if ($existingChecksum -ne $checksum) {
+      if ($existingChecksum -notin $checksumInfo.Compatible) {
         throw "Migration checksum mismatch for $version. Create a new numbered migration instead of editing an applied file."
       }
 

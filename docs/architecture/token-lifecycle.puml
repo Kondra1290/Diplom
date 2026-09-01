@@ -1,43 +1,45 @@
 @startuml
-title Жизненный цикл заявки и аппаратного токена
+title Жизненный цикл токена и сертификата
 
 skinparam shadowing false
 skinparam defaultFontName Arial
 
 [*] --> PENDING_APPROVAL : admin1 создал заявку
-PENDING_APPROVAL --> APPROVED : approver одобрил
-PENDING_APPROVAL --> REJECTED : approver отклонил
-PENDING_APPROVAL --> EXPIRED : истёк срок
-APPROVED --> READY_FOR_ENROLLMENT : admin1 назначил станцию
-APPROVED --> EXPIRED : истёк срок
-READY_FOR_ENROLLMENT --> APPROVED : истекли 10 минут станции
-READY_FOR_ENROLLMENT --> CSR_RECEIVED : CSR принят
-CSR_RECEIVED --> CERTIFICATE_ISSUED : Vault Intermediate CA подписал
-CERTIFICATE_ISSUED --> FIRST_USE_PENDING : proof-of-possession проверен
-CERTIFICATE_ISSUED --> FAILED : подпись не подтверждена
+PENDING_APPROVAL --> APPROVED : approver1 одобрил
+PENDING_APPROVAL --> REJECTED : approver1 отклонил
+APPROVED --> READY_FOR_ENROLLMENT : admin1 назначил станцию\nна 10 минут
+READY_FOR_ENROLLMENT --> CSR_RECEIVED : станция передала CSR
+CSR_RECEIVED --> CERTIFICATE_ISSUED : CA подписал CSR
+CERTIFICATE_ISSUED --> FIRST_USE_PENDING : challenge подписан токеном
 FIRST_USE_PENDING --> ACTIVE : первый mTLS-вход владельца
 
-state "Реестр физического токена" as Token {
-  [*] --> TOKEN_FIRST_USE_PENDING
-  TOKEN_FIRST_USE_PENDING --> TOKEN_ACTIVE : первый вход
-  TOKEN_FIRST_USE_PENDING --> SUSPENDED
-  TOKEN_ACTIVE --> SUSPENDED
-  SUSPENDED --> TOKEN_ACTIVE : восстановить
-  TOKEN_FIRST_USE_PENDING --> REVOKED
-  TOKEN_ACTIVE --> REVOKED
-  SUSPENDED --> REVOKED
-  TOKEN_FIRST_USE_PENDING --> REPLACED : новый ключ выпущен
-  TOKEN_ACTIVE --> REPLACED : новый ключ выпущен
-  SUSPENDED --> REPLACED : новый ключ выпущен
-}
+PENDING_APPROVAL --> EXPIRED : истёк срок заявки
+PENDING_APPROVAL --> CANCELLED : заявка отменена
+APPROVED --> CANCELLED : заявка отменена
+READY_FOR_ENROLLMENT --> APPROVED : истекли 10 минут;\nможно назначить станцию повторно
+READY_FOR_ENROLLMENT --> FAILED : несовместимое устройство
+CSR_RECEIVED --> FAILED : ошибка выпуска
+CERTIFICATE_ISSUED --> FAILED : proof-of-possession не пройден
+
+ACTIVE --> SUSPENDED : отпуск, расследование, потеря
+SUSPENDED --> ACTIVE : причина приостановки устранена
+ACTIVE --> REENROLLMENT_PENDING : плановая замена сертификата
+SUSPENDED --> REENROLLMENT_PENDING : восстановление/замена
+REENROLLMENT_PENDING --> ACTIVE : новый ключ проверен,\nстарый сертификат отозван
+REENROLLMENT_PENDING --> SUSPENDED : откат до отзыва старого
+
+ACTIVE --> REVOKED : компрометация или передача
+SUSPENDED --> REVOKED : потеря подтверждена
+REVOKED --> [*]
 
 note right of REVOKED
   Необратимо для сертификата.
-  Активные сессии закрываются.
+  Повторное использование токена
+  требует очистки и новых ключей.
 end note
 
-note right of SUSPENDED
-  Обратимая временная блокировка.
-  Активные сессии закрываются.
+note left of SUSPENDED
+  Обратимый запрет PAM.
+  Все активные сессии закрываются.
 end note
 @enduml

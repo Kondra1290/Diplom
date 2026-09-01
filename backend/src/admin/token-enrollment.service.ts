@@ -44,6 +44,17 @@ interface AdministrationContext {
   ipAddress?: string;
 }
 
+const SUPPORTED_TOKEN_ADAPTERS = new Map([
+  [
+    'aktiv rutoken csp v1.0',
+    {
+      manufacturer: 'aktiv',
+      model: 'rutoken lite',
+      assuranceLevel: 'REMOVABLE_KEY_CONTAINER',
+    } as const,
+  ],
+]);
+
 export interface TokenEnrollmentSummary {
   id: string;
   username: string;
@@ -418,27 +429,32 @@ export class TokenEnrollmentService {
     ) {
       throw new BadRequestException('CSR должен быть PEM-запросом PKCS#10');
     }
-    const allowedProviders = (
-      process.env.ENROLLMENT_ALLOWED_PROVIDER_NAMES ?? 'Aktiv ruToken CSP v1.0'
-    )
-      .split(';')
-      .map((value) => value.trim().toLowerCase())
-      .filter(Boolean);
-    if (!allowedProviders.includes(input.providerName.trim().toLowerCase())) {
+    const allowedProviders = new Set(
+      (
+        process.env.ENROLLMENT_ALLOWED_PROVIDER_NAMES ??
+        'Aktiv ruToken CSP v1.0'
+      )
+        .split(';')
+        .map((value) => value.trim().toLowerCase())
+        .filter(Boolean),
+    );
+    const normalizedProvider = input.providerName.trim().toLowerCase();
+    const adapter = SUPPORTED_TOKEN_ADAPTERS.get(normalizedProvider);
+    if (!allowedProviders.has(normalizedProvider) || !adapter) {
       throw new BadRequestException(
         'Криптопровайдер не входит в разрешённый список Enrollment Agent',
       );
     }
-    if (input.assuranceLevel === 'UNKNOWN') {
+    if (
+      input.manufacturer.trim().toLowerCase() !== adapter.manufacturer ||
+      input.model.trim().toLowerCase() !== adapter.model ||
+      input.assuranceLevel !== adapter.assuranceLevel
+    ) {
       throw new BadRequestException(
-        'Не удалось подтвердить защищённое размещение закрытого ключа',
+        'Метаданные устройства не соответствуют выбранному адаптеру Enrollment Agent',
       );
     }
-    if (
-      input.providerName.trim().toLowerCase() ===
-        'aktiv rutoken csp v1.0'.toLowerCase() &&
-      !input.deviceSerial?.trim()
-    ) {
+    if (!input.deviceSerial?.trim()) {
       throw new BadRequestException(
         'Для адаптера Рутокен требуется серийный номер физического устройства',
       );

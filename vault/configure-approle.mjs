@@ -150,9 +150,7 @@ function configureAppRole(rootToken) {
     "token_type=service",
     "token_ttl=15m",
     "token_max_ttl=0",
-    "token_explicit_max_ttl=0",
     "token_period=15m",
-    "token_num_uses=0",
     "token_no_default_policy=true",
     "secret_id_ttl=10m",
     "secret_id_num_uses=1",
@@ -265,8 +263,7 @@ revokeSecretIds(bootstrap.root_token, credentials.previousSecretIdAccessors);
 process.stdout.write(
   [
     "Vault AppRole password-manager-backend configured.",
-    "Narrowly scoped periodic service token period: 15 minutes.",
-    "The backend renews it in memory; the token and SecretID are never persisted.",
+    "Renewable periodic service-token period: 15 minutes.",
     "SecretID is no longer stored in backend/.env. project.ps1 issues a single-use 5-minute wrapping token for every backend start.",
     "Previous AppRole SecretIDs revoked.",
     `Audit checkpoint public key exported: ${auditPublicKeyPath}`,

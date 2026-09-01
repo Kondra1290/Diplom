@@ -58,8 +58,7 @@ export class SubmitTokenCsrDto {
   model!: string;
 
   @IsOptional()
-  @IsString()
-  @MaxLength(256)
+  @Matches(/^[A-Za-z0-9._:-]{3,128}$/)
   deviceSerial?: string;
 
   @IsString()

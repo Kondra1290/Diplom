@@ -5,7 +5,6 @@ import { HttpService } from '@nestjs/axios';
 import {
   Injectable,
   OnModuleDestroy,
-  OnModuleInit,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -31,8 +30,9 @@ interface VaultWriteResponse {
 
 interface CachedToken {
   value: string;
-  expiresAt: number;
   renewable: boolean;
+  renewAt: number;
+  expiresAt: number;
 }
 
 export interface VersionedCredentialSecret {
@@ -42,7 +42,7 @@ export interface VersionedCredentialSecret {
 
 /** Uses a dedicated AppRole that can only read and update managed credentials. */
 @Injectable()
-export class VaultRotationService implements OnModuleInit, OnModuleDestroy {
+export class VaultRotationService implements OnModuleDestroy {
   private readonly vaultAddress: string;
   private readonly roleId?: string;
   private secretId?: string;
@@ -50,7 +50,6 @@ export class VaultRotationService implements OnModuleInit, OnModuleDestroy {
   private readonly httpsAgent?: Agent;
   private cachedToken?: CachedToken;
   private renewalInFlight?: Promise<string>;
-  private renewalTimer?: NodeJS.Timeout;
 
   constructor(
     private readonly httpService: HttpService,
@@ -59,16 +58,11 @@ export class VaultRotationService implements OnModuleInit, OnModuleDestroy {
     this.vaultAddress = configService
       .getOrThrow<string>('VAULT_ADDR')
       .replace(/\/+$/, '');
-    this.roleId =
-      process.env.VAULT_ROTATION_ROLE_ID ??
-      configService.get<string>('VAULT_ROTATION_ROLE_ID');
+    this.roleId = configService.get<string>('VAULT_ROTATION_ROLE_ID');
     this.secretId = configService.get<string>('VAULT_ROTATION_SECRET_ID');
-    this.wrappedSecretId =
-      process.env.VAULT_ROTATION_WRAPPED_SECRET_ID ??
-      configService.get<string>('VAULT_ROTATION_WRAPPED_SECRET_ID');
-    // Do not leave the one-time wrapping token in the process environment
-    // after the rotation service has captured it.
-    delete process.env.VAULT_ROTATION_WRAPPED_SECRET_ID;
+    this.wrappedSecretId = configService.get<string>(
+      'VAULT_ROTATION_WRAPPED_SECRET_ID',
+    );
 
     if (this.vaultAddress.startsWith('https://')) {
       const caPath = configService.getOrThrow<string>('VAULT_CA_PATH');
@@ -86,25 +80,10 @@ export class VaultRotationService implements OnModuleInit, OnModuleDestroy {
   }
 
   isConfigured(): boolean {
-    return Boolean(
-      this.roleId &&
-        (this.cachedToken?.value || this.secretId || this.wrappedSecretId),
-    );
-  }
-
-  async onModuleInit(): Promise<void> {
-    if (this.isConfigured()) {
-      // Rotation can remain idle for hours, while its wrapping token is valid
-      // for only minutes. Exchange it for the renewable periodic token now.
-      await this.getToken();
-    }
+    return Boolean(this.roleId && (this.secretId || this.wrappedSecretId));
   }
 
   onModuleDestroy(): void {
-    if (this.renewalTimer) {
-      clearTimeout(this.renewalTimer);
-      this.renewalTimer = undefined;
-    }
     if (this.cachedToken) {
       this.cachedToken.value = '';
       this.cachedToken = undefined;
@@ -194,12 +173,8 @@ export class VaultRotationService implements OnModuleInit, OnModuleDestroy {
 
       if (this.getHttpStatus(error) === 403) {
         try {
-          return await this.request<T>(
-            method,
-            url,
-            body,
-            await this.renewToken(),
-          );
+          const token = await this.refreshRejectedToken();
+          return await this.request<T>(method, url, body, token);
         } catch (retryError: unknown) {
           if (allowNotFound && this.getHttpStatus(retryError) === 404) {
             return {} as AxiosResponse<T>;
@@ -241,13 +216,19 @@ export class VaultRotationService implements OnModuleInit, OnModuleDestroy {
 
   private async getToken(): Promise<string> {
     if (this.cachedToken) {
-      const remaining = this.cachedToken.expiresAt - Date.now();
-      if (remaining > 30_000) {
+      if (Date.now() < this.cachedToken.renewAt) {
         return this.cachedToken.value;
       }
-      if (this.cachedToken.renewable && remaining > 0) {
-        return this.renewToken();
+
+      if (this.cachedToken.renewable) {
+        return this.renewToken(this.cachedToken.value);
       }
+
+      if (Date.now() < this.cachedToken.expiresAt) {
+        return this.cachedToken.value;
+      }
+
+      this.clearCachedToken();
     }
 
     const secretId = await this.getSecretId();
@@ -266,80 +247,84 @@ export class VaultRotationService implements OnModuleInit, OnModuleDestroy {
       !token ||
       !Number.isFinite(leaseDuration) ||
       leaseDuration <= 0 ||
-      renewable !== true
+      typeof renewable !== 'boolean'
     ) {
       throw new ServiceUnavailableException(
         'Vault rotation AppRole login failed',
       );
     }
 
-    this.storeRenewableToken(token, leaseDuration);
-    this.secretId = undefined;
+    this.cacheToken(token, leaseDuration, renewable);
 
     return token;
   }
 
-  private async renewToken(): Promise<string> {
+  private async renewToken(token: string): Promise<string> {
     if (this.renewalInFlight) return this.renewalInFlight;
-    const cached = this.cachedToken;
-    if (!cached || !cached.renewable || Date.now() >= cached.expiresAt) {
-      throw new ServiceUnavailableException(
-        'Vault rotation token expired before renewal',
-      );
-    }
-    const renewal = firstValueFrom(
-      this.httpService.post<VaultLoginResponse>(
-        `${this.vaultAddress}/v1/auth/token/renew-self`,
-        {},
-        {
-          headers: { 'X-Vault-Token': cached.value },
-          httpsAgent: this.httpsAgent,
-        },
-      ),
-    )
-      .then((response) => {
-        const token = response.data.auth?.client_token || cached.value;
-        const leaseDuration = response.data.auth?.lease_duration;
-        if (
-          !Number.isFinite(leaseDuration) ||
-          leaseDuration <= 0 ||
-          response.data.auth?.renewable !== true
-        ) {
-          throw new Error('Vault returned an invalid rotation-token renewal');
-        }
-        this.storeRenewableToken(token, leaseDuration);
-        return token;
-      })
-      .finally(() => {
-        if (this.renewalInFlight === renewal) this.renewalInFlight = undefined;
-      });
+    const renewal = this.performTokenRenewal(token).finally(() => {
+      if (this.renewalInFlight === renewal) this.renewalInFlight = undefined;
+    });
     this.renewalInFlight = renewal;
     return renewal;
   }
 
-  private storeRenewableToken(token: string, leaseDuration: number): void {
-    const lifetime = leaseDuration * 1000;
-    this.cachedToken = {
-      value: token,
-      expiresAt: Date.now() + lifetime,
-      renewable: true,
-    };
-    this.scheduleRenewal(Math.max(1_000, Math.floor(lifetime / 2)));
+  private async performTokenRenewal(token: string): Promise<string> {
+    const response = await firstValueFrom(
+      this.httpService.post<VaultLoginResponse>(
+        `${this.vaultAddress}/v1/auth/token/renew-self`,
+        {},
+        {
+          headers: { 'X-Vault-Token': token },
+          httpsAgent: this.httpsAgent,
+        },
+      ),
+    );
+    const renewedToken = response.data.auth?.client_token;
+    const leaseDuration = response.data.auth?.lease_duration;
+    const renewable = response.data.auth?.renewable;
+    if (
+      !renewedToken ||
+      !Number.isFinite(leaseDuration) ||
+      leaseDuration <= 0 ||
+      renewable !== true
+    ) {
+      throw new ServiceUnavailableException(
+        'Vault rotation service-token renewal failed',
+      );
+    }
+    this.cacheToken(renewedToken, leaseDuration, true);
+    return renewedToken;
   }
 
-  private scheduleRenewal(delayMilliseconds: number): void {
-    if (this.renewalTimer) clearTimeout(this.renewalTimer);
-    this.renewalTimer = setTimeout(() => {
-      void this.renewToken().catch(() => {
-        const remaining = (this.cachedToken?.expiresAt ?? 0) - Date.now();
-        if (remaining > 1_000) {
-          this.scheduleRenewal(
-            Math.max(1_000, Math.min(10_000, Math.floor(remaining / 2))),
-          );
-        }
-      });
-    }, delayMilliseconds);
-    this.renewalTimer.unref?.();
+  private async refreshRejectedToken(): Promise<string> {
+    if (this.cachedToken?.renewable) {
+      return this.renewToken(this.cachedToken.value);
+    }
+    this.clearCachedToken();
+    return this.getToken();
+  }
+
+  private cacheToken(
+    token: string,
+    leaseDurationSeconds: number,
+    renewable: boolean,
+  ): void {
+    const now = Date.now();
+    const lifetime = leaseDurationSeconds * 1000;
+    const renewalLead = Math.min(60_000, lifetime / 3);
+    this.cachedToken = {
+      value: token,
+      renewable,
+      renewAt: now + lifetime - renewalLead,
+      expiresAt: now + lifetime,
+    };
+  }
+
+  private clearCachedToken(): void {
+    if (this.cachedToken) {
+      this.cachedToken.value = '';
+      this.cachedToken = undefined;
+    }
   }
 
   private async getSecretId(): Promise<string> {

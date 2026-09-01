@@ -5,13 +5,12 @@ skinparam shadowing false
 skinparam componentStyle rectangle
 skinparam defaultFontName Arial
 
-actor "Системный администратор" as Admin
-actor "Согласующий" as Approver
+actor "Системный администратор admin1" as Admin
+actor "Согласующий approver1" as Approver
 actor "Сотрудник" as User
 
-node "Доверенное рабочее место выдачи" as Workstation {
+node "Рабочее место admin1 и Enrollment Station" as Workstation {
   component "Консоль управления\nв браузере" as AdminUI
-  component "Неэкспортируемый\nсертификат станции" as StationCert
   component "Enrollment Agent" as Agent
   component "Адаптер провайдера\nCSP / KSP / PKCS#11" as Adapter
   device "USB-токен\nзакрытый ключ" as Token
@@ -27,14 +26,13 @@ cloud "Lightweight PAM" as PAM {
 component "Центр сертификации\nVault Intermediate CA" as CA
 
 Admin --> AdminUI : создаёт заявку
-Approver --> Backend : mTLS, одобряет/отклоняет
 AdminUI --> Backend : mTLS + запрос enrollment
+Approver --> Backend : mTLS + одобрить/отклонить
 Backend --> LDAP : проверка пользователя и роли
 Backend --> OPA : проверка полномочий
 Backend --> DB : заявка и аудит
-AdminUI --> Backend : назначает доверенную станцию на 10 минут
-Agent --> StationCert : mTLS-аутентификация станции
-Agent --> Backend : CSR, подпись challenge
+AdminUI --> Backend : назначить станцию\nи начать регистрацию
+Agent --> Backend : mTLS станции, CSR,\nподпись challenge
 Agent --> Adapter : стандартный интерфейс
 Adapter --> Token : создание ключа, подпись
 Backend --> CA : подписать CSR
@@ -52,5 +50,11 @@ end note
 note bottom of DB
   Только публичные идентификаторы,
   состояния и аудит
+end note
+
+note bottom of Agent
+  Ручного одноразового кода нет.
+  Backend выдаёт станции внутреннее
+  разрешение на 10 минут.
 end note
 @enduml

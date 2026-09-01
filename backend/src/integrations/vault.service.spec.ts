@@ -132,51 +132,17 @@ describe('VaultService', () => {
     }
   });
 
-  it('consumes the wrapped SecretID during module initialization', async () => {
-    delete configuration.VAULT_SECRET_ID;
-    configuration.VAULT_WRAPPED_SECRET_ID = 'startup-wrapping-token';
-    httpService.post
-      .mockReturnValueOnce(
-        of({ data: { data: { secret_id: 'startup-secret-id' } } }),
-      )
-      .mockReturnValueOnce(of(loginResponse('startup-periodic-token')));
-
-    try {
-      const service = createService();
-      await service.onModuleInit();
-
-      expect(httpService.post).toHaveBeenCalledTimes(2);
-      expect(httpService.post).toHaveBeenNthCalledWith(
-        1,
-        'https://localhost:8300/v1/sys/wrapping/unwrap',
-        {},
-        expect.objectContaining({
-          headers: { 'X-Vault-Token': 'startup-wrapping-token' },
-        }),
-      );
-      expect(httpService.post).toHaveBeenNthCalledWith(
-        2,
-        'https://localhost:8300/v1/auth/approle/login',
-        { role_id: 'role-id', secret_id: 'startup-secret-id' },
-        expect.any(Object),
-      );
-    } finally {
-      configuration.VAULT_SECRET_ID = 'secret-id';
-      delete configuration.VAULT_WRAPPED_SECRET_ID;
-    }
-  });
-
-  it('renews the cached periodic token when it approaches expiry', async () => {
+  it('renews the service token when it approaches expiry', async () => {
     const now = jest.spyOn(Date, 'now');
     now.mockReturnValue(1_000);
     httpService.post
       .mockReturnValueOnce(of(loginResponse('token-1', 60)))
-      .mockReturnValueOnce(of(loginResponse('token-2', 60)));
+      .mockReturnValueOnce(of(loginResponse('token-1', 60)));
     httpService.get.mockReturnValue(of(secretResponse()));
     const service = createService();
 
     await service.readSecret<CredentialSecret>();
-    now.mockReturnValue(32_000);
+    now.mockReturnValue(42_000);
     await service.readSecret<CredentialSecret>();
 
     expect(httpService.post).toHaveBeenCalledTimes(2);
@@ -192,16 +158,16 @@ describe('VaultService', () => {
       expect.any(String),
       expect.objectContaining({
         headers: {
-          'X-Vault-Token': 'token-2',
+          'X-Vault-Token': 'token-1',
         },
       }),
     );
   });
 
-  it('renews once when Vault rejects a cached token', async () => {
+  it('renews once when Vault rejects a cached service token', async () => {
     httpService.post
       .mockReturnValueOnce(of(loginResponse('token-1')))
-      .mockReturnValueOnce(of(loginResponse('token-2')));
+      .mockReturnValueOnce(of(loginResponse('token-1')));
     httpService.get
       .mockReturnValueOnce(
         throwError(() => ({
@@ -230,7 +196,7 @@ describe('VaultService', () => {
       expect.any(String),
       expect.objectContaining({
         headers: {
-          'X-Vault-Token': 'token-2',
+          'X-Vault-Token': 'token-1',
         },
       }),
     );

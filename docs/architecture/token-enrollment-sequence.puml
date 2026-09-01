@@ -5,7 +5,7 @@ skinparam shadowing false
 skinparam defaultFontName Arial
 
 actor "Администратор admin1" as Admin
-actor "Согласующий approver" as Approver
+actor "Согласующий approver1" as Approver
 participant "Консоль управления" as UI
 participant "PAM Backend" as Backend
 database "OpenLDAP" as LDAP
@@ -23,18 +23,19 @@ Backend -> LDAP : проверить пользователя и полномо�
 LDAP --> Backend : uid, группы
 Backend -> DB : PENDING_APPROVAL + аудит
 Approver -> Backend : одобрить заявку (mTLS)
-Backend -> DB : APPROVED + аудит
-Admin -> UI : выбрать доверенную Enrollment Station
-UI -> Backend : авторизовать станцию на 10 минут
-Backend -> DB : READY_FOR_ENROLLMENT
+Backend -> DB : APPROVED + решение
+Admin -> UI : выбрать доверенную станцию
+UI -> Backend : «Начать регистрацию»
+Backend -> DB : READY_FOR_ENROLLMENT\nразрешение станции на 10 минут
 
 Admin -> Agent : вставить токен и запустить enrollment
+Agent -> Backend : mTLS сертификат станции
+Backend --> Agent : назначенная заявка
 Agent -> Provider : обнаружить устройство и возможности
 Provider -> Token : создать неэкспортируемый ключ
 Token --> Provider : открытый ключ
 Provider --> Agent : CSR
-Agent -> Backend : mTLS станции, получить назначенную заявку
-Agent -> Backend : передать CSR
+Agent -> Backend : передать CSR и метаданные адаптера
 Backend -> DB : CSR_RECEIVED
 Backend -> CA : подписать CSR
 CA --> Backend : клиентский сертификат
@@ -54,8 +55,8 @@ alt подпись и привязка корректны
   Backend --> UI : токен готов к передаче
   Admin -> User : передать токен с транспортным PIN
   User -> Token : задать постоянный PIN
-  User -> Backend : первый mTLS-вход сертификатом токена
-  Backend -> DB : ACTIVE + аудит активации
+  User -> Backend : первый mTLS-вход
+  Backend -> DB : ACTIVE + аудит первого входа
 else ошибка или несовместимый токен
   Backend -> DB : FAILED + причина без секретов
   Backend --> UI : безопасный отказ
@@ -64,5 +65,10 @@ end
 note over Agent,Token
   PIN вводится только локально.
   Закрытый ключ не передаётся в PAM.
+end note
+
+note over UI,Agent
+  Консоль и Agent находятся на одном ПК.
+  Ручной одноразовый код не используется.
 end note
 @enduml

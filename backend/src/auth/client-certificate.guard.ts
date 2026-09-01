@@ -33,7 +33,6 @@ export function extractClientCertificateIdentity(
     ?.slice('URI:urn:pam:user:'.length)
     .trim();
   if (uriIdentity) return uriIdentity;
-
   const commonName = certificate.subject?.CN;
   return (Array.isArray(commonName) ? commonName[0] : commonName)?.trim();
 }

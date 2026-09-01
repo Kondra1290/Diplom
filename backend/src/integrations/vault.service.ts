@@ -6,7 +6,6 @@ import {
   Injectable,
   Logger,
   OnModuleDestroy,
-  OnModuleInit,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -36,8 +35,9 @@ interface VaultAppRoleLoginResponse {
 
 interface CachedVaultToken {
   value: string;
-  expiresAt: number;
   renewable: boolean;
+  renewAt: number;
+  expiresAt: number;
 }
 
 interface VaultTransitSignResponse {
@@ -71,7 +71,7 @@ export interface CredentialSecret {
 }
 
 @Injectable()
-export class VaultService implements OnModuleInit, OnModuleDestroy {
+export class VaultService implements OnModuleDestroy {
   private readonly logger = new Logger(VaultService.name);
 
   private readonly vaultAddress: string;
@@ -84,7 +84,6 @@ export class VaultService implements OnModuleInit, OnModuleDestroy {
   private cachedToken?: CachedVaultToken;
   private loginInFlight?: Promise<string>;
   private renewalInFlight?: Promise<string>;
-  private renewalTimer?: NodeJS.Timeout;
 
   constructor(
     private readonly httpService: HttpService,
@@ -94,16 +93,11 @@ export class VaultService implements OnModuleInit, OnModuleDestroy {
       .getOrThrow<string>('VAULT_ADDR')
       .replace(/\/+$/, '');
 
-    this.roleId =
-      process.env.VAULT_ROLE_ID ??
-      this.configService.getOrThrow<string>('VAULT_ROLE_ID');
+    this.roleId = this.configService.getOrThrow<string>('VAULT_ROLE_ID');
     this.secretId = this.configService.get<string>('VAULT_SECRET_ID');
-    this.wrappedSecretId =
-      process.env.VAULT_WRAPPED_SECRET_ID ??
-      this.configService.get<string>('VAULT_WRAPPED_SECRET_ID');
-    // The startup credential is single use. Remove the shared process-level
-    // reference immediately after this service takes ownership of it.
-    delete process.env.VAULT_WRAPPED_SECRET_ID;
+    this.wrappedSecretId = this.configService.get<string>(
+      'VAULT_WRAPPED_SECRET_ID',
+    );
     if (!this.secretId && !this.wrappedSecretId) {
       throw new Error(
         'VAULT_WRAPPED_SECRET_ID is required (legacy VAULT_SECRET_ID is accepted only for migration)',
@@ -132,18 +126,7 @@ export class VaultService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  async onModuleInit(): Promise<void> {
-    // The wrapping token is deliberately short lived and single use. Consume
-    // it while Nest is starting so the backend never depends on a credential
-    // that can expire before the first business request reaches Vault.
-    await this.getToken();
-  }
-
   onModuleDestroy(): void {
-    if (this.renewalTimer) {
-      clearTimeout(this.renewalTimer);
-      this.renewalTimer = undefined;
-    }
     if (this.cachedToken) {
       this.cachedToken.value = '';
       this.cachedToken = undefined;
@@ -174,7 +157,7 @@ export class VaultService implements OnModuleInit, OnModuleDestroy {
           throw error;
         }
 
-        const refreshedToken = await this.refreshRejectedToken();
+        const refreshedToken = await this.refreshRejectedToken(token);
 
         return await this.readSecretWithToken<T>(url, refreshedToken);
       }
@@ -237,7 +220,7 @@ export class VaultService implements OnModuleInit, OnModuleDestroy {
         return await request(token);
       } catch (error: unknown) {
         if (this.getHttpStatus(error) !== 403) throw error;
-        return await request(await this.refreshRejectedToken());
+        return await request(await this.refreshRejectedToken(token));
       }
     } catch (error: unknown) {
       const status = this.getHttpStatus(error);
@@ -308,7 +291,7 @@ export class VaultService implements OnModuleInit, OnModuleDestroy {
         return await request(token);
       } catch (error: unknown) {
         if (this.getHttpStatus(error) !== 403) throw error;
-        return await request(await this.refreshRejectedToken());
+        return await request(await this.refreshRejectedToken(token));
       }
     } catch (error: unknown) {
       const status = this.getHttpStatus(error);
@@ -325,13 +308,19 @@ export class VaultService implements OnModuleInit, OnModuleDestroy {
 
   private async getToken(): Promise<string> {
     if (this.cachedToken) {
-      const remaining = this.cachedToken.expiresAt - Date.now();
-      if (remaining > 30_000) {
+      if (Date.now() < this.cachedToken.renewAt) {
         return this.cachedToken.value;
       }
-      if (this.cachedToken.renewable && remaining > 0) {
-        return this.renewToken();
+
+      if (this.cachedToken.renewable) {
+        return this.renewToken(this.cachedToken.value);
       }
+
+      if (Date.now() < this.cachedToken.expiresAt) {
+        return this.cachedToken.value;
+      }
+
+      this.clearCachedToken();
     }
 
     if (this.loginInFlight) {
@@ -374,88 +363,92 @@ export class VaultService implements OnModuleInit, OnModuleDestroy {
       token.length === 0 ||
       typeof leaseDuration !== 'number' ||
       leaseDuration <= 0 ||
-      renewable !== true
+      typeof renewable !== 'boolean'
     ) {
       throw new Error('Vault AppRole login returned an invalid token');
     }
 
-    this.storeRenewableToken(token, leaseDuration);
-    this.secretId = undefined;
+    this.cacheToken(token, leaseDuration, renewable);
 
     return token;
   }
 
-  private async renewToken(): Promise<string> {
-    if (this.renewalInFlight) return this.renewalInFlight;
-    const cached = this.cachedToken;
-    if (!cached || !cached.renewable || Date.now() >= cached.expiresAt) {
-      throw new Error(
-        'Vault periodic token expired before it could be renewed',
-      );
+  private async renewToken(token: string): Promise<string> {
+    if (this.renewalInFlight) {
+      return this.renewalInFlight;
     }
 
-    const renewal = firstValueFrom(
-      this.httpService.post<VaultAppRoleLoginResponse>(
-        `${this.vaultAddress}/v1/auth/token/renew-self`,
-        {},
-        {
-          headers: { 'X-Vault-Token': cached.value },
-          httpsAgent: this.httpsAgent,
-        },
-      ),
-    )
-      .then((response) => {
-        const token = response.data.auth?.client_token || cached.value;
-        const leaseDuration = response.data.auth?.lease_duration;
-        if (
-          typeof leaseDuration !== 'number' ||
-          leaseDuration <= 0 ||
-          response.data.auth?.renewable !== true
-        ) {
-          throw new Error('Vault returned an invalid token renewal response');
-        }
-        this.storeRenewableToken(token, leaseDuration);
-        return token;
-      })
-      .finally(() => {
-        if (this.renewalInFlight === renewal) this.renewalInFlight = undefined;
-      });
-
+    const renewal = this.performTokenRenewal(token).finally(() => {
+      if (this.renewalInFlight === renewal) {
+        this.renewalInFlight = undefined;
+      }
+    });
     this.renewalInFlight = renewal;
     return renewal;
   }
 
-  private storeRenewableToken(token: string, leaseDuration: number): void {
-    const leaseMilliseconds = leaseDuration * 1000;
+  private async performTokenRenewal(token: string): Promise<string> {
+    const response = await firstValueFrom(
+      this.httpService.post<VaultAppRoleLoginResponse>(
+        `${this.vaultAddress}/v1/auth/token/renew-self`,
+        {},
+        {
+          headers: { 'X-Vault-Token': token },
+          httpsAgent: this.httpsAgent,
+        },
+      ),
+    );
+    const renewedToken = response.data.auth?.client_token;
+    const leaseDuration = response.data.auth?.lease_duration;
+    const renewable = response.data.auth?.renewable;
+
+    if (
+      typeof renewedToken !== 'string' ||
+      !renewedToken ||
+      typeof leaseDuration !== 'number' ||
+      leaseDuration <= 0 ||
+      renewable !== true
+    ) {
+      throw new Error('Vault returned an invalid service-token renewal');
+    }
+
+    this.cacheToken(renewedToken, leaseDuration, true);
+    return renewedToken;
+  }
+
+  private async refreshRejectedToken(rejectedToken: string): Promise<string> {
+    if (
+      this.cachedToken?.value === rejectedToken &&
+      this.cachedToken.renewable
+    ) {
+      return this.renewToken(rejectedToken);
+    }
+
+    this.clearCachedToken();
+    return this.getToken();
+  }
+
+  private cacheToken(
+    token: string,
+    leaseDurationSeconds: number,
+    renewable: boolean,
+  ): void {
+    const now = Date.now();
+    const leaseMilliseconds = leaseDurationSeconds * 1000;
+    const renewalLead = Math.min(60_000, leaseMilliseconds / 3);
     this.cachedToken = {
       value: token,
-      expiresAt: Date.now() + leaseMilliseconds,
-      renewable: true,
+      renewable,
+      renewAt: now + leaseMilliseconds - renewalLead,
+      expiresAt: now + leaseMilliseconds,
     };
-    this.scheduleRenewal(Math.max(1_000, Math.floor(leaseMilliseconds / 2)));
   }
 
-  private scheduleRenewal(delayMilliseconds: number): void {
-    if (this.renewalTimer) clearTimeout(this.renewalTimer);
-    this.renewalTimer = setTimeout(() => {
-      void this.renewToken().catch(() => {
-        this.logger.error('Vault periodic token renewal failed');
-        const remaining = (this.cachedToken?.expiresAt ?? 0) - Date.now();
-        if (remaining > 1_000) {
-          this.scheduleRenewal(
-            Math.max(1_000, Math.min(10_000, Math.floor(remaining / 2))),
-          );
-        }
-      });
-    }, delayMilliseconds);
-    this.renewalTimer.unref?.();
-  }
-
-  private async refreshRejectedToken(): Promise<string> {
-    if (!this.cachedToken) {
-      throw new Error('Vault rejected a token that is no longer available');
+  private clearCachedToken(): void {
+    if (this.cachedToken) {
+      this.cachedToken.value = '';
+      this.cachedToken = undefined;
     }
-    return this.renewToken();
   }
 
   private async getSecretId(): Promise<string> {

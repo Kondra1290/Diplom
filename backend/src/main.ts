@@ -14,22 +14,8 @@ import {
 } from './security/security-headers.middleware';
 
 function loadLocalEnvironment(): void {
-  // Startup wrapping tokens are injected only into the backend process by
-  // project.ps1. Preserve them across .env loading: they must never be stored
-  // in the file, and an empty/stale dotenv entry must not hide the in-memory
-  // single-use credential before ConfigModule is initialized.
-  const startupOnlyEnvironment = new Map(
-    ['VAULT_WRAPPED_SECRET_ID', 'VAULT_ROTATION_WRAPPED_SECRET_ID']
-      .map((name) => [name, process.env[name]] as const)
-      .filter((entry): entry is readonly [string, string] => Boolean(entry[1])),
-  );
-
   if (existsSync('.env')) {
     process.loadEnvFile('.env');
-  }
-
-  for (const [name, value] of startupOnlyEnvironment) {
-    process.env[name] = value;
   }
 }
 
