@@ -87,6 +87,9 @@ export interface PostgresSqlExecution {
   results: PostgresSqlResultSet[];
 }
 
+export type PostgresManagedPrivilegeProfile =
+  'query_only' | 'developer' | 'delegated_admin';
+
 @Injectable()
 export class PostgresResourceConnectorService {
   private readonly queryQueues = new WeakMap<Client, Promise<void>>();
@@ -204,7 +207,7 @@ export class PostgresResourceConnectorService {
   async createSession(
     resource: Resource,
     identityUsername: string,
-    identityGroups: string[],
+    _identityGroups: string[],
     credentials: SensitiveCredential,
   ): Promise<PostgresSessionState> {
     if (resource.connectorType !== 'postgres_broker' || !resource.targetUrl) {
@@ -214,8 +217,6 @@ export class PostgresResourceConnectorService {
     }
 
     const target = this.parseTarget(resource.targetUrl);
-    const expected = this.expectedAccess(resource, identityGroups);
-
     return credentials.withPlaintext(async (username, password) => {
       const client = new Client({
         host: target.hostname,
@@ -237,13 +238,16 @@ export class PostgresResourceConnectorService {
         const identity = await client.query<{
           current_user: string;
           current_database: string;
-        }>('SELECT current_user, current_database() AS current_database');
+          transaction_read_only: string;
+        }>(
+          "SELECT current_user, current_database() AS current_database, current_setting('transaction_read_only') AS transaction_read_only",
+        );
         const connectedRole = identity.rows[0]?.current_user;
         const connectedDatabase = identity.rows[0]?.current_database;
 
         if (
           !connectedRole ||
-          !expected.databaseRoles.includes(connectedRole) ||
+          connectedRole !== username ||
           connectedDatabase !== target.database
         ) {
           throw new Error(
@@ -255,7 +259,10 @@ export class PostgresResourceConnectorService {
           kind: 'postgres-client',
           client,
           databaseRole: connectedRole,
-          accessMode: expected.accessMode,
+          accessMode:
+            identity.rows[0]?.transaction_read_only === 'on'
+              ? 'read_only'
+              : 'read_write',
           serverHost: target.hostname,
           serverPort: target.port,
           databaseName: connectedDatabase,
@@ -366,6 +373,189 @@ export class PostgresResourceConnectorService {
       // This only releases the local immutable reference; the generated value
       // is never persisted and leaves the process only inside TLS to PostgreSQL.
     }
+  }
+
+  async createIdentityMappedSession(
+    resource: Resource,
+    identityUsername: string,
+    managerCredential: SensitiveCredential,
+  ): Promise<PostgresSessionState> {
+    if (resource.connectorType !== 'postgres_broker' || !resource.targetUrl) {
+      throw new ServiceUnavailableException(
+        'PostgreSQL resource connector is not configured',
+      );
+    }
+    const targetUsername = identityUsername.trim().toLowerCase();
+    if (
+      !/^[a-z][a-z0-9_]{0,62}$/.test(targetUsername) ||
+      targetUsername === 'postgres' ||
+      targetUsername.startsWith('pg_') ||
+      targetUsername.startsWith('pm_')
+    ) {
+      throw new ForbiddenException(
+        'PAM username cannot be mapped to a PostgreSQL identity role',
+      );
+    }
+
+    const target = this.parseTarget(resource.targetUrl);
+    const passwordBuffer = randomBytes(36);
+    let temporaryPassword = passwordBuffer.toString('base64url');
+    let connectedClient: Client | undefined;
+
+    try {
+      await managerCredential.withPlaintext(
+        async (managerUsername, managerPassword) => {
+          if (managerUsername !== 'pm_jit_executor') {
+            throw new ServiceUnavailableException(
+              'Unexpected PostgreSQL identity manager role',
+            );
+          }
+          const manager = this.createRotationClient(
+            target,
+            managerUsername,
+            managerPassword,
+          );
+          let lockAcquired = false;
+          let roleActivated = false;
+          try {
+            await manager.connect();
+            this.clearClientPassword(manager);
+            await manager.query(
+              'SELECT pg_advisory_lock(hashtextextended($1, 0))',
+              [targetUsername],
+            );
+            lockAcquired = true;
+            await manager.query(
+              'SELECT pam_security.activate_identity_role($1, $2, $3)',
+              [
+                targetUsername,
+                temporaryPassword,
+                new Date(Date.now() + 30_000),
+              ],
+            );
+            roleActivated = true;
+
+            const client = new Client({
+              host: target.hostname,
+              port: target.port,
+              database: target.database,
+              user: targetUsername,
+              password: temporaryPassword,
+              application_name: `password-manager-identity-${targetUsername}`,
+              connectionTimeoutMillis: 5_000,
+              statement_timeout: 5_000,
+              query_timeout: 7_000,
+              ssl: this.createTlsOptions(target.hostname),
+            });
+            try {
+              await client.connect();
+              this.clearClientPassword(client);
+              const identity = await client.query<{
+                current_user: string;
+                current_database: string;
+                transaction_read_only: string;
+              }>(
+                "SELECT current_user, current_database() AS current_database, current_setting('transaction_read_only') AS transaction_read_only",
+              );
+              if (
+                identity.rows[0]?.current_user !== targetUsername ||
+                identity.rows[0]?.current_database !== target.database
+              ) {
+                throw new Error(
+                  'PostgreSQL identity mapping returned an unexpected role',
+                );
+              }
+              connectedClient = client;
+            } catch (error) {
+              this.clearClientPassword(client);
+              await client.end().catch(() => undefined);
+              throw error;
+            }
+
+            await manager.query(
+              'SELECT pam_security.deactivate_identity_role($1)',
+              [targetUsername],
+            );
+            roleActivated = false;
+          } finally {
+            if (roleActivated) {
+              await manager
+                .query('SELECT pam_security.deactivate_identity_role($1)', [
+                  targetUsername,
+                ])
+                .catch(() => undefined);
+            }
+            if (lockAcquired) {
+              await manager
+                .query('SELECT pg_advisory_unlock(hashtextextended($1, 0))', [
+                  targetUsername,
+                ])
+                .catch(() => undefined);
+            }
+            this.clearClientPassword(manager);
+            await manager.end().catch(() => undefined);
+          }
+        },
+      );
+
+      if (!connectedClient) {
+        throw new Error('PostgreSQL identity session was not established');
+      }
+      return {
+        kind: 'postgres-client',
+        client: connectedClient,
+        databaseRole: targetUsername,
+        accessMode: 'read_write',
+        serverHost: target.hostname,
+        serverPort: target.port,
+        databaseName: target.database,
+      };
+    } catch (error: unknown) {
+      if (connectedClient) {
+        this.clearClientPassword(connectedClient);
+        await connectedClient.end().catch(() => undefined);
+      }
+      throw new ServiceUnavailableException(
+        error instanceof Error
+          ? `PostgreSQL identity authentication failed: ${error.message}`
+          : 'PostgreSQL identity authentication failed',
+      );
+    } finally {
+      temporaryPassword = '';
+      passwordBuffer.fill(0);
+    }
+  }
+
+  async deactivateIdentityRole(
+    resource: Resource,
+    identityUsername: string,
+    managerCredential: SensitiveCredential,
+  ): Promise<void> {
+    if (!resource.targetUrl) return;
+    const target = this.parseTarget(resource.targetUrl);
+    await managerCredential.withPlaintext(
+      async (managerUsername, managerPassword) => {
+        if (managerUsername !== 'pm_jit_executor') {
+          throw new Error('Unexpected PostgreSQL identity manager role');
+        }
+        const manager = this.createRotationClient(
+          target,
+          managerUsername,
+          managerPassword,
+        );
+        try {
+          await manager.connect();
+          this.clearClientPassword(manager);
+          await manager.query(
+            'SELECT pam_security.deactivate_identity_role($1)',
+            [identityUsername],
+          );
+        } finally {
+          this.clearClientPassword(manager);
+          await manager.end().catch(() => undefined);
+        }
+      },
+    );
   }
 
   async dropDynamicRole(
@@ -627,6 +817,115 @@ export class PostgresResourceConnectorService {
       ),
       results: resultSets,
     };
+  }
+
+  async createManagedAccount(
+    session: PostgresSessionState,
+    username: string,
+    password: string,
+    privilegeProfile: PostgresManagedPrivilegeProfile,
+  ): Promise<void> {
+    if (
+      session.databaseRole !== 'postgres' ||
+      session.databaseName !== 'protected_resource_demo'
+    ) {
+      throw new ForbiddenException(
+        'Создание управляемых ролей разрешено только в привилегированной сессии демонстрационной базы',
+      );
+    }
+    if (!/^[a-z][a-z0-9_]{2,30}$/.test(username)) {
+      throw new BadRequestException('Некорректное имя PostgreSQL-роли');
+    }
+    if (
+      !['query_only', 'developer', 'delegated_admin'].includes(privilegeProfile)
+    ) {
+      throw new BadRequestException('Некорректный профиль PostgreSQL-роли');
+    }
+
+    const existing = await this.runSerialized(session, () =>
+      session.client.query<{ exists: boolean }>(
+        'SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = $1) AS exists',
+        [username],
+      ),
+    );
+    if (existing.rows[0]?.exists) {
+      throw new BadRequestException('PostgreSQL-роль уже существует');
+    }
+
+    const role = this.quoteRoleIdentifier(username);
+    const passwordLiteral = `'${password.replaceAll("'", "''")}'`;
+
+    try {
+      await this.runSerialized(session, async () => {
+        await session.client.query(
+          `CREATE ROLE ${role} LOGIN PASSWORD ${passwordLiteral} NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS`,
+        );
+        await session.client.query(
+          `GRANT CONNECT ON DATABASE "protected_resource_demo" TO ${role}`,
+        );
+        await session.client.query(`GRANT USAGE ON SCHEMA "demo" TO ${role}`);
+
+        if (privilegeProfile === 'query_only') {
+          await session.client.query(
+            `GRANT SELECT ON ALL TABLES IN SCHEMA "demo" TO ${role}`,
+          );
+          await session.client.query(
+            `ALTER DEFAULT PRIVILEGES IN SCHEMA "demo" GRANT SELECT ON TABLES TO ${role}`,
+          );
+          await session.client.query(
+            `ALTER ROLE ${role} SET default_transaction_read_only = on`,
+          );
+          return;
+        }
+
+        await session.client.query(`GRANT CREATE ON SCHEMA "demo" TO ${role}`);
+        await session.client.query(
+          `GRANT SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER ON ALL TABLES IN SCHEMA "demo" TO ${role}`,
+        );
+        await session.client.query(
+          `GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA "demo" TO ${role}`,
+        );
+        await session.client.query(
+          `GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA "demo" TO ${role}`,
+        );
+        await session.client.query(
+          `ALTER DEFAULT PRIVILEGES IN SCHEMA "demo" GRANT SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER ON TABLES TO ${role}`,
+        );
+        await session.client.query(
+          `ALTER DEFAULT PRIVILEGES IN SCHEMA "demo" GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO ${role}`,
+        );
+        await session.client.query(
+          `ALTER DEFAULT PRIVILEGES IN SCHEMA "demo" GRANT EXECUTE ON FUNCTIONS TO ${role}`,
+        );
+
+        if (privilegeProfile === 'delegated_admin') {
+          await session.client.query(`ALTER ROLE ${role} CREATEROLE`);
+        }
+      });
+    } catch (error: unknown) {
+      await this.dropManagedAccount(session, username).catch(() => undefined);
+      throw error;
+    }
+  }
+
+  async dropManagedAccount(
+    session: PostgresSessionState,
+    username: string,
+  ): Promise<void> {
+    if (session.databaseRole !== 'postgres') {
+      throw new ForbiddenException(
+        'Удаление управляемой роли требует привилегированной PostgreSQL-сессии',
+      );
+    }
+    if (!/^[a-z][a-z0-9_]{2,30}$/.test(username)) {
+      throw new BadRequestException('Некорректное имя PostgreSQL-роли');
+    }
+    const role = this.quoteRoleIdentifier(username);
+    await this.runSerialized(session, async () => {
+      await session.client.query(`REASSIGN OWNED BY ${role} TO postgres`);
+      await session.client.query(`DROP OWNED BY ${role}`);
+      await session.client.query(`DROP ROLE IF EXISTS ${role}`);
+    });
   }
 
   async readTable(

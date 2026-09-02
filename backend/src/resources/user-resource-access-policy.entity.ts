@@ -19,6 +19,9 @@ export class UserResourceAccessPolicy {
   @Column({ name: 'resource_code', type: 'varchar', length: 128 })
   resourceCode!: string;
 
+  @Column({ name: 'credential_reference_id', type: 'uuid', nullable: true })
+  credentialReferenceId!: string | null;
+
   @Column({ name: 'allowed_cidrs', type: 'jsonb' })
   allowedCidrs!: string[];
 

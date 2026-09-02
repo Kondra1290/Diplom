@@ -49,6 +49,8 @@
     "test:faults": "jest --runInBand access/access-approval-security.spec.ts admin/credential-rotation.service.spec.ts audit/audit-checkpoint.service.spec.ts",
     "ldap:rename-resource-group": "node ./scripts/rename-ldap-resource-group.mjs",
     "resource:active": "node ./scripts/set-resource-active.mjs",
+    "resource:recover-postgres": "node ./scripts/recover-postgres-resources.mjs",
+    "resource:restore-postgres-access": "node ./scripts/restore-postgres-demo-user-access.mjs",
     "cert:revoke": "node ./scripts/manage-client-certificate.mjs revoke",
     "cert:suspend": "node ./scripts/manage-client-certificate.mjs suspend",
     "cert:restore": "node ./scripts/manage-client-certificate.mjs restore",

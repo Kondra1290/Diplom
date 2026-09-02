@@ -48,11 +48,6 @@ export class LdapController {
     const identity = await this.ldapService.findIdentity(clientIdentity);
 
     if (identity.canManageSystem) {
-      if (identity.username !== 'admin1') {
-        throw new ForbiddenException(
-          'The system-administrator certificate is not allowed',
-        );
-      }
       response.redirect(303, '/ldap/admin-console');
       return;
     }
@@ -131,9 +126,9 @@ export class LdapController {
     clientIdentity: string,
   ): Promise<void> {
     const identity = await this.ldapService.findIdentity(clientIdentity);
-    if (identity.username !== 'admin1' || !identity.canManageSystem) {
+    if (!identity.canManageSystem) {
       throw new ForbiddenException(
-        'The presented certificate does not belong to the system administrator',
+        'The presented certificate does not belong to a system administrator',
       );
     }
   }

@@ -15,12 +15,13 @@ for (const path of [certificatePath, keyPath, caPath]) {
   }
 }
 
-const status = await new Promise((resolve, reject) => {
+function getJson(path) {
+  return new Promise((resolve, reject) => {
   const request = https.request(
     {
       hostname: 'localhost',
       port,
-      path: '/admin/users',
+      path,
       method: 'GET',
       ca: readFileSync(caPath),
       cert: readFileSync(certificatePath),
@@ -32,19 +33,54 @@ const status = await new Promise((resolve, reject) => {
       },
     },
     (response) => {
-      response.resume();
-      response.once('end', () => resolve(response.statusCode));
+      const chunks = [];
+      response.on('data', (chunk) => chunks.push(chunk));
+      response.once('end', () => {
+        const body = Buffer.concat(chunks).toString('utf8');
+        if (response.statusCode !== 200) {
+          reject(new Error(`${path} returned HTTP ${response.statusCode}`));
+          return;
+        }
+        resolve(JSON.parse(body));
+      });
     },
   );
 
   request.once('error', reject);
   request.end();
-});
+  });
+}
 
-if (status !== 200) {
-  throw new Error(`Administrative LDAP read returned HTTP ${status}`);
+const [users, resources] = await Promise.all([
+  getJson('/admin/users'),
+  getJson('/admin/resources'),
+]);
+
+if (!Array.isArray(users) || users.length === 0) {
+  throw new Error('Administrative LDAP read returned no users');
+}
+
+if (!Array.isArray(resources) || resources.every((resource) => !resource.active)) {
+  throw new Error('Administrative catalog returned no active resources');
 }
 
 process.stdout.write(
-  `${JSON.stringify({ managementReadSucceeded: true, status }, null, 2)}\n`,
+  `${JSON.stringify(
+    {
+      managementReadSucceeded: true,
+      users: users.map((user) => user.username),
+      activeResources: resources
+        .filter((resource) => resource.active)
+        .map((resource) => ({
+          code: resource.code,
+          assignableAccounts: resource.credentialReferences.length,
+          accountLabels: resource.credentialReferences.map(
+            (reference) => reference.label,
+          ),
+        })),
+      secretValuesPrinted: false,
+    },
+    null,
+    2,
+  )}\n`,
 );

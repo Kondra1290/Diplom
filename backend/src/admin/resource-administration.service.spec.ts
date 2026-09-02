@@ -128,7 +128,9 @@ describe('ResourceAdministrationService', () => {
         {
           provide: ConfigService,
           useValue: {
-            get: jest.fn().mockReturnValue('192.168.56.11:8443'),
+            get: jest
+              .fn()
+              .mockReturnValue('192.168.56.11:8443,192.168.56.11:5432'),
           },
         },
       ],
@@ -281,6 +283,28 @@ describe('ResourceAdministrationService', () => {
       suggestedConnectorType: 'postgres_broker',
       credentialReferences: [],
     });
+  });
+
+  it('accepts an allowlisted remote credential-free PostgreSQL target', async () => {
+    await expect(
+      service.analyzeTarget(
+        'postgresql://192.168.56.11:5432/protected_resource_demo/',
+      ),
+    ).resolves.toMatchObject({
+      connectorType: 'postgres_broker',
+      suggestedConnectorType: 'postgres_broker',
+      credentialReferences: [],
+    });
+  });
+
+  it('rejects a remote PostgreSQL target absent from the allowlist', async () => {
+    await expect(
+      service.analyzeTarget(
+        'postgresql://192.168.56.99:5432/protected_resource_demo/',
+      ),
+    ).rejects.toThrow(
+      'PostgreSQL broker target must be the credential-free demonstration database from ACCESS_TARGET_ALLOWLIST',
+    );
   });
 
   it('detects Grafana from its mTLS health endpoint when no profile exists yet', async () => {

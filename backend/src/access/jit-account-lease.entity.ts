@@ -10,6 +10,10 @@ export type JitAccountLeaseStatus = 'ACTIVE' | 'REVOKED' | 'EXPIRED' | 'ERROR';
 
 @Entity({ name: 'jit_account_leases' })
 @Index('idx_jit_account_leases_active', ['status', 'expiresAt'])
+@Index('uq_jit_account_leases_active_target', ['targetUsername'], {
+  unique: true,
+  where: `"status" IN ('ACTIVE', 'ERROR')`,
+})
 export class JitAccountLease {
   @PrimaryGeneratedColumn('uuid')
   id!: string;
@@ -27,7 +31,6 @@ export class JitAccountLease {
     name: 'target_username',
     type: 'varchar',
     length: 128,
-    unique: true,
   })
   targetUsername!: string;
 

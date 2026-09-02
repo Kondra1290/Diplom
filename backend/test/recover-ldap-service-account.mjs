@@ -113,10 +113,10 @@ function vaultRequest(method, pathname, rootToken, body) {
     );
 
     req.on('error', rejectRequest);
+    req.on('finish', () => payload?.fill(0));
 
     if (payload) {
       req.write(payload);
-      payload.fill(0);
     }
 
     req.end();
@@ -147,6 +147,9 @@ async function credentialMatchesLdap(username, password) {
 
 let rootToken = readRootToken();
 let recoveredCredential;
+let readableVersionCount = 0;
+let credentialVersionCount = 0;
+let bindFailureCount = 0;
 
 try {
   const metadataResponse = await vaultRequest(
@@ -159,6 +162,11 @@ try {
     throw new Error(
       `Vault metadata request failed with HTTP ${metadataResponse.status}`,
     );
+  }
+
+  const currentVersion = Number(metadataResponse.body.data?.current_version);
+  if (!Number.isSafeInteger(currentVersion) || currentVersion < 0) {
+    throw new Error('Vault returned an invalid current KV version');
   }
 
   const versions = Object.keys(metadataResponse.body.data?.versions ?? {})
@@ -174,6 +182,7 @@ try {
     );
 
     if (response.status !== 200) continue;
+    readableVersionCount += 1;
 
     const secret = response.body.data?.data;
     const username =
@@ -181,13 +190,15 @@ try {
     const password =
       typeof secret?.password === 'string' ? secret.password : '';
 
-    if (
-      username.toLowerCase() === expectedBindDn.toLowerCase() &&
-      password &&
-      (await credentialMatchesLdap(username, password))
-    ) {
-      recoveredCredential = { username, password, sourceVersion: version };
-      break;
+    if (username.toLowerCase() === expectedBindDn.toLowerCase() && password) {
+      credentialVersionCount += 1;
+
+      if (await credentialMatchesLdap(username, password)) {
+        recoveredCredential = { username, password, sourceVersion: version };
+        break;
+      }
+
+      bindFailureCount += 1;
     }
 
     if (secret) {
@@ -198,7 +209,9 @@ try {
 
   if (!recoveredCredential) {
     throw new Error(
-      'No readable Vault version matches the current LDAP service-account password',
+      `No Vault version matches the current LDAP service-account password ` +
+        `(readable=${readableVersionCount}, credentials=${credentialVersionCount}, ` +
+        `bindFailures=${bindFailureCount})`,
     );
   }
 
@@ -207,6 +220,9 @@ try {
     `/v1/${encodeURIComponent(secretMount)}/data/${secretPath}`,
     rootToken,
     {
+      options: {
+        cas: currentVersion,
+      },
       data: {
         username: recoveredCredential.username,
         password: recoveredCredential.password,
@@ -215,8 +231,11 @@ try {
   );
 
   if (writeResponse.status !== 200) {
+    const details = Array.isArray(writeResponse.body?.errors)
+      ? writeResponse.body.errors.join('; ')
+      : 'no error details returned';
     throw new Error(
-      `Vault recovery write failed with HTTP ${writeResponse.status}`,
+      `Vault recovery write failed with HTTP ${writeResponse.status}: ${details}`,
     );
   }
 

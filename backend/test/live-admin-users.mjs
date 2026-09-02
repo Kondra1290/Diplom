@@ -104,6 +104,21 @@ try {
     `Administrator user list returned HTTP ${initialList.status}: ${JSON.stringify(initialList.data)}`,
   );
 
+  const resourceCatalog = await request(
+    systemAdministratorUsername,
+    '/admin/resources',
+  );
+  const postgresResource = resourceCatalog.data?.find(
+    (resource) => resource.code === 'postgres-demo',
+  );
+  const postgresReader = postgresResource?.credentialReferences?.find(
+    (reference) => reference.label.includes('только чтение'),
+  );
+  assert(
+    resourceCatalog.status === 200 && postgresReader?.id,
+    'PostgreSQL read-only credential reference is missing from the administrative catalog',
+  );
+
   const create = await request(
     systemAdministratorUsername,
     '/admin/users',
@@ -147,18 +162,22 @@ try {
     {
       resourceAccesses: [
         { resourceCode: 'grafana', accessLevel: 'standard' },
-        { resourceCode: 'postgres-demo', accessLevel: 'read_only' },
+        {
+          resourceCode: 'postgres-demo',
+          credentialReferenceId: postgresReader.id,
+          accessLevel: 'standard',
+        },
       ],
     },
   );
   assert(
     updateAccess.status === 200 &&
       updateAccess.data?.groups?.includes('grafana-users') &&
-      updateAccess.data?.postgresAccess === 'read_only' &&
       updateAccess.data?.resourceAccesses?.some(
         (assignment) =>
           assignment.resourceCode === 'postgres-demo' &&
-          assignment.accessLevel === 'read_only',
+          assignment.credentialReferenceId === postgresReader.id &&
+          assignment.accessLevel === 'standard',
       ) &&
       !updateAccess.data?.groups?.includes('employees'),
     `LDAP user access update failed: HTTP ${updateAccess.status}: ${JSON.stringify(updateAccess.data)}`,

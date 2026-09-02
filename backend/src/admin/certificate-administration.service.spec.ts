@@ -66,6 +66,19 @@ describe('CertificateAdministrationService', () => {
         }),
       ]),
     );
+    expect(certificates).not.toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          commonName: 'password-manager-backend-opa',
+        }),
+        expect.objectContaining({
+          commonName: 'password-manager-backend-postgres',
+        }),
+        expect.objectContaining({
+          commonName: 'pam-enrollment-station-01',
+        }),
+      ]),
+    );
     expect(find).toHaveBeenCalledWith();
   });
 

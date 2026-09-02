@@ -38,6 +38,7 @@ describe('UserAdministrationService', () => {
   const resourceService = {
     listAll: jest.fn(),
     listUserAccessPolicies: jest.fn(),
+    listUserResourceAssignments: jest.fn(),
     replaceUserAccessPolicies: jest.fn(),
     deleteUserAccessPolicies: jest.fn(),
   };
@@ -94,6 +95,7 @@ describe('UserAdministrationService', () => {
       })),
     );
     resourceService.listUserAccessPolicies.mockResolvedValue(new Map());
+    resourceService.listUserResourceAssignments.mockResolvedValue(new Map());
     resourceService.replaceUserAccessPolicies.mockResolvedValue(new Map());
     resourceService.deleteUserAccessPolicies.mockResolvedValue(undefined);
 
@@ -251,7 +253,59 @@ describe('UserAdministrationService', () => {
     );
   });
 
-  it('changes resource groups and creates the managed PostgreSQL group', async () => {
+  it('creates an additional system administrator through LDAP group membership', async () => {
+    const administratorGroup = {
+      dn: 'cn=admins,ou=Groups,dc=corp,dc=test',
+      cn: 'admins',
+      objectClass: ['top', 'groupOfNames'],
+      member: ['uid=admin1,ou=People,dc=corp,dc=test'],
+    };
+    client.search.mockImplementation(
+      (_dn: string, options: { filter: unknown }) => {
+        const filter = String(options.filter);
+
+        if (filter.includes('(uid=admin2)')) {
+          return Promise.resolve({ searchEntries: [] });
+        }
+
+        if (filter.includes('(cn=admins)')) {
+          return Promise.resolve({ searchEntries: [administratorGroup] });
+        }
+
+        return Promise.resolve({ searchEntries: [] });
+      },
+    );
+
+    await expect(
+      service.create(
+        {
+          username: 'admin2',
+          firstName: 'Anna',
+          surname: 'Adminova',
+          systemAdministrator: true,
+          resourceAccesses: [],
+        },
+        {
+          actor: {
+            username: 'admin1',
+            displayName: 'Admin User',
+            role: 'user',
+            groups: ['admins'],
+            canManageSystem: true,
+          },
+          ipAddress: '127.0.0.1',
+        },
+      ),
+    ).resolves.toMatchObject({
+      username: 'admin2',
+      groups: ['admins'],
+      canManageSystem: true,
+    });
+
+    expect(client.modify).toHaveBeenCalledTimes(1);
+  });
+
+  it('changes resource groups and assigns the generic PostgreSQL resource group', async () => {
     client.search.mockImplementation(
       (_dn: string, options: { filter: unknown }) => {
         const filter = String(options.filter);
@@ -306,21 +360,101 @@ describe('UserAdministrationService', () => {
       ),
     ).resolves.toMatchObject({
       username: 'petrov',
-      groups: ['grafana-users', 'postgres-demo-editors'],
-      postgresAccess: 'read_write',
+      groups: ['grafana-users', 'resource-postgres-demo-users'],
+      postgresAccess: 'none',
     });
     expect(client.add).toHaveBeenCalledWith(
-      'cn=postgres-demo-editors,ou=Groups,dc=corp,dc=test',
+      'cn=resource-postgres-demo-users,ou=Groups,dc=corp,dc=test',
       {
         objectClass: ['top', 'posixGroup'],
-        cn: 'postgres-demo-editors',
-        gidNumber: '24002',
+        cn: 'resource-postgres-demo-users',
+        gidNumber: '39188',
       },
     );
     expect(client.modify).toHaveBeenCalledTimes(2);
     expect(accessSessionService.closeUserSessions).toHaveBeenCalledWith(
       'petrov',
     );
+  });
+
+  it('preserves an existing assignment to a disabled resource while updating other access', async () => {
+    const disabledGroup = {
+      dn: 'cn=resource-disabled-users,ou=Groups,dc=corp,dc=test',
+      cn: 'resource-disabled-users',
+      objectClass: ['top', 'groupOfNames'],
+      member: ['uid=petrov,ou=People,dc=corp,dc=test'],
+    };
+    resourceService.listAll.mockResolvedValue([
+      {
+        code: 'grafana',
+        name: 'Grafana',
+        active: true,
+        accessAllowedCidrs: ['127.0.0.1/32'],
+        accessTimezone: 'Europe/Moscow',
+        accessStartHour: 0,
+        accessEndHour: 24,
+        accessAllowedWeekdays: ['Monday'],
+      },
+      {
+        code: 'disabled',
+        name: 'Disabled resource',
+        active: false,
+        accessAllowedCidrs: ['127.0.0.1/32'],
+        accessTimezone: 'Europe/Moscow',
+        accessStartHour: 0,
+        accessEndHour: 24,
+        accessAllowedWeekdays: ['Monday'],
+      },
+    ]);
+    client.search.mockImplementation(
+      (_dn: string, options: { filter: unknown }) => {
+        const filter = String(options.filter);
+        if (filter.includes('(uid=petrov)')) {
+          return Promise.resolve({
+            searchEntries: [
+              {
+                dn: 'uid=petrov,ou=People,dc=corp,dc=test',
+                uid: 'petrov',
+                cn: 'Petr Petrov',
+                displayName: 'Petr Petrov',
+                sn: 'Petrov',
+              },
+            ],
+          });
+        }
+        if (filter.includes('(member=uid=petrov')) {
+          return Promise.resolve({
+            searchEntries: [grafanaGroup, disabledGroup],
+          });
+        }
+        return Promise.resolve({ searchEntries: [] });
+      },
+    );
+
+    await expect(
+      service.updateAccess(
+        'petrov',
+        {
+          resourceAccesses: [
+            { resourceCode: 'grafana', accessLevel: 'standard' },
+            { resourceCode: 'disabled', accessLevel: 'standard' },
+          ],
+        },
+        {
+          actor: {
+            username: 'admin1',
+            displayName: 'Admin User',
+            role: 'user',
+            groups: ['admins'],
+            canManageSystem: true,
+          },
+          ipAddress: '127.0.0.1',
+        },
+      ),
+    ).resolves.toMatchObject({
+      groups: ['grafana-users', 'resource-disabled-users'],
+    });
+    expect(client.modify).not.toHaveBeenCalled();
   });
 
   it('creates and assigns a managed LDAP group for a newly catalogued resource', async () => {

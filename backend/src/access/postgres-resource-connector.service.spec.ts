@@ -213,4 +213,56 @@ describe('PostgresResourceConnectorService SQL console', () => {
       expect.stringContaining("THEN 'trigger_function'"),
     );
   });
+
+  it('creates a query-only managed role through a PostgreSQL superuser session', async () => {
+    const query = jest
+      .fn()
+      .mockResolvedValueOnce({ rows: [{ exists: false }] })
+      .mockResolvedValue({ rows: [], rowCount: 0 });
+    const session = {
+      kind: 'postgres-client',
+      client: { query } as unknown as Client,
+      databaseRole: 'postgres',
+      databaseName: 'protected_resource_demo',
+      accessMode: 'read_write',
+    } satisfies PostgresSessionState;
+
+    await service.createManagedAccount(
+      session,
+      'pm_new_reader',
+      'generated-password',
+      'query_only',
+    );
+
+    expect(query).toHaveBeenCalledWith(
+      expect.stringContaining('CREATE ROLE "pm_new_reader" LOGIN PASSWORD'),
+    );
+    expect(query).toHaveBeenCalledWith(
+      'GRANT SELECT ON ALL TABLES IN SCHEMA "demo" TO "pm_new_reader"',
+    );
+    expect(query).toHaveBeenCalledWith(
+      'ALTER ROLE "pm_new_reader" SET default_transaction_read_only = on',
+    );
+  });
+
+  it('does not allow a non-superuser PostgreSQL session to create roles', async () => {
+    const query = jest.fn();
+    const session = {
+      kind: 'postgres-client',
+      client: { query } as unknown as Client,
+      databaseRole: 'pm_demo_editor',
+      databaseName: 'protected_resource_demo',
+      accessMode: 'read_write',
+    } satisfies PostgresSessionState;
+
+    await expect(
+      service.createManagedAccount(
+        session,
+        'pm_forbidden',
+        'generated-password',
+        'developer',
+      ),
+    ).rejects.toMatchObject({ status: 403 });
+    expect(query).not.toHaveBeenCalled();
+  });
 });

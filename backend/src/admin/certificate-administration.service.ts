@@ -64,7 +64,9 @@ export class CertificateAdministrationService {
   ) {}
 
   async findKnownCertificates(): Promise<CertificateRevocationSummary[]> {
-    const certificates = this.readKnownCertificates();
+    const certificates = this.readKnownCertificates().filter((certificate) =>
+      this.isUserCertificate(certificate),
+    );
     const records = await this.dataSource
       .getRepository(RevokedClientCertificate)
       .find();
@@ -84,6 +86,15 @@ export class CertificateAdministrationService {
           right.commonName ?? right.serialNumber,
         ),
       );
+  }
+
+  private isUserCertificate(certificate: KnownCertificate): boolean {
+    const commonName = certificate.commonName?.toLowerCase() ?? '';
+
+    return (
+      !commonName.startsWith('password-manager-backend-') &&
+      !commonName.startsWith('pam-enrollment-station-')
+    );
   }
 
   async revoke(

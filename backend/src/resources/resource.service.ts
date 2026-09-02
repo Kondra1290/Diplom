@@ -20,8 +20,11 @@ export interface ResourceSummary {
   description: string | null;
   allowedAction: string;
   connectorType: string;
+  targetUrl: string | null;
+  credentialReferenceId: string;
   sessionTtlSeconds: number;
   approvalRequired: boolean;
+  criticalResource: boolean;
   approvalTtlSeconds: number;
   dynamicAccounts: boolean;
   active: boolean;
@@ -42,7 +45,13 @@ export interface UserAccessPolicyValues {
 
 export interface UserResourceAccessPolicyInput {
   resourceCode: string;
+  credentialReferenceId?: string;
   accessPolicy?: UserAccessPolicyValues;
+}
+
+export interface UserResourceAssignmentValues {
+  credentialReferenceId: string | null;
+  accessPolicy: UserAccessPolicyValues;
 }
 
 export function defaultUserAccessPolicy(): UserAccessPolicyValues {
@@ -149,8 +158,11 @@ export class ResourceService implements OnModuleInit {
       description: resource.description,
       allowedAction: resource.allowedAction,
       connectorType: resource.connectorType,
+      targetUrl: resource.targetUrl,
+      credentialReferenceId: resource.credentialReferenceId,
       sessionTtlSeconds: resource.sessionTtlSeconds,
       approvalRequired: resource.approvalRequired,
+      criticalResource: resource.criticalResource ?? false,
       approvalTtlSeconds: resource.approvalTtlSeconds,
       dynamicAccounts: resource.dynamicAccounts,
       active: resource.active,
@@ -219,6 +231,43 @@ export class ResourceService implements OnModuleInit {
     return policy ? this.toUserAccessPolicyValues(policy) : undefined;
   }
 
+  async findUserCredentialReference(
+    username: string,
+    resourceCode: string,
+  ): Promise<CredentialReference | undefined> {
+    const policy = await this.userAccessPolicyRepository.findOneBy({
+      username: username.trim().toLowerCase(),
+      resourceCode,
+    });
+
+    if (!policy?.credentialReferenceId) return undefined;
+
+    return (
+      (await this.credentialReferenceRepository.findOneBy({
+        id: policy.credentialReferenceId,
+        active: true,
+      })) ?? undefined
+    );
+  }
+
+  async listUserResourceAssignments(
+    username: string,
+  ): Promise<Map<string, UserResourceAssignmentValues>> {
+    const policies = await this.userAccessPolicyRepository.findBy({
+      username: username.trim().toLowerCase(),
+    });
+
+    return new Map(
+      policies.map((policy) => [
+        policy.resourceCode,
+        {
+          credentialReferenceId: policy.credentialReferenceId,
+          accessPolicy: this.toUserAccessPolicyValues(policy),
+        },
+      ]),
+    );
+  }
+
   async listUserAccessPolicies(
     username: string,
   ): Promise<Map<string, UserAccessPolicyValues>> {
@@ -244,6 +293,12 @@ export class ResourceService implements OnModuleInit {
     const resourcesByCode = new Map(
       resources.map((resource) => [resource.code, resource]),
     );
+    const activeReferences = await this.credentialReferenceRepository.findBy({
+      active: true,
+    });
+    const referencesById = new Map(
+      activeReferences.map((reference) => [reference.id, reference]),
+    );
     const normalizedPolicies = assignments.map((assignment) => {
       const resource = resourcesByCode.get(assignment.resourceCode);
 
@@ -253,8 +308,42 @@ export class ResourceService implements OnModuleInit {
         );
       }
 
+      if (
+        resource.connectorType === 'postgres_broker' &&
+        !assignment.credentialReferenceId
+      ) {
+        throw new BadRequestException(
+          'Для PostgreSQL необходимо выбрать конкретную учётную запись',
+        );
+      }
+
+      const requestedReferenceId =
+        assignment.credentialReferenceId ?? resource.credentialReferenceId;
+      const reference = referencesById.get(requestedReferenceId);
+
+      if (!reference) {
+        throw new NotFoundException('Выбранная учётная запись недоступна');
+      }
+
+      if (
+        reference.connectorType !== resource.connectorType ||
+        this.normalizeTarget(reference.targetUrl) !==
+          this.normalizeTarget(resource.targetUrl)
+      ) {
+        throw new BadRequestException(
+          'Учётная запись не относится к выбранному сервису',
+        );
+      }
+
+      if (!this.isCredentialAssignableToResource(resource, reference)) {
+        throw new BadRequestException(
+          'Выбранная служебная учётная запись не может быть назначена пользователю этого ресурса',
+        );
+      }
+
       return {
         resourceCode: resource.code,
+        credentialReferenceId: reference.id,
         values: this.normalizeUserAccessPolicy(
           assignment.accessPolicy ?? defaultUserAccessPolicy(),
         ),
@@ -289,39 +378,44 @@ export class ResourceService implements OnModuleInit {
 
           const now = new Date();
           await repository.save(
-            normalizedPolicies.map(({ resourceCode, values }) => {
-              const current = existingByCode.get(resourceCode);
-              const changed =
-                !current ||
-                JSON.stringify(this.toUserAccessPolicyValues(current)) !==
-                  JSON.stringify(values);
-              if (!current) {
-                return repository.create({
-                  username: normalizedUsername,
-                  resourceCode,
-                  ...values,
-                  assignedAt: now,
-                  assignedBy,
-                  lastReviewedAt: null,
-                  lastReviewedBy: null,
-                  reviewDueAt: new Date(
-                    now.getTime() + 90 * 24 * 60 * 60 * 1000,
-                  ),
-                });
-              }
-              if (changed) {
-                Object.assign(current, values, {
-                  assignedAt: now,
-                  assignedBy,
-                  lastReviewedAt: null,
-                  lastReviewedBy: null,
-                  reviewDueAt: new Date(
-                    now.getTime() + 90 * 24 * 60 * 60 * 1000,
-                  ),
-                });
-              }
-              return current;
-            }),
+            normalizedPolicies.map(
+              ({ resourceCode, credentialReferenceId, values }) => {
+                const current = existingByCode.get(resourceCode);
+                const changed =
+                  !current ||
+                  current.credentialReferenceId !== credentialReferenceId ||
+                  JSON.stringify(this.toUserAccessPolicyValues(current)) !==
+                    JSON.stringify(values);
+                if (!current) {
+                  return repository.create({
+                    username: normalizedUsername,
+                    resourceCode,
+                    credentialReferenceId,
+                    ...values,
+                    assignedAt: now,
+                    assignedBy,
+                    lastReviewedAt: null,
+                    lastReviewedBy: null,
+                    reviewDueAt: new Date(
+                      now.getTime() + 90 * 24 * 60 * 60 * 1000,
+                    ),
+                  });
+                }
+                if (changed) {
+                  Object.assign(current, values, {
+                    credentialReferenceId,
+                    assignedAt: now,
+                    assignedBy,
+                    lastReviewedAt: null,
+                    lastReviewedBy: null,
+                    reviewDueAt: new Date(
+                      now.getTime() + 90 * 24 * 60 * 60 * 1000,
+                    ),
+                  });
+                }
+                return current;
+              },
+            ),
           );
         }
       },
@@ -351,6 +445,42 @@ export class ResourceService implements OnModuleInit {
       endHour: policy.endHour,
       allowedWeekdays: policy.allowedWeekdays,
     };
+  }
+
+  private normalizeTarget(targetUrl: string | null): string {
+    if (!targetUrl) return '';
+    try {
+      const target = new URL(targetUrl);
+      const path = target.pathname.replace(/\/+$/, '') || '/';
+      return `${target.protocol.toLowerCase()}//${target.host.toLowerCase()}${path}${target.search}`;
+    } catch {
+      return targetUrl.trim().replace(/\/+$/, '').toLowerCase();
+    }
+  }
+
+  private isCredentialAssignableToResource(
+    resource: ResourceSummary,
+    reference: CredentialReference,
+  ): boolean {
+    if (reference.id === resource.credentialReferenceId) {
+      return true;
+    }
+
+    if (resource.criticalResource) {
+      return (
+        reference.accountType === 'INTERACTIVE_ADMIN' ||
+        reference.accountType === 'EMERGENCY'
+      );
+    }
+
+    if (
+      reference.accountType === 'INTERACTIVE_ADMIN' ||
+      reference.accountType === 'EMERGENCY'
+    ) {
+      return false;
+    }
+
+    return !reference.vaultPath.endsWith('/jit-manager');
   }
 
   private normalizeUserAccessPolicy(

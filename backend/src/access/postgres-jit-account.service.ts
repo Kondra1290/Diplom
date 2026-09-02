@@ -63,13 +63,15 @@ export class PostgresJitAccountService implements OnApplicationBootstrap {
     resource: Resource,
     identity: LdapUserIdentity,
   ): Promise<PostgresSessionState> {
-    const suffix = randomBytes(8).toString('hex');
     const normalizedOwner =
       identity.username
         .toLowerCase()
         .replace(/[^a-z0-9]/g, '')
         .slice(0, 20) || 'user';
-    const targetUsername = `pm_jit_${normalizedOwner}_${suffix}`;
+    const identityMapped = resource.code === 'postgres-demo';
+    const targetUsername = identityMapped
+      ? identity.username.trim().toLowerCase()
+      : `pm_jit_${normalizedOwner}_${randomBytes(8).toString('hex')}`;
     const expiresAt = new Date(
       Date.now() +
         Math.min(86_400, Math.max(60, resource.sessionTtlSeconds)) * 1000,
@@ -84,14 +86,23 @@ export class PostgresJitAccountService implements OnApplicationBootstrap {
       );
       manager = SensitiveCredential.consume(rawSecret);
       rawSecret = undefined;
-      const created = await this.connector.createDynamicSession(
-        resource,
-        identity.username,
-        identity.groups,
-        manager,
-        targetUsername,
-        expiresAt,
-      );
+      const created = identityMapped
+        ? {
+            session: await this.connector.createIdentityMappedSession(
+              resource,
+              identity.username,
+              manager,
+            ),
+            inheritedRole: targetUsername,
+          }
+        : await this.connector.createDynamicSession(
+            resource,
+            identity.username,
+            identity.groups,
+            manager,
+            targetUsername,
+            expiresAt,
+          );
       const lease = await this.repository.save({
         correlationId,
         resourceCode: resource.code,
@@ -114,7 +125,9 @@ export class PostgresJitAccountService implements OnApplicationBootstrap {
         actorRole: identity.role,
         actorGroups: identity.groups,
         objectName: resource.code,
-        message: `Создана временная роль ${targetUsername} до ${expiresAt.toISOString()}`,
+        message: identityMapped
+          ? `Открыта сессия PostgreSQL с сопоставлением PAM-пользователя роли ${targetUsername}`
+          : `Создана временная роль ${targetUsername} до ${expiresAt.toISOString()}`,
       });
       return created.session;
     } catch (error: unknown) {
@@ -143,11 +156,19 @@ export class PostgresJitAccountService implements OnApplicationBootstrap {
       );
       manager = SensitiveCredential.consume(rawSecret);
       rawSecret = undefined;
-      await this.connector.dropDynamicRole(
-        resource,
-        lease.targetUsername,
-        manager,
-      );
+      if (lease.targetUsername.startsWith('pm_jit_')) {
+        await this.connector.dropDynamicRole(
+          resource,
+          lease.targetUsername,
+          manager,
+        );
+      } else {
+        await this.connector.deactivateIdentityRole(
+          resource,
+          lease.targetUsername,
+          manager,
+        );
+      }
       const status =
         lease.expiresAt.getTime() <= Date.now() ? 'EXPIRED' : 'REVOKED';
       await this.repository.update(
@@ -162,7 +183,9 @@ export class PostgresJitAccountService implements OnApplicationBootstrap {
         actionCode: 'manage_jit_account',
         actorUsername: recovery ? 'backend-recovery' : lease.ownerUsername,
         objectName: lease.resourceCode,
-        message: `Временная роль ${lease.targetUsername} удалена`,
+        message: lease.targetUsername.startsWith('pm_jit_')
+          ? `Временная роль ${lease.targetUsername} удалена`
+          : `Временные данные входа роли ${lease.targetUsername} удалены`,
       });
     } catch (error: unknown) {
       await this.repository.update(

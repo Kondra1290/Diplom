@@ -64,6 +64,13 @@ export class LdapUserResourceAccessDto {
   @MaxLength(128)
   resourceCode!: string;
 
+  @IsOptional()
+  @IsString()
+  @Matches(
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
+  )
+  credentialReferenceId?: string;
+
   @IsIn(['standard', 'read_only', 'read_write'])
   accessLevel!: 'standard' | 'read_only' | 'read_write';
 
@@ -118,6 +125,10 @@ export class CreateLdapUserDto {
   @ValidateNested({ each: true })
   @Type(() => LdapUserResourceAccessDto)
   resourceAccesses!: LdapUserResourceAccessDto[];
+
+  @IsOptional()
+  @IsBoolean()
+  systemAdministrator?: boolean;
 
   @IsOptional()
   @IsBoolean()

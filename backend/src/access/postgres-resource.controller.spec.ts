@@ -6,7 +6,12 @@ import { PostgresResourceController } from './postgres-resource.controller';
 describe('PostgresResourceController', () => {
   it('uses a per-response nonce so the protected page can load its UI', async () => {
     const accessService = {
-      requirePostgresSession: jest.fn().mockResolvedValue(undefined),
+      requirePostgresSession: jest.fn().mockResolvedValue({
+        resourceCode: 'postgres-demo',
+        databaseRole: 'pm_demo_reader',
+        accessMode: 'read_only',
+        canManageAccounts: false,
+      }),
     };
     const headers = new Map<string, string>();
     let body = '';
@@ -79,5 +84,40 @@ describe('PostgresResourceController', () => {
       'SELECT 1',
       '127.0.0.1',
     );
+  });
+
+  it('shows account provisioning only for the privileged PostgreSQL resource', async () => {
+    const accessService = {
+      requirePostgresSession: jest.fn().mockResolvedValue({
+        resourceCode: 'postgres-superuser-test',
+        databaseRole: 'postgres',
+        accessMode: 'read_write',
+        canManageAccounts: true,
+      }),
+    };
+    let body = '';
+    const response = {
+      setHeader: jest.fn(),
+      type: jest.fn().mockReturnThis(),
+      send: jest.fn((value: string) => {
+        body = value;
+      }),
+    } as unknown as Response;
+    const controller = new PostgresResourceController(
+      accessService as unknown as AccessService,
+    );
+
+    await controller.page(
+      'ivanov',
+      'AA11',
+      '11111111-1111-4111-8111-111111111111',
+      '127.0.0.1',
+      response,
+    );
+
+    expect(body).toContain('id="open-account"');
+    expect(body).toContain('Создать учётную запись');
+    expect(body).toContain('Только DQL');
+    expect(body).not.toContain('generated-password');
   });
 });

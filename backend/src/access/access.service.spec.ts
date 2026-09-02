@@ -14,6 +14,8 @@ import { PostgresResourceConnectorService } from './postgres-resource-connector.
 import { WebResourceConnectorService } from './web-resource-connector.service';
 import { AccessApprovalService } from './access-approval.service';
 import { PostgresJitAccountService } from './postgres-jit-account.service';
+import { VaultRotationService } from '../integrations/vault-rotation.service';
+import { DataSource } from 'typeorm';
 
 describe('AccessService', () => {
   const resourceAccessPolicy = {
@@ -61,6 +63,7 @@ describe('AccessService', () => {
   const resourceService = {
     findActiveByCode: jest.fn(),
     findUserAccessPolicy: jest.fn(),
+    findUserCredentialReference: jest.fn(),
   };
   const accessRequestService = {
     createPending: jest.fn(),
@@ -108,10 +111,22 @@ describe('AccessService', () => {
   const postgresJitAccountService = {
     create: jest.fn(),
   };
+  const vaultRotationService = {
+    writeCredential: jest.fn(),
+    deleteCredential: jest.fn(),
+  };
+  const dataSource = {
+    getRepository: jest.fn(() => ({
+      findOne: jest.fn(),
+      create: jest.fn((value: unknown) => value),
+      save: jest.fn((value: unknown) => value),
+    })),
+  };
 
   beforeEach(async () => {
     jest.clearAllMocks();
     resourceService.findUserAccessPolicy.mockResolvedValue(undefined);
+    resourceService.findUserCredentialReference.mockResolvedValue(undefined);
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -173,6 +188,14 @@ describe('AccessService', () => {
         {
           provide: PostgresJitAccountService,
           useValue: postgresJitAccountService,
+        },
+        {
+          provide: VaultRotationService,
+          useValue: vaultRotationService,
+        },
+        {
+          provide: DataSource,
+          useValue: dataSource,
         },
       ],
     }).compile();

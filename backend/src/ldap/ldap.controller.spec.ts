@@ -20,8 +20,8 @@ describe('LdapController administrator login', () => {
     process.env.FRONTEND_ORIGINS =
       'https://localhost:5173,https://127.0.0.1:5173';
     const identity: LdapUserIdentity = {
-      username: 'admin1',
-      displayName: 'Admin User',
+      username: 'admin2',
+      displayName: 'Second Admin',
       groups: ['admins'],
       role: 'user',
       canManageSystem: true,
@@ -35,13 +35,13 @@ describe('LdapController administrator login', () => {
     } as unknown as Response;
     const controller = new LdapController(ldapService);
 
-    await controller.completeAdministratorLogin('admin1', response);
+    await controller.completeAdministratorLogin('admin2', response);
 
-    expect(ldapService.findIdentity).toHaveBeenCalledWith('admin1');
+    expect(ldapService.findIdentity).toHaveBeenCalledWith('admin2');
     expect(response.redirect).toHaveBeenCalledWith(303, '/ldap/admin-console');
   });
 
-  it('rejects a certificate that does not resolve to admin1', async () => {
+  it('rejects a certificate without the system administrator role', async () => {
     const identity: LdapUserIdentity = {
       username: 'ivanov',
       displayName: 'Ivan Ivanov',
@@ -64,10 +64,10 @@ describe('LdapController administrator login', () => {
     expect(response.redirect).not.toHaveBeenCalled();
   });
 
-  it('serves the administrator console only after validating admin1', async () => {
+  it('serves the administrator console after validating a system administrator', async () => {
     const identity: LdapUserIdentity = {
-      username: 'admin1',
-      displayName: 'Admin User',
+      username: 'admin2',
+      displayName: 'Second Admin',
       groups: ['admins'],
       role: 'user',
       canManageSystem: true,
@@ -82,9 +82,9 @@ describe('LdapController administrator login', () => {
     } as unknown as Response;
     const controller = new LdapController(ldapService);
 
-    await controller.renderAdministratorConsole('admin1', response);
+    await controller.renderAdministratorConsole('admin2', response);
 
-    expect(ldapService.findIdentity).toHaveBeenCalledWith('admin1');
+    expect(ldapService.findIdentity).toHaveBeenCalledWith('admin2');
     expect(response.setHeader).toHaveBeenCalledWith(
       'Content-Security-Policy',
       expect.stringContaining("script-src 'self'"),
@@ -97,6 +97,12 @@ describe('LdapController administrator login', () => {
   it.each([
     {
       username: 'admin1',
+      canManageSystem: true,
+      canApproveAccess: false,
+      expectedLocation: '/ldap/admin-console',
+    },
+    {
+      username: 'admin2',
       canManageSystem: true,
       canApproveAccess: false,
       expectedLocation: '/ldap/admin-console',
@@ -143,10 +149,10 @@ describe('LdapController administrator login', () => {
     },
   );
 
-  it('confirms hardware administrator presence only for admin1', async () => {
+  it('confirms administrator presence for any system administrator', async () => {
     const identity: LdapUserIdentity = {
-      username: 'admin1',
-      displayName: 'Admin User',
+      username: 'admin2',
+      displayName: 'Second Admin',
       groups: ['admins'],
       role: 'user',
       canManageSystem: true,
@@ -158,7 +164,7 @@ describe('LdapController administrator login', () => {
     const controller = new LdapController(ldapService);
 
     await expect(
-      controller.verifyAdministratorPresence('admin1'),
+      controller.verifyAdministratorPresence('admin2'),
     ).resolves.toEqual({ present: true });
   });
 });

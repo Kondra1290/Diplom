@@ -55,6 +55,10 @@ export interface ResourceAdministrationSummary {
     id: string;
     label: string;
   };
+  credentialReferences: Array<{
+    id: string;
+    label: string;
+  }>;
   allowedAction: string;
   connectorType: string;
   targetUrl: string | null;
@@ -133,7 +137,16 @@ export class ResourceAdministrationService {
         );
       }
 
-      return this.toSummary(resource, reference);
+      const compatibleReferences = credentialReferences.filter(
+        (candidate) =>
+          candidate.active &&
+          candidate.connectorType === resource.connectorType &&
+          this.normalizeOptionalTarget(candidate.targetUrl) ===
+            this.normalizeOptionalTarget(resource.targetUrl) &&
+          this.isAssignableCredentialReference(resource, candidate),
+      );
+
+      return this.toSummary(resource, reference, compatibleReferences);
     });
   }
 
@@ -758,6 +771,7 @@ export class ResourceAdministrationService {
   private toSummary(
     resource: Resource,
     credentialReference: CredentialReference,
+    compatibleReferences: CredentialReference[] = [credentialReference],
   ): ResourceAdministrationSummary {
     return {
       code: resource.code,
@@ -767,6 +781,9 @@ export class ResourceAdministrationService {
         id: credentialReference.id,
         label: credentialReference.label,
       },
+      credentialReferences: compatibleReferences
+        .map((reference) => ({ id: reference.id, label: reference.label }))
+        .sort((left, right) => left.label.localeCompare(right.label, 'ru')),
       allowedAction: resource.allowedAction,
       connectorType: resource.connectorType,
       targetUrl: resource.targetUrl,
@@ -787,6 +804,37 @@ export class ResourceAdministrationService {
       createdAt: resource.createdAt,
       updatedAt: resource.updatedAt,
     };
+  }
+
+  private isAssignableCredentialReference(
+    resource: Resource,
+    reference: CredentialReference,
+  ): boolean {
+    if (reference.id === resource.credentialReferenceId) {
+      return true;
+    }
+
+    if (resource.criticalResource) {
+      return (
+        reference.accountType === 'INTERACTIVE_ADMIN' ||
+        reference.accountType === 'EMERGENCY'
+      );
+    }
+
+    if (
+      reference.accountType === 'INTERACTIVE_ADMIN' ||
+      reference.accountType === 'EMERGENCY'
+    ) {
+      return false;
+    }
+
+    // The JIT manager is an internal control account used to create temporary
+    // roles.  It must never appear as a user-selectable database identity.
+    return !reference.vaultPath.endsWith('/jit-manager');
+  }
+
+  private normalizeOptionalTarget(targetUrl: string | null): string {
+    return targetUrl ? this.normalizeTargetUrl(targetUrl) : '';
   }
 
   private normalizeAllowedCidrs(values: string[]): string[] {
@@ -923,16 +971,21 @@ export class ResourceAdministrationService {
       const database = decodeURIComponent(
         url.pathname.replace(/^\/+|\/+$/g, ''),
       );
+      const authority = `${url.hostname.toLowerCase()}:${url.port || '5432'}`;
+      const loopback = ['127.0.0.1', 'localhost', '::1'].includes(
+        url.hostname.toLowerCase(),
+      );
+      const allowedTargets = this.allowedTargetAuthorities();
 
       if (
         url.protocol !== 'postgresql:' ||
-        !['127.0.0.1', 'localhost', '::1'].includes(url.hostname) ||
+        (!loopback && !allowedTargets.has(authority)) ||
         url.username ||
         url.password ||
         database !== 'protected_resource_demo'
       ) {
         throw new BadRequestException(
-          'PostgreSQL broker target must be the credential-free local demonstration database',
+          'PostgreSQL broker target must be the credential-free demonstration database from ACCESS_TARGET_ALLOWLIST',
         );
       }
 
@@ -946,18 +999,22 @@ export class ResourceAdministrationService {
     }
 
     const authority = `${url.hostname.toLowerCase()}:${url.port || '443'}`;
-    const allowedTargets = new Set(
-      (this.configService.get<string>('ACCESS_TARGET_ALLOWLIST') ?? '')
-        .split(',')
-        .map((value) => value.trim().toLowerCase())
-        .filter(Boolean),
-    );
+    const allowedTargets = this.allowedTargetAuthorities();
 
     if (!allowedTargets.has(authority)) {
       throw new BadRequestException(
         'Целевой URL отсутствует в ACCESS_TARGET_ALLOWLIST',
       );
     }
+  }
+
+  private allowedTargetAuthorities(): Set<string> {
+    return new Set(
+      (this.configService.get<string>('ACCESS_TARGET_ALLOWLIST') ?? '')
+        .split(',')
+        .map((value) => value.trim().toLowerCase())
+        .filter(Boolean),
+    );
   }
 
   private async detectConnector(target: string): Promise<ConnectorType> {
