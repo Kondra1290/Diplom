@@ -88,4 +88,18 @@ describe('ResourceController', () => {
       }),
     );
   });
+
+  it('returns no protected resources to a system management identity', async () => {
+    ldapService.findIdentity.mockResolvedValue({
+      username: 'admin1',
+      displayName: 'Admin User',
+      groups: ['admins', 'employees'],
+      role: 'user',
+      canManageSystem: true,
+    });
+
+    await expect(controller.list('admin1', '127.0.0.1')).resolves.toEqual([]);
+    expect(resourceService.listActive).not.toHaveBeenCalled();
+    expect(opaService.isAllowed).not.toHaveBeenCalled();
+  });
 });

@@ -84,6 +84,7 @@ export class VaultService implements OnModuleDestroy {
   private cachedToken?: CachedVaultToken;
   private loginInFlight?: Promise<string>;
   private renewalInFlight?: Promise<string>;
+  private renewalTimer?: NodeJS.Timeout;
 
   constructor(
     private readonly httpService: HttpService,
@@ -127,10 +128,7 @@ export class VaultService implements OnModuleDestroy {
   }
 
   onModuleDestroy(): void {
-    if (this.cachedToken) {
-      this.cachedToken.value = '';
-      this.cachedToken = undefined;
-    }
+    this.clearCachedToken();
     this.loginInFlight = undefined;
     this.renewalInFlight = undefined;
     this.secretId = undefined;
@@ -442,13 +440,58 @@ export class VaultService implements OnModuleDestroy {
       renewAt: now + leaseMilliseconds - renewalLead,
       expiresAt: now + leaseMilliseconds,
     };
+    this.scheduleTokenRenewal(token);
   }
 
   private clearCachedToken(): void {
+    if (this.renewalTimer) {
+      clearTimeout(this.renewalTimer);
+      this.renewalTimer = undefined;
+    }
     if (this.cachedToken) {
       this.cachedToken.value = '';
       this.cachedToken = undefined;
     }
+  }
+
+  private scheduleTokenRenewal(token: string): void {
+    if (this.renewalTimer) {
+      clearTimeout(this.renewalTimer);
+      this.renewalTimer = undefined;
+    }
+
+    const cached = this.cachedToken;
+    if (!cached?.renewable || cached.value !== token) return;
+
+    const delay = Math.max(1_000, cached.renewAt - Date.now());
+    this.renewalTimer = setTimeout(() => {
+      this.renewalTimer = undefined;
+      void this.renewToken(token).catch((error: unknown) => {
+        const current = this.cachedToken;
+        if (!current || current.value !== token) return;
+
+        const remaining = current.expiresAt - Date.now();
+        if (remaining > 1_000) {
+          this.renewalTimer = setTimeout(
+            () => this.scheduleTokenRenewal(token),
+            Math.min(5_000, Math.max(1_000, remaining - 1_000)),
+          );
+          this.renewalTimer.unref();
+          this.logger.warn('Vault service-token renewal will be retried');
+          return;
+        }
+
+        this.clearCachedToken();
+        this.logger.error(
+          `Vault service-token expired after renewal failure${
+            this.getHttpStatus(error) === undefined
+              ? ''
+              : ` (HTTP ${this.getHttpStatus(error)})`
+          }; restart the backend to obtain a new single-use AppRole credential`,
+        );
+      });
+    }, delay);
+    this.renewalTimer.unref();
   }
 
   private async getSecretId(): Promise<string> {

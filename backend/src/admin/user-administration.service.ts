@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 import { Attribute, Change, Client, Entry, escapeFilter } from 'ldapts';
 import {
+  BadRequestException,
   ConflictException,
   HttpException,
   Injectable,
@@ -107,6 +108,11 @@ export class UserAdministrationService {
       .filter((part): part is string => Boolean(part))
       .join(' ');
     const correlationId = randomUUID();
+
+    this.assertExclusiveSystemRole(
+      input.systemAdministrator === true,
+      input.resourceAccesses,
+    );
 
     await this.recordAudit(
       correlationId,
@@ -268,6 +274,11 @@ export class UserAdministrationService {
         const currentlyManagesSystem = currentGroupNames.has(managementGroup);
         const shouldManageSystem =
           input.systemAdministrator ?? currentlyManagesSystem;
+
+        this.assertExclusiveSystemRole(
+          shouldManageSystem,
+          input.resourceAccesses,
+        );
 
         if (currentlyManagesSystem && !shouldManageSystem) {
           if (normalizedUsername === context.actor.username.toLowerCase()) {
@@ -838,6 +849,17 @@ export class UserAdministrationService {
     }
 
     return groups;
+  }
+
+  private assertExclusiveSystemRole(
+    systemAdministrator: boolean,
+    resourceAccesses: ReadonlyArray<unknown>,
+  ): void {
+    if (systemAdministrator && resourceAccesses.length > 0) {
+      throw new BadRequestException(
+        'Системный администратор не может иметь доступ к защищённым ресурсам',
+      );
+    }
   }
 
   private getManagedAccessGroups(resources: ResourceSummary[]): Set<string> {

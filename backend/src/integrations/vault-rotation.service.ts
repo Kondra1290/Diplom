@@ -4,6 +4,7 @@ import { Agent } from 'node:https';
 import { HttpService } from '@nestjs/axios';
 import {
   Injectable,
+  Logger,
   OnModuleDestroy,
   ServiceUnavailableException,
 } from '@nestjs/common';
@@ -43,6 +44,7 @@ export interface VersionedCredentialSecret {
 /** Uses a dedicated AppRole that can only read and update managed credentials. */
 @Injectable()
 export class VaultRotationService implements OnModuleDestroy {
+  private readonly logger = new Logger(VaultRotationService.name);
   private readonly vaultAddress: string;
   private readonly roleId?: string;
   private secretId?: string;
@@ -50,6 +52,7 @@ export class VaultRotationService implements OnModuleDestroy {
   private readonly httpsAgent?: Agent;
   private cachedToken?: CachedToken;
   private renewalInFlight?: Promise<string>;
+  private renewalTimer?: NodeJS.Timeout;
 
   constructor(
     private readonly httpService: HttpService,
@@ -84,10 +87,7 @@ export class VaultRotationService implements OnModuleDestroy {
   }
 
   onModuleDestroy(): void {
-    if (this.cachedToken) {
-      this.cachedToken.value = '';
-      this.cachedToken = undefined;
-    }
+    this.clearCachedToken();
     this.secretId = undefined;
     this.wrappedSecretId = undefined;
     this.renewalInFlight = undefined;
@@ -318,13 +318,56 @@ export class VaultRotationService implements OnModuleDestroy {
       renewAt: now + lifetime - renewalLead,
       expiresAt: now + lifetime,
     };
+    this.scheduleTokenRenewal(token);
   }
 
   private clearCachedToken(): void {
+    if (this.renewalTimer) {
+      clearTimeout(this.renewalTimer);
+      this.renewalTimer = undefined;
+    }
     if (this.cachedToken) {
       this.cachedToken.value = '';
       this.cachedToken = undefined;
     }
+  }
+
+  private scheduleTokenRenewal(token: string): void {
+    if (this.renewalTimer) {
+      clearTimeout(this.renewalTimer);
+      this.renewalTimer = undefined;
+    }
+
+    const cached = this.cachedToken;
+    if (!cached?.renewable || cached.value !== token) return;
+
+    const delay = Math.max(1_000, cached.renewAt - Date.now());
+    this.renewalTimer = setTimeout(() => {
+      this.renewalTimer = undefined;
+      void this.renewToken(token).catch(() => {
+        const current = this.cachedToken;
+        if (!current || current.value !== token) return;
+
+        const remaining = current.expiresAt - Date.now();
+        if (remaining > 1_000) {
+          this.renewalTimer = setTimeout(
+            () => this.scheduleTokenRenewal(token),
+            Math.min(5_000, Math.max(1_000, remaining - 1_000)),
+          );
+          this.renewalTimer.unref();
+          this.logger.warn(
+            'Vault rotation service-token renewal will be retried',
+          );
+          return;
+        }
+
+        this.clearCachedToken();
+        this.logger.error(
+          'Vault rotation service-token expired after renewal failure; restart the backend to obtain a new single-use AppRole credential',
+        );
+      });
+    }, delay);
+    this.renewalTimer.unref();
   }
 
   private async getSecretId(): Promise<string> {

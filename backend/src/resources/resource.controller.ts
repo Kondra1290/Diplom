@@ -30,6 +30,11 @@ export class ResourceController {
     @Ip() ipAddress: string,
   ): Promise<ResourceSummary[]> {
     const identity = await this.ldapService.findIdentity(clientIdentity);
+
+    if (identity.canManageSystem) {
+      return [];
+    }
+
     const resources = await this.resourceService.listActive();
     const userPolicies = await this.resourceService.listUserAccessPolicies(
       identity.username,

@@ -228,6 +228,25 @@ export class AccessService {
       actionCode: 'resolve_identity',
     });
 
+    if (identity.canManageSystem) {
+      await this.accessRequestService.setStatus(correlationId, 'DENIED');
+      await this.auditService.record({
+        ...identityAudit,
+        eventTypeCode: 'OPA_DENY',
+        resultCode: 'DENY',
+        severityCode: 'WARN',
+        actionCode: 'check_access',
+        message:
+          'System management identities cannot access protected resources',
+      });
+
+      return {
+        allowed: false,
+        correlationId,
+        reason: 'denied_by_policy',
+      };
+    }
+
     const opaInput: OpaAccessInput = {
       user: {
         username: identity.username,
@@ -1331,6 +1350,13 @@ export class AccessService {
 
     try {
       const identity = await this.ldapService.findIdentity(clientIdentity);
+
+      if (identity.canManageSystem) {
+        throw new ForbiddenException(
+          'Учётная запись администратора предназначена только для Консоли управления',
+        );
+      }
+
       const userPolicy =
         (await this.resourceService.findUserAccessPolicy(
           identity.username,

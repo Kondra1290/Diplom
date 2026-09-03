@@ -421,6 +421,41 @@ describe('AccessService', () => {
     });
   });
 
+  it('denies protected resource access to a system management identity', async () => {
+    resourceService.findActiveByCode.mockResolvedValue({
+      id: 1,
+      code: 'test-app',
+      allowedAction: 'open_session',
+      vaultMount: 'secret',
+      vaultPath: 'test-app',
+      ...resourceAccessPolicy,
+    });
+    ldapService.findIdentity.mockResolvedValue({
+      username: 'admin1',
+      displayName: 'Admin User',
+      groups: ['admins', 'employees'],
+      role: 'user',
+      canManageSystem: true,
+    });
+
+    await expect(
+      service.requestAccess('admin1', 'A101', {
+        resource: 'test-app',
+        action: 'open_session',
+      }),
+    ).resolves.toMatchObject({
+      allowed: false,
+      reason: 'denied_by_policy',
+    });
+
+    expect(opaService.isAllowed).not.toHaveBeenCalled();
+    expect(vaultService.readSecret).not.toHaveBeenCalled();
+    expect(accessRequestService.setStatus).toHaveBeenCalledWith(
+      expect.any(String),
+      'DENIED',
+    );
+  });
+
   it('selects a certificate identity-specific PostgreSQL role secret', async () => {
     resourceService.findActiveByCode.mockResolvedValue({
       id: 4,

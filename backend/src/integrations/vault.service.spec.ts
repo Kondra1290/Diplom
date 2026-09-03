@@ -164,6 +164,33 @@ describe('VaultService', () => {
     );
   });
 
+  it('renews an idle service token before it expires', async () => {
+    jest.useFakeTimers({ now: 1_000 });
+    httpService.post
+      .mockReturnValueOnce(of(loginResponse('token-1', 60)))
+      .mockReturnValueOnce(of(loginResponse('token-1', 60)));
+    httpService.get.mockReturnValue(of(secretResponse()));
+    const service = createService();
+
+    try {
+      await service.readSecret<CredentialSecret>();
+      await jest.advanceTimersByTimeAsync(40_000);
+
+      expect(httpService.post).toHaveBeenCalledTimes(2);
+      expect(httpService.post).toHaveBeenNthCalledWith(
+        2,
+        'https://localhost:8300/v1/auth/token/renew-self',
+        {},
+        expect.objectContaining({
+          headers: { 'X-Vault-Token': 'token-1' },
+        }),
+      );
+    } finally {
+      service.onModuleDestroy();
+      jest.useRealTimers();
+    }
+  });
+
   it('renews once when Vault rejects a cached service token', async () => {
     httpService.post
       .mockReturnValueOnce(of(loginResponse('token-1')))

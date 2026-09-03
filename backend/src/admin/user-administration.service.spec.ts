@@ -305,6 +305,98 @@ describe('UserAdministrationService', () => {
     expect(client.modify).toHaveBeenCalledTimes(1);
   });
 
+  it('rejects creating a system administrator with protected resources', async () => {
+    await expect(
+      service.create(
+        {
+          username: 'admin2',
+          firstName: 'Anna',
+          surname: 'Adminova',
+          systemAdministrator: true,
+          resourceAccesses: [
+            { resourceCode: 'grafana', accessLevel: 'standard' },
+          ],
+        },
+        {
+          actor: {
+            username: 'admin1',
+            displayName: 'Admin User',
+            role: 'user',
+            groups: ['admins'],
+            canManageSystem: true,
+          },
+          ipAddress: '127.0.0.1',
+        },
+      ),
+    ).rejects.toThrow(
+      'Системный администратор не может иметь доступ к защищённым ресурсам',
+    );
+
+    expect(ldapManagementCredentialService.withClient).not.toHaveBeenCalled();
+    expect(client.add).not.toHaveBeenCalled();
+  });
+
+  it('rejects assigning protected resources to an existing system administrator', async () => {
+    const administratorGroup = {
+      dn: 'cn=admins,ou=Groups,dc=corp,dc=test',
+      cn: 'admins',
+      objectClass: ['top', 'groupOfNames'],
+      member: ['uid=admin2,ou=People,dc=corp,dc=test'],
+    };
+    client.search.mockImplementation(
+      (_dn: string, options: { filter: unknown }) => {
+        const filter = String(options.filter);
+
+        if (filter.includes('(uid=admin2)')) {
+          return Promise.resolve({
+            searchEntries: [
+              {
+                dn: 'uid=admin2,ou=People,dc=corp,dc=test',
+                uid: 'admin2',
+                cn: 'Anna Adminova',
+                displayName: 'Anna Adminova',
+                sn: 'Adminova',
+              },
+            ],
+          });
+        }
+
+        if (filter.includes('(member=uid=admin2')) {
+          return Promise.resolve({ searchEntries: [administratorGroup] });
+        }
+
+        return Promise.resolve({ searchEntries: [] });
+      },
+    );
+
+    await expect(
+      service.updateAccess(
+        'admin2',
+        {
+          systemAdministrator: true,
+          resourceAccesses: [
+            { resourceCode: 'test-app', accessLevel: 'standard' },
+          ],
+        },
+        {
+          actor: {
+            username: 'admin1',
+            displayName: 'Admin User',
+            role: 'user',
+            groups: ['admins'],
+            canManageSystem: true,
+          },
+          ipAddress: '127.0.0.1',
+        },
+      ),
+    ).rejects.toThrow(
+      'Системный администратор не может иметь доступ к защищённым ресурсам',
+    );
+
+    expect(client.modify).not.toHaveBeenCalled();
+    expect(resourceService.replaceUserAccessPolicies).not.toHaveBeenCalled();
+  });
+
   it('changes resource groups and assigns the generic PostgreSQL resource group', async () => {
     client.search.mockImplementation(
       (_dn: string, options: { filter: unknown }) => {
