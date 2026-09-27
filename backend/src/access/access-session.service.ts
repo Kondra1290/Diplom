@@ -11,6 +11,7 @@ import { Resource } from '../resources/resource.entity';
 import { AccessRequestService } from './access-request.service';
 import { DemoResourceConnectorService } from './demo-resource-connector.service';
 import { PostgresJitAccountService } from './postgres-jit-account.service';
+import { FormCookieConnectorService } from './form-cookie-connector.service';
 import {
   disposeTargetSessionState,
   TargetSessionState,
@@ -43,6 +44,7 @@ export class AccessSessionService implements OnModuleDestroy {
     private readonly accessRequestService: AccessRequestService,
     private readonly demoResourceConnectorService: DemoResourceConnectorService,
     private readonly postgresJitAccountService: PostgresJitAccountService,
+    private readonly formCookieConnectorService: FormCookieConnectorService,
   ) {
     this.cleanupTimer = setInterval(() => {
       void this.expireSessions();
@@ -311,6 +313,11 @@ export class AccessSessionService implements OnModuleDestroy {
           session.resource,
           session.targetSession,
         );
+      } else if (session.targetSession.kind === 'form-cookie') {
+        await this.formCookieConnectorService.closeSession(
+          session.resource,
+          session.targetSession,
+        );
       }
     } catch (error: unknown) {
       this.logger.warn(
@@ -353,7 +360,9 @@ export class AccessSessionService implements OnModuleDestroy {
             ? `/postgres/${session.id}/`
             : session.resource.connectorType === 'demo_cookie_proxy'
               ? `/demo/${session.id}/`
-              : `/access/sessions/${session.id}/content`,
+              : session.resource.connectorType === 'form_cookie_proxy'
+                ? `/connector/${session.id}/`
+                : `/access/sessions/${session.id}/content`,
     };
   }
 }

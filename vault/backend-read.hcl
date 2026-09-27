@@ -26,6 +26,12 @@ path "secret/data/postgres-demo/jit-manager" {
   capabilities = ["read"]
 }
 
+# Accounts created through the privileged PostgreSQL broker are selected per
+# PAM user. The policy exposes values only to the backend, never to browsers.
+path "secret/data/postgres-demo/managed/*" {
+  capabilities = ["read"]
+}
+
 path "secret/data/resources/706fcaf8-7faa-426d-aa74-f39c8720084f" {
   capabilities = ["read"]
 }
@@ -41,6 +47,10 @@ path "transit/sign/pam-audit-checkpoint" {
 # Backend may sign only validated client CSRs through the constrained role.
 # The intermediate CA private key is never exportable through this policy.
 path "pki_int/sign/pam-client" {
+  capabilities = ["update"]
+}
+
+path "pki_int/sign/pam-enrollment-station" {
   capabilities = ["update"]
 }
 

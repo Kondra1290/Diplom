@@ -7,10 +7,19 @@ Backend больше не использует `cn=admin,dc=corp,dc=test`. Вс�
 
 `uid=pm-ldap-manager,ou=ServiceAccounts,dc=corp,dc=test`
 
-Её ACL разрешают управлять пользователями в `ou=People` и прикладными группами
-ресурсов, но не разрешают изменять `admins`, `cn=config` и другие служебные
-записи. Пароль находится в `secret/ldap-service-account`, не хранится в `.env`
-и меняется самим backend через LDAPS.
+Её ACL разрешают управлять пользователями в `ou=People`, прикладными группами
+ресурсов и только атрибутами членства группы `admins`. Это позволяет консоли
+назначать и снимать роль системного администратора, но не позволяет менять
+саму запись группы, `cn=config` и другие служебные записи. Пароль находится в
+`secret/ldap-service-account`, не хранится в `.env` и меняется самим backend
+через LDAPS.
+
+Для ранее развёрнутого LDAP узкое право на управление членством `admins`
+добавляется один раз локально на LDAP-сервере:
+
+```bash
+sudo bash /media/sf_Diplom/ldap/enable-system-admin-group-management.sh
+```
 
 Установлен Vault Community 2.0.3. Встроенные self-managed static roles LDAP
 Secrets Engine требуют Vault Enterprise, поэтому проект использует

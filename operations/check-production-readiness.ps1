@@ -31,6 +31,8 @@ function Require-ProductionSetting {
 foreach ($name in @(
   'NODE_ENV',
   'FRONTEND_ORIGINS',
+  'STATION_BOOTSTRAP_PORT',
+  'STATION_BOOTSTRAP_PUBLIC_URL',
   'HTTPS_KEY_PATH',
   'HTTPS_CERT_PATH',
   'HTTPS_CA_PATH',
@@ -51,12 +53,15 @@ foreach ($name in @(
   'VAULT_ROLE_ID',
   'VAULT_ROTATION_ROLE_ID',
   'VAULT_CA_PATH',
+  'VAULT_PKI_STATION_ROLE',
   'PGHOST',
   'PGPORT',
   'PGUSER',
   'PGPASSWORD',
   'PGDATABASE',
   'PGSSL_MODE',
+  'POSTGRES_RESOURCE_HOST',
+  'POSTGRES_RESOURCE_PORT',
   'POSTGRES_RESOURCE_SSL_MODE',
   'DB_SYNCHRONIZE',
   'ACCESS_TARGET_ALLOWLIST',
@@ -111,6 +116,21 @@ if ($settings.PGSSL_MODE -eq 'verify-full' -and -not $settings.PGSSL_CA_PATH) {
   Add-ReadinessIssue 'PGSSL_CA_PATH is required when PGSSL_MODE=verify-full.'
 }
 
+$pamDatabasePort = 0
+$resourceDatabasePort = 0
+if (-not [int]::TryParse($settings.PGPORT, [ref]$pamDatabasePort) -or $pamDatabasePort -lt 1 -or $pamDatabasePort -gt 65535) {
+  Add-ReadinessIssue 'PGPORT must be a valid TCP port.'
+}
+if (-not [int]::TryParse($settings.POSTGRES_RESOURCE_PORT, [ref]$resourceDatabasePort) -or $resourceDatabasePort -lt 1 -or $resourceDatabasePort -gt 65535) {
+  Add-ReadinessIssue 'POSTGRES_RESOURCE_PORT must be a valid TCP port.'
+}
+
+$pamDatabaseAuthority = "$($settings.PGHOST.Trim().ToLowerInvariant()):$pamDatabasePort"
+$resourceDatabaseAuthority = "$($settings.POSTGRES_RESOURCE_HOST.Trim().ToLowerInvariant()):$resourceDatabasePort"
+if ($pamDatabaseAuthority -eq $resourceDatabaseAuthority) {
+  Add-ReadinessIssue 'PAM PostgreSQL and protected PostgreSQL resource must use different host:port endpoints.'
+}
+
 if ($settings.POSTGRES_RESOURCE_SSL_MODE -notin @('disable', 'verify-full')) {
   Add-ReadinessIssue 'POSTGRES_RESOURCE_SSL_MODE must be disable or verify-full.'
 }
@@ -120,6 +140,13 @@ if (
   -not $settings.POSTGRES_RESOURCE_SSL_CA_PATH
 ) {
   Add-ReadinessIssue 'POSTGRES_RESOURCE_SSL_CA_PATH is required when POSTGRES_RESOURCE_SSL_MODE=verify-full.'
+}
+
+if (
+  $settings.POSTGRES_RESOURCE_SSL_MODE -eq 'disable' -and
+  $settings.POSTGRES_RESOURCE_HOST.Trim().ToLowerInvariant() -notin $loopbackHosts
+) {
+  Add-ReadinessIssue 'POSTGRES_RESOURCE_SSL_MODE=verify-full is required for a non-loopback PostgreSQL resource host.'
 }
 
 if ($settings.LDAP_URL -notmatch '^ldaps://') {
@@ -154,6 +181,18 @@ foreach ($target in @(
   if ($target -notmatch '^[A-Za-z0-9.-]+:\d{1,5}$') {
     Add-ReadinessIssue "ACCESS_TARGET_ALLOWLIST contains an invalid host:port: $target"
   }
+}
+
+$allowedTargetAuthorities = @(
+  $settings.ACCESS_TARGET_ALLOWLIST.Split(',') |
+    ForEach-Object { $_.Trim().ToLowerInvariant() } |
+    Where-Object { $_ }
+)
+if ($resourceDatabaseAuthority -notin $allowedTargetAuthorities) {
+  Add-ReadinessIssue 'ACCESS_TARGET_ALLOWLIST must contain the protected PostgreSQL resource endpoint.'
+}
+if ($pamDatabaseAuthority -in $allowedTargetAuthorities) {
+  Add-ReadinessIssue 'ACCESS_TARGET_ALLOWLIST must not contain the PAM PostgreSQL endpoint.'
 }
 
 if ($settings.FRONTEND_ORIGINS -match '(^|,)\s*\*\s*(,|$)') {

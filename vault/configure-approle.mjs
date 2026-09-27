@@ -150,6 +150,7 @@ function configureAppRole(rootToken) {
     "token_type=service",
     "token_ttl=15m",
     "token_max_ttl=0",
+    "token_explicit_max_ttl=0",
     "token_period=15m",
     "token_no_default_policy=true",
     "secret_id_ttl=10m",

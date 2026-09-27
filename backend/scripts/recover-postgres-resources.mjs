@@ -12,10 +12,22 @@ const includePrivileged = process.argv.includes('--include-privileged');
 const resourceCodes = includePrivileged
   ? ['postgres-demo', 'postgres-superuser-test']
   : ['postgres-demo'];
+const resourceHost = requireSetting('POSTGRES_RESOURCE_HOST');
+const resourcePort = Number(requireSetting('POSTGRES_RESOURCE_PORT'));
+if (
+  !Number.isInteger(resourcePort) ||
+  resourcePort < 1 ||
+  resourcePort > 65535
+) {
+  throw new Error('POSTGRES_RESOURCE_PORT must be a valid TCP port');
+}
+const expectedTarget = `postgresql://${resourceHost}:${resourcePort}/protected_resource_demo`;
 
 for (const path of [certificatePath, keyPath, caPath]) {
   if (!path || !existsSync(path)) {
-    throw new Error(`Required certificate file is missing: ${path ?? '<empty>'}`);
+    throw new Error(
+      `Required certificate file is missing: ${path ?? '<empty>'}`,
+    );
   }
 }
 
@@ -75,10 +87,7 @@ const resources = resourceCodes.map((code) => {
   if (resource.connectorType !== 'postgres_broker') {
     throw new Error(`Unexpected connector for ${code}`);
   }
-  if (
-    resource.targetUrl !==
-    'postgresql://192.168.56.11:5432/protected_resource_demo'
-  ) {
+  if (resource.targetUrl !== expectedTarget) {
     throw new Error(`Unexpected remote PostgreSQL target for ${code}`);
   }
   return resource;
@@ -121,7 +130,7 @@ for (const resource of resources) {
 process.stdout.write(
   `${JSON.stringify(
     {
-      target: '192.168.56.11:5432/protected_resource_demo',
+      target: `${resourceHost}:${resourcePort}/protected_resource_demo`,
       tlsMode: process.env.POSTGRES_RESOURCE_SSL_MODE,
       managedAccountsVerified: referenceIds.length,
       activated,
@@ -131,3 +140,10 @@ process.stdout.write(
     2,
   )}\n`,
 );
+
+function requireSetting(name) {
+  const value = process.env[name]?.trim();
+  if (!value)
+    throw new Error(`Required environment setting is missing: ${name}`);
+  return value;
+}

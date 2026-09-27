@@ -3,7 +3,7 @@ set -euo pipefail
 
 LDAP_HOST=${LDAP_HOST:-ldap.corp.test}
 LDAP_ALIAS=${LDAP_ALIAS:-ldap-server}
-LDAP_IP=${LDAP_IP:-192.168.56.12}
+LDAP_IP=${LDAP_IP:-192.168.56.11}
 
 if [[ ${EUID} -ne 0 ]]; then
   echo 'Run this script with sudo on the LDAP server.' >&2

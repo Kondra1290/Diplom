@@ -38,9 +38,32 @@ const database = new Client(createPostgresClientConfig());
 await database.connect();
 
 try {
+  const hardwareRegistration = await database.query(
+    `SELECT status
+       FROM hardware_tokens
+      WHERE certificate_serial = $1`,
+    [serialNumber],
+  );
+  const configuredHardwareSerials = new Set(
+    (process.env.ADMIN_HARDWARE_CERTIFICATE_SERIALS ?? '')
+      .split(',')
+      .map((item) => item.replaceAll(':', '').trim().toUpperCase())
+      .filter(Boolean),
+  );
+
+  if (
+    hardwareRegistration.rowCount !== 0 ||
+    configuredHardwareSerials.has(serialNumber) ||
+    certificatePath.toLowerCase().includes('-rutoken-')
+  ) {
+    throw new Error(
+      'Hardware-token certificates must be managed through the token registry, not the local demonstration revocation command.',
+    );
+  }
+
   if (action === 'revoke') {
     await database.query(
-      `INSERT INTO revoked_client_certificates (
+      `INSERT INTO demo_client_certificate_revocations (
          serial_number,
          common_name,
          reason,
@@ -57,12 +80,12 @@ try {
              lifecycle_status = 'REVOKED',
              revoked_at = now(),
              restored_at = NULL
-       WHERE revoked_client_certificates.lifecycle_status <> 'REVOKED'`,
+       WHERE demo_client_certificate_revocations.lifecycle_status <> 'REVOKED'`,
       [serialNumber, commonName],
     );
   } else if (action === 'suspend') {
     const suspended = await database.query(
-      `INSERT INTO revoked_client_certificates (
+      `INSERT INTO demo_client_certificate_revocations (
          serial_number,
          common_name,
          reason,
@@ -79,7 +102,7 @@ try {
              lifecycle_status = 'SUSPENDED',
              revoked_at = now(),
              restored_at = NULL
-       WHERE revoked_client_certificates.lifecycle_status <> 'REVOKED'`,
+       WHERE demo_client_certificate_revocations.lifecycle_status <> 'REVOKED'`,
       [serialNumber, commonName],
     );
 
@@ -88,7 +111,7 @@ try {
     }
   } else if (action === 'restore') {
     const restored = await database.query(
-      `UPDATE revoked_client_certificates
+      `UPDATE demo_client_certificate_revocations
           SET active = false,
               lifecycle_status = 'RESTORED',
               restored_at = now()
@@ -105,7 +128,7 @@ try {
 
   const status = await database.query(
     `SELECT active, lifecycle_status, revoked_at, restored_at
-       FROM revoked_client_certificates
+       FROM demo_client_certificate_revocations
       WHERE serial_number = $1`,
     [serialNumber],
   );

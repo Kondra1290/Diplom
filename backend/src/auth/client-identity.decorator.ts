@@ -4,6 +4,8 @@ import { Request } from 'express';
 export interface AuthenticatedRequest extends Request {
   clientIdentity?: string;
   clientCertificateSerialNumber?: string;
+  clientCertificateKind?:
+    'SOFTWARE_DEMO' | 'REGISTERED_HARDWARE_TOKEN' | 'CONFIGURED_ADMIN_TOKEN';
 }
 
 export const ClientIdentity = createParamDecorator(

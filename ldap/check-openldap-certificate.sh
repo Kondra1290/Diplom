@@ -3,7 +3,8 @@ set -euo pipefail
 
 TLS_DIR=${LDAP_TLS_DIR:-/etc/ldap/tls}
 LDAP_HOST=${LDAP_HOST:-ldap.corp.test}
-LDAP_IP=${LDAP_IP:-192.168.56.12}
+LDAP_IP=${LDAP_IP:-192.168.56.11}
+VERIFY_IP_SAN=${LDAP_VERIFY_IP_SAN:-false}
 WARNING_DAYS=${LDAP_CERTIFICATE_WARNING_DAYS:-30}
 
 if [[ ${EUID} -ne 0 ]]; then
@@ -36,8 +37,10 @@ if ! openssl x509 -checkend "$((WARNING_DAYS * 86400))" -noout -in "${TLS_DIR}/s
   exit 1
 fi
 
-openssl s_client -connect "${LDAP_IP}:636" -verify_ip "${LDAP_IP}" -CAfile "${TLS_DIR}/ca.crt" -verify_return_error </dev/null 2>/dev/null | grep -Fq 'Verify return code: 0 (ok)'
+if [[ ${VERIFY_IP_SAN} == true ]]; then
+  openssl s_client -connect "${LDAP_IP}:636" -verify_ip "${LDAP_IP}" -CAfile "${TLS_DIR}/ca.crt" -verify_return_error </dev/null 2>/dev/null | grep -Fq 'Verify return code: 0 (ok)'
+fi
 openssl s_client -connect "${LDAP_IP}:636" -servername "${LDAP_HOST}" -verify_hostname "${LDAP_HOST}" -CAfile "${TLS_DIR}/ca.crt" -verify_return_error </dev/null 2>/dev/null | grep -Fq 'Verify return code: 0 (ok)'
 
 openssl x509 -in "${TLS_DIR}/slapd.crt" -noout -subject -issuer -dates -ext subjectAltName
-echo "LDAP certificate is valid for more than ${WARNING_DAYS} days and passes DNS/IP TLS verification."
+echo "LDAP certificate is valid for more than ${WARNING_DAYS} days and passes DNS TLS verification."

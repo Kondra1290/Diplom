@@ -76,12 +76,47 @@ function Invoke-StationApi {
   }
 }
 
+function Get-StationCertificate {
+  param(
+    [Parameter(Mandatory=$true)]
+    [ValidateSet('LocalMachine', 'CurrentUser')]
+    [string]$StoreLocation,
+    [Parameter(Mandatory=$true)]
+    [string]$Subject
+  )
+
+  $location = if ($StoreLocation -eq 'LocalMachine') {
+    [Security.Cryptography.X509Certificates.StoreLocation]::LocalMachine
+  } else {
+    [Security.Cryptography.X509Certificates.StoreLocation]::CurrentUser
+  }
+  $store = [Security.Cryptography.X509Certificates.X509Store]::new(
+    [Security.Cryptography.X509Certificates.StoreName]::My,
+    $location
+  )
+  try {
+    # IncludeArchived is intentional: the station certificate can be hidden
+    # from browser client-certificate choosers while remaining available to
+    # this explicitly configured local Enrollment Agent.
+    $store.Open(
+      [Security.Cryptography.X509Certificates.OpenFlags]::ReadOnly -bor
+      [Security.Cryptography.X509Certificates.OpenFlags]::IncludeArchived
+    )
+    return @($store.Certificates | Where-Object {
+      $_.Subject -eq $Subject -and
+      $_.HasPrivateKey -and
+      $_.NotAfter -gt (Get-Date)
+    } | Sort-Object NotAfter -Descending)[0]
+  } finally {
+    $store.Close()
+  }
+}
+
 try {
   $stationStorePath = "Cert:\$StationCertificateStore\My"
-  $script:stationCertificate = Get-ChildItem $stationStorePath |
-    Where-Object { $_.Subject -eq $StationCertificateSubject -and $_.HasPrivateKey -and $_.NotAfter -gt (Get-Date) } |
-    Sort-Object NotAfter -Descending |
-    Select-Object -First 1
+  $script:stationCertificate = Get-StationCertificate `
+    -StoreLocation $StationCertificateStore `
+    -Subject $StationCertificateSubject
   if ($null -eq $script:stationCertificate) {
     throw "Active Enrollment Station certificate '$StationCertificateSubject' was not found in $stationStorePath."
   }

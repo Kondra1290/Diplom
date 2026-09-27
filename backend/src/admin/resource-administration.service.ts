@@ -19,6 +19,10 @@ import {
   ConnectorType,
 } from '../access/resource-connector-contract';
 import { TargetMtlsHttpService } from '../access/target-mtls-http.service';
+import {
+  ConnectorProfileRegistryService,
+  ConnectorProfileSummary,
+} from '../access/connector-profile-registry.service';
 import { LdapUserIdentity } from '../ldap/ldap.service';
 import { Resource } from '../resources/resource.entity';
 import { CredentialReference } from '../resources/credential-reference.entity';
@@ -61,6 +65,8 @@ export interface ResourceAdministrationSummary {
   }>;
   allowedAction: string;
   connectorType: string;
+  connectorProfileCode: string;
+  connectorConfig: Record<string, unknown>;
   targetUrl: string | null;
   sessionTtlSeconds: number;
   approvalRequired: boolean;
@@ -117,7 +123,12 @@ export class ResourceAdministrationService {
     private readonly accessSessionService: AccessSessionService,
     private readonly targetMtlsHttpService: TargetMtlsHttpService,
     private readonly demoDependencyAdapter: DemoResourceDependencyAdapterService,
+    private readonly connectorProfileRegistry: ConnectorProfileRegistryService,
   ) {}
+
+  listConnectorProfiles(): ConnectorProfileSummary[] {
+    return this.connectorProfileRegistry.list();
+  }
 
   async list(): Promise<ResourceAdministrationSummary[]> {
     const [resources, credentialReferences] = await Promise.all([
@@ -430,6 +441,11 @@ export class ResourceAdministrationService {
       sessionTtlSeconds,
       input.dynamicAccounts ?? false,
     );
+    const profile = this.connectorProfileRegistry.normalize(
+      input.connectorProfileCode,
+      input.connectorType,
+      input.connectorConfig,
+    );
     const targetAnalysis = await this.analyzeTarget(
       input.targetUrl,
       input.connectorType,
@@ -470,6 +486,11 @@ export class ResourceAdministrationService {
         input.criticalResource === true ||
         credentialReference.accountType === 'INTERACTIVE_ADMIN' ||
         credentialReference.accountType === 'EMERGENCY';
+      if (criticalResource && input.dynamicAccounts === true) {
+        throw new BadRequestException(
+          'JIT нельзя включать для критического ресурса с привилегированной учётной записью',
+        );
+      }
       const resource = repository.create({
         code: input.code,
         name: input.name.trim(),
@@ -479,6 +500,8 @@ export class ResourceAdministrationService {
         credentialReferenceId: credentialReference.id,
         allowedAction: input.allowedAction ?? 'open_session',
         connectorType: targetAnalysis.connectorType,
+        connectorProfileCode: profile.profileCode,
+        connectorConfig: profile.config,
         targetUrl: targetAnalysis.targetUrl,
         sessionTtlSeconds,
         approvalRequired: criticalResource
@@ -534,10 +557,57 @@ export class ResourceAdministrationService {
     input: UpdateResourceDto,
     context: AdministrationContext,
   ): Promise<ResourceAdministrationSummary> {
+    const current = await this.dataSource
+      .getRepository(Resource)
+      .findOneBy({ code });
+
+    if (!current) {
+      throw new NotFoundException('Ресурс не найден');
+    }
+
+    const explicitlySelectedProfile = input.connectorProfileCode
+      ? this.connectorProfileRegistry.get(input.connectorProfileCode)
+      : undefined;
+    const requestedConnectorType =
+      input.connectorType ??
+      asConnectorType(current.connectorType) ??
+      explicitlySelectedProfile?.connectorType;
+
+    if (!requestedConnectorType) {
+      throw new BadRequestException('Тип коннектора ресурса не поддерживается');
+    }
+
+    if (
+      input.connectorType &&
+      explicitlySelectedProfile &&
+      !explicitlySelectedProfile.supportedConnectorTypes.includes(
+        input.connectorType,
+      )
+    ) {
+      throw new BadRequestException(
+        'Профиль коннектора не соответствует выбранному типу ресурса',
+      );
+    }
+
+    const connectorChanged = requestedConnectorType !== current.connectorType;
+    const profileChanged =
+      input.connectorProfileCode !== undefined &&
+      input.connectorProfileCode !== current.connectorProfileCode;
+    const normalizedProfile = this.connectorProfileRegistry.normalize(
+      input.connectorProfileCode ??
+        (connectorChanged
+          ? undefined
+          : (current.connectorProfileCode ?? undefined)),
+      requestedConnectorType,
+      input.connectorConfig ??
+        (connectorChanged || profileChanged ? {} : current.connectorConfig),
+    );
     let targetAnalysis: ResourceTargetAnalysis | undefined;
     const sessionConfigurationChanged =
       input.credentialReferenceId !== undefined ||
       input.connectorType !== undefined ||
+      input.connectorProfileCode !== undefined ||
+      input.connectorConfig !== undefined ||
       input.targetUrl !== undefined ||
       input.sessionTtlSeconds !== undefined ||
       input.approvalRequired !== undefined ||
@@ -551,19 +621,13 @@ export class ResourceAdministrationService {
     if (
       input.targetUrl !== undefined ||
       input.connectorType !== undefined ||
-      input.credentialReferenceId !== undefined
+      input.credentialReferenceId !== undefined ||
+      input.connectorProfileCode !== undefined ||
+      input.connectorConfig !== undefined
     ) {
-      const current = await this.dataSource
-        .getRepository(Resource)
-        .findOneBy({ code });
-
-      if (!current) {
-        throw new NotFoundException('Ресурс не найден');
-      }
-
       targetAnalysis = await this.analyzeTarget(
         input.targetUrl ?? current.targetUrl ?? '',
-        (input.connectorType ?? current.connectorType) as ConnectorType,
+        requestedConnectorType,
       );
 
       const selectedReferenceId =
@@ -640,13 +704,16 @@ export class ResourceAdministrationService {
         throw new Error(`Credential reference is missing for ${resource.code}`);
       }
 
+      const approvalPolicyWasLocked = resource.approvalPolicyLocked === true;
       if (
         credentialReference.accountType === 'INTERACTIVE_ADMIN' ||
         credentialReference.accountType === 'EMERGENCY'
       ) {
         resource.criticalResource = true;
         resource.approvalPolicyLocked = true;
-        resource.approvalRequired = true;
+        if (!approvalPolicyWasLocked) {
+          resource.approvalRequired = true;
+        }
       }
 
       if (input.allowedAction !== undefined) {
@@ -657,6 +724,8 @@ export class ResourceAdministrationService {
         resource.connectorType = targetAnalysis.connectorType;
         resource.targetUrl = targetAnalysis.targetUrl;
       }
+      resource.connectorProfileCode = normalizedProfile.profileCode;
+      resource.connectorConfig = normalizedProfile.config;
 
       if (input.sessionTtlSeconds !== undefined) {
         resource.sessionTtlSeconds = this.normalizeSessionTtlSeconds(
@@ -687,6 +756,11 @@ export class ResourceAdministrationService {
         ) {
           throw new BadRequestException(
             'Динамические учётные записи пока поддерживаются только для PostgreSQL',
+          );
+        }
+        if (input.dynamicAccounts && resource.criticalResource) {
+          throw new BadRequestException(
+            'JIT нельзя включать для критического ресурса с привилегированной учётной записью',
           );
         }
         resource.dynamicAccounts = input.dynamicAccounts;
@@ -786,6 +860,12 @@ export class ResourceAdministrationService {
         .sort((left, right) => left.label.localeCompare(right.label, 'ru')),
       allowedAction: resource.allowedAction,
       connectorType: resource.connectorType,
+      connectorProfileCode:
+        resource.connectorProfileCode ??
+        this.connectorProfileRegistry.defaultCode(
+          asConnectorType(resource.connectorType) ?? 'http_basic',
+        ),
+      connectorConfig: resource.connectorConfig ?? {},
       targetUrl: resource.targetUrl,
       sessionTtlSeconds: resource.sessionTtlSeconds,
       approvalRequired: resource.approvalRequired,
@@ -976,9 +1056,21 @@ export class ResourceAdministrationService {
         url.hostname.toLowerCase(),
       );
       const allowedTargets = this.allowedTargetAuthorities();
+      const pamHostname = this.configService
+        .get<string>('PGHOST')
+        ?.trim()
+        .toLowerCase();
+      const configuredPamPort = Number(
+        this.configService.get<string>('PGPORT') ?? 5432,
+      );
+      const isPamDatabaseEndpoint =
+        Boolean(pamHostname) &&
+        Number.isInteger(configuredPamPort) &&
+        authority === `${pamHostname}:${configuredPamPort}`;
 
       if (
         url.protocol !== 'postgresql:' ||
+        isPamDatabaseEndpoint ||
         (!loopback && !allowedTargets.has(authority)) ||
         url.username ||
         url.password ||

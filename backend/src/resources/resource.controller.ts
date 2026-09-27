@@ -60,6 +60,14 @@ export class ResourceController {
       }),
     );
 
-    return resources.filter((_resource, index) => decisions[index]);
+    return resources.flatMap((resource, index) => {
+      const availableNow = decisions[index];
+
+      if (!availableNow && !userPolicies.has(resource.code)) {
+        return [];
+      }
+
+      return [{ ...resource, availableNow }];
+    });
   }
 }

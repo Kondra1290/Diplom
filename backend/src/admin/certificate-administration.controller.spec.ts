@@ -1,14 +1,15 @@
 import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 
-import { CertificateRevocationService } from '../auth/certificate-revocation.service';
+import { DemoCertificateRevocationService } from '../auth/demo-certificate-revocation.service';
 import { LdapService } from '../ldap/ldap.service';
 import { CertificateAdministrationController } from './certificate-administration.controller';
-import { CertificateAdministrationService } from './certificate-administration.service';
+import { AdministratorStationGuard } from '../auth/administrator-station.guard';
+import { DemoCertificateAdministrationService } from './certificate-administration.service';
 
 describe('CertificateAdministrationController', () => {
   const administrationService = {
-    findKnownCertificates: jest.fn(),
+    findKnownDemoCertificates: jest.fn(),
     revoke: jest.fn(),
     suspend: jest.fn(),
     restore: jest.fn(),
@@ -26,7 +27,7 @@ describe('CertificateAdministrationController', () => {
       controllers: [CertificateAdministrationController],
       providers: [
         {
-          provide: CertificateAdministrationService,
+          provide: DemoCertificateAdministrationService,
           useValue: administrationService,
         },
         {
@@ -34,13 +35,16 @@ describe('CertificateAdministrationController', () => {
           useValue: ldapService,
         },
         {
-          provide: CertificateRevocationService,
+          provide: DemoCertificateRevocationService,
           useValue: {
             isRevoked: jest.fn().mockResolvedValue(false),
           },
         },
       ],
-    }).compile();
+    })
+      .overrideGuard(AdministratorStationGuard)
+      .useValue({ canActivate: jest.fn().mockReturnValue(true) })
+      .compile();
 
     controller = module.get(CertificateAdministrationController);
   });
@@ -52,7 +56,7 @@ describe('CertificateAdministrationController', () => {
       groups: ['admins'],
       canManageSystem: true,
     });
-    administrationService.findKnownCertificates.mockResolvedValue([
+    administrationService.findKnownDemoCertificates.mockResolvedValue([
       { status: 'ACTIVE' },
     ]);
 

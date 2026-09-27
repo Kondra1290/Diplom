@@ -74,7 +74,7 @@ async function openSession(identity) {
   });
   assert(
     access.status === 201,
-    `${identity}: access request returned ${access.status}`,
+    `${identity}: access request returned ${access.status}: ${JSON.stringify(access.data)}`,
   );
   return access.data.session.sessionId;
 }
@@ -193,7 +193,10 @@ try {
           ROLLBACK;
           SELECT count(*) AS remaining FROM demo.${sqlObjectPrefix};`,
   });
-  assert(transaction.status === 201, `Petrov TCL returned ${transaction.status}`);
+  assert(
+    transaction.status === 201,
+    `Petrov TCL returned ${transaction.status}`,
+  );
   const finalTransactionResult = transaction.data.results.at(-1);
   assert(
     String(finalTransactionResult?.rows?.[0]?.remaining) === '0',
@@ -201,12 +204,7 @@ try {
   );
 
   const expandedObjects = await request('petrov', `${petrovBase}/objects`);
-  for (const expectedKind of [
-    'table',
-    'view',
-    'trigger_function',
-    'trigger',
-  ]) {
+  for (const expectedKind of ['table', 'view', 'trigger_function', 'trigger']) {
     assert(
       expandedObjects.data.objects.some(
         (object) =>
@@ -298,7 +296,7 @@ try {
       `Ivanov write returned ${deniedWrite.status}, expected 403`,
     );
     ivanovResult = {
-      databaseRole: 'pm_demo_reader',
+      databaseRole: 'ivanov',
       read: true,
       writeDenied: true,
       ddlDenied: true,
@@ -333,7 +331,7 @@ try {
   console.log(
     JSON.stringify(
       {
-        petrov: { databaseRole: 'pm_demo_editor', read: true, write: true },
+        petrov: { databaseRole: 'petrov', read: true, write: true },
         ivanov: ivanovResult,
         credentialsExposed: false,
         sqlConsole: {

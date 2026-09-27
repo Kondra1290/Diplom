@@ -89,6 +89,22 @@ function Get-PostgresRuntimeSettings {
   }
 }
 
+function Get-PostgresResourceRuntimeSettings {
+  $environmentPath = Join-Path $script:ProjectRoot 'backend\.env'
+  $settings = Import-EnvironmentSettings -Path $environmentPath
+
+  foreach ($requiredKey in @('POSTGRES_RESOURCE_HOST', 'POSTGRES_RESOURCE_PORT')) {
+    if (-not $settings.ContainsKey($requiredKey) -or [string]::IsNullOrWhiteSpace($settings[$requiredKey])) {
+      throw "Missing $requiredKey in $environmentPath."
+    }
+  }
+
+  return [pscustomobject]@{
+    Host = $settings.POSTGRES_RESOURCE_HOST.Trim()
+    Port = [int]$settings.POSTGRES_RESOURCE_PORT
+  }
+}
+
 function Get-VaultRuntimeSettings {
   $backendRoot = Join-Path $script:ProjectRoot 'backend'
   $environmentPath = Join-Path $backendRoot '.env'
@@ -224,6 +240,15 @@ function Get-StackServiceStatus {
   }
 
   try {
+    $postgresResourceSettings = Get-PostgresResourceRuntimeSettings
+    $postgresResourceEndpoint = "$($postgresResourceSettings.Host):$($postgresResourceSettings.Port)"
+    $postgresResourceAvailable = Test-TcpPort -HostName $postgresResourceSettings.Host -Port $postgresResourceSettings.Port
+  } catch {
+    $postgresResourceEndpoint = 'not configured'
+    $postgresResourceAvailable = $false
+  }
+
+  try {
     $vaultSettings = Get-VaultRuntimeSettings
     $vaultEndpoint = "$($vaultSettings.Host):$($vaultSettings.Port)"
     $vaultAvailable = Test-TcpPort -HostName $vaultSettings.Host -Port $vaultSettings.Port
@@ -247,9 +272,14 @@ function Get-StackServiceStatus {
 
   $services = @(
     [pscustomobject]@{
-      Service = 'PostgreSQL'
+      Service = 'PostgreSQL PAM'
       Endpoint = $postgresEndpoint
       Available = $postgresAvailable
+    },
+    [pscustomobject]@{
+      Service = 'PostgreSQL target'
+      Endpoint = $postgresResourceEndpoint
+      Available = $postgresResourceAvailable
     },
     [pscustomobject]@{
       Service = 'OpenLDAP'
@@ -287,6 +317,30 @@ function Get-StackServiceStatus {
       Available = Test-TcpPort -HostName 'localhost' -Port 5173
     }
   )
+
+  try {
+    $backendEnvironmentPath = Join-Path $script:ProjectRoot 'backend\.env'
+    $backendSettings = Import-EnvironmentSettings -Path $backendEnvironmentPath
+    $bootstrapPort = 0
+
+    if (
+      $backendSettings.ContainsKey('STATION_BOOTSTRAP_PORT') -and
+      [int]::TryParse($backendSettings.STATION_BOOTSTRAP_PORT, [ref]$bootstrapPort) -and
+      $bootstrapPort -gt 0
+    ) {
+      $services += [pscustomobject]@{
+        Service = 'Station bootstrap'
+        Endpoint = "localhost:$bootstrapPort"
+        Available = Test-TcpPort -HostName 'localhost' -Port $bootstrapPort
+      }
+    }
+  } catch {
+    $services += [pscustomobject]@{
+      Service = 'Station bootstrap'
+      Endpoint = 'not configured'
+      Available = $false
+    }
+  }
 
   return $services
 }

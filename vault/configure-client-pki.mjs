@@ -168,6 +168,33 @@ try {
       'key_bits=2048',
       'key_usage=DigitalSignature',
       'ext_key_usage=ClientAuth',
+      'not_before_duration=5m',
+      'max_ttl=19800h',
+      'no_store=false',
+    ],
+    rootToken,
+  );
+  vault(
+    [
+      'write', 'pki_int/roles/pam-enrollment-station',
+      'allow_any_name=false',
+      'allowed_domains=pam-enrollment-station-*',
+      'allow_glob_domains=true',
+      'allow_bare_domains=true',
+      'allow_subdomains=false',
+      'enforce_hostnames=false',
+      'require_cn=true',
+      'use_csr_common_name=false',
+      'use_csr_sans=false',
+      'client_flag=true',
+      'server_flag=false',
+      'code_signing_flag=false',
+      'email_protection_flag=false',
+      'key_type=rsa',
+      'key_bits=3072',
+      'key_usage=DigitalSignature',
+      'ext_key_usage=ClientAuth',
+      'not_before_duration=5m',
       'max_ttl=19800h',
       'no_store=false',
     ],
@@ -175,7 +202,7 @@ try {
   );
   vault(['policy', 'write', 'backend-read', backendPolicyPath], rootToken);
   process.stdout.write([
-    'Vault Intermediate CA and constrained pam-client role are configured.',
+    'Vault Intermediate CA and constrained client/station roles are configured.',
     'The backend policy can sign validated CSR requests but cannot export the CA key.',
     'Restart the backend after refreshing its one-use AppRole SecretID.',
     '',

@@ -1,6 +1,7 @@
 import { Resource } from '../resources/resource.entity';
 import { AxiosRequestConfig } from 'axios';
 import { DemoResourceConnectorService } from './demo-resource-connector.service';
+import { ConnectorProfileRegistryService } from './connector-profile-registry.service';
 import { SensitiveCredential } from './sensitive-credential';
 import { TargetMtlsHttpService } from './target-mtls-http.service';
 
@@ -17,6 +18,17 @@ describe('DemoResourceConnectorService', () => {
   const resource = {
     code: 'test-app',
     connectorType: 'demo_cookie_proxy',
+    connectorProfileCode: 'generic-json-cookie-v1',
+    connectorConfig: {
+      loginPath: 'api/login',
+      verificationPath: 'api/me',
+      logoutPath: 'api/logout',
+      usernameField: 'username',
+      passwordField: 'password',
+      sessionCookieNames: ['demo_session'],
+      allowedPathPrefixes: ['/'],
+      allowedMethods: ['GET', 'HEAD', 'POST'],
+    },
     targetUrl: 'https://192.168.56.11:8443/test-app/',
   } as Resource;
 
@@ -27,6 +39,7 @@ describe('DemoResourceConnectorService', () => {
   function createService(): DemoResourceConnectorService {
     return new DemoResourceConnectorService(
       targetHttpService as unknown as TargetMtlsHttpService,
+      new ConnectorProfileRegistryService(),
     );
   }
 

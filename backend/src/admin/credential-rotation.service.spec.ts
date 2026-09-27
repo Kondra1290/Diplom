@@ -46,6 +46,7 @@ describe('CredentialRotationService', () => {
   };
   const resourceRepository = {
     find: jest.fn(),
+    findBy: jest.fn(),
     findOneBy: jest.fn(),
     save: jest.fn(),
   };
@@ -108,6 +109,7 @@ describe('CredentialRotationService', () => {
     jest.clearAllMocks();
     capturedVaultWrite = undefined;
     resourceRepository.findOneBy.mockResolvedValue({ ...resource });
+    resourceRepository.findBy.mockResolvedValue([{ ...resource }]);
     resourceRepository.save.mockImplementation((value) =>
       Promise.resolve(value),
     );
@@ -213,6 +215,49 @@ describe('CredentialRotationService', () => {
       'secret',
       expect.stringMatching(/^rotation-pending\//),
     );
+  });
+
+  it('verifies the exact PostgreSQL credential reference path', async () => {
+    const postgresResource = {
+      ...resource,
+      code: 'postgres-demo',
+      connectorType: 'postgres_broker',
+      credentialReferenceId: '22222222-2222-4222-8222-222222222222',
+      targetUrl: 'postgresql://192.168.56.11:5433/protected_resource_demo',
+    };
+    const postgresReference = {
+      ...reference,
+      id: postgresResource.credentialReferenceId,
+      vaultPath: 'postgres-demo/ivanov',
+      verificationStatus: 'UNKNOWN',
+      verificationError: null,
+      lastVerifiedAt: null,
+    };
+    resourceRepository.findBy.mockResolvedValue([postgresResource]);
+    referenceRepository.findOneBy.mockResolvedValue(postgresReference);
+
+    await expect(
+      service.verifyManagedAccount(postgresReference.id, {
+        actor: {
+          username: 'admin1',
+          displayName: 'Admin User',
+          role: 'user',
+          groups: ['admins'],
+          canManageSystem: true,
+        },
+      }),
+    ).resolves.toMatchObject({
+      id: postgresReference.id,
+      verificationStatus: 'OK',
+      affectedResources: ['postgres-demo'],
+    });
+
+    expect(vaultRotationService.readCredential).toHaveBeenCalledTimes(1);
+    expect(vaultRotationService.readCredential).toHaveBeenCalledWith(
+      'secret',
+      'postgres-demo/ivanov',
+    );
+    expect(postgresConnector.verifyCredential).toHaveBeenCalledTimes(1);
   });
 
   it('rolls the target back when the Vault update fails', async () => {

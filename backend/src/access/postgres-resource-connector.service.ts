@@ -378,6 +378,7 @@ export class PostgresResourceConnectorService {
   async createIdentityMappedSession(
     resource: Resource,
     identityUsername: string,
+    _identityGroups: string[],
     managerCredential: SensitiveCredential,
   ): Promise<PostgresSessionState> {
     if (resource.connectorType !== 'postgres_broker' || !resource.targetUrl) {
@@ -401,6 +402,7 @@ export class PostgresResourceConnectorService {
     const passwordBuffer = randomBytes(36);
     let temporaryPassword = passwordBuffer.toString('base64url');
     let connectedClient: Client | undefined;
+    let accessMode: 'read_only' | 'read_write' | undefined;
 
     try {
       await managerCredential.withPlaintext(
@@ -418,21 +420,33 @@ export class PostgresResourceConnectorService {
           let lockAcquired = false;
           let roleActivated = false;
           try {
-            await manager.connect();
+            try {
+              await manager.connect();
+            } catch (error: unknown) {
+              throw new Error(
+                `JIT manager connection failed: ${this.connectionErrorMessage(error)}`,
+              );
+            }
             this.clearClientPassword(manager);
             await manager.query(
               'SELECT pg_advisory_lock(hashtextextended($1, 0))',
               [targetUsername],
             );
             lockAcquired = true;
-            await manager.query(
-              'SELECT pam_security.activate_identity_role($1, $2, $3)',
-              [
-                targetUsername,
-                temporaryPassword,
-                new Date(Date.now() + 30_000),
-              ],
-            );
+            try {
+              await manager.query(
+                'SELECT pam_security.activate_identity_role($1, $2, $3)',
+                [
+                  targetUsername,
+                  temporaryPassword,
+                  new Date(Date.now() + 30_000),
+                ],
+              );
+            } catch (error: unknown) {
+              throw new Error(
+                `Identity role activation failed: ${this.connectionErrorMessage(error)}`,
+              );
+            }
             roleActivated = true;
 
             const client = new Client({
@@ -448,14 +462,38 @@ export class PostgresResourceConnectorService {
               ssl: this.createTlsOptions(target.hostname),
             });
             try {
-              await client.connect();
+              try {
+                await client.connect();
+              } catch (error: unknown) {
+                throw new Error(
+                  `Identity role connection failed: ${this.connectionErrorMessage(error)}`,
+                );
+              }
               this.clearClientPassword(client);
               const identity = await client.query<{
                 current_user: string;
                 current_database: string;
                 transaction_read_only: string;
+                can_write: boolean;
               }>(
-                "SELECT current_user, current_database() AS current_database, current_setting('transaction_read_only') AS transaction_read_only",
+                `SELECT current_user,
+                        current_database() AS current_database,
+                        current_setting('transaction_read_only') AS transaction_read_only,
+                        has_schema_privilege(current_user, 'demo', 'CREATE')
+                        OR EXISTS (
+                          SELECT 1
+                            FROM pg_class AS relation
+                            JOIN pg_namespace AS namespace
+                              ON namespace.oid = relation.relnamespace
+                           WHERE namespace.nspname = 'demo'
+                             AND relation.relkind IN ('r', 'p')
+                             AND (
+                               has_table_privilege(current_user, relation.oid, 'INSERT')
+                               OR has_table_privilege(current_user, relation.oid, 'UPDATE')
+                               OR has_table_privilege(current_user, relation.oid, 'DELETE')
+                               OR has_table_privilege(current_user, relation.oid, 'TRUNCATE')
+                             )
+                        ) AS can_write`,
               );
               if (
                 identity.rows[0]?.current_user !== targetUsername ||
@@ -465,6 +503,11 @@ export class PostgresResourceConnectorService {
                   'PostgreSQL identity mapping returned an unexpected role',
                 );
               }
+              accessMode =
+                identity.rows[0].transaction_read_only === 'on' ||
+                identity.rows[0].can_write !== true
+                  ? 'read_only'
+                  : 'read_write';
               connectedClient = client;
             } catch (error) {
               this.clearClientPassword(client);
@@ -498,14 +541,14 @@ export class PostgresResourceConnectorService {
         },
       );
 
-      if (!connectedClient) {
+      if (!connectedClient || !accessMode) {
         throw new Error('PostgreSQL identity session was not established');
       }
       return {
         kind: 'postgres-client',
         client: connectedClient,
         databaseRole: targetUsername,
-        accessMode: 'read_write',
+        accessMode,
         serverHost: target.hostname,
         serverPort: target.port,
         databaseName: target.database,
@@ -1116,6 +1159,23 @@ export class PostgresResourceConnectorService {
         .filter(Boolean),
     );
     const authority = `${hostname}:${port}`;
+    const pamHostname = this.configService
+      .get<string>('PGHOST')
+      ?.trim()
+      .toLowerCase();
+    const configuredPamPort = Number(
+      this.configService.get<string>('PGPORT') ?? 5432,
+    );
+
+    if (
+      pamHostname &&
+      Number.isInteger(configuredPamPort) &&
+      authority === `${pamHostname}:${configuredPamPort}`
+    ) {
+      throw new ServiceUnavailableException(
+        'The PAM PostgreSQL endpoint cannot be used as a protected resource',
+      );
+    }
 
     if (!loopback && !allowedTargets.has(authority)) {
       throw new ServiceUnavailableException(
@@ -1358,6 +1418,10 @@ export class PostgresResourceConnectorService {
       }
     ).connectionParameters;
     parameters.password = null;
+  }
+
+  private connectionErrorMessage(error: unknown): string {
+    return error instanceof Error ? error.message : 'unknown PostgreSQL error';
   }
 
   private createTlsOptions(host: string) {

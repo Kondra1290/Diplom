@@ -1,4 +1,8 @@
 import {
+  CreateEnrollmentStationRequestDto,
+  EnrollmentStationDecisionDto,
+} from './dto/enrollment-station-onboarding.dto';
+import {
   Body,
   Controller,
   ForbiddenException,
@@ -13,6 +17,7 @@ import {
 } from '@nestjs/common';
 
 import { ClientCertificateGuard } from '../auth/client-certificate.guard';
+import { AdministratorStationGuard } from '../auth/administrator-station.guard';
 import { ClientIdentity } from '../auth/client-identity.decorator';
 import { LdapService, LdapUserIdentity } from '../ldap/ldap.service';
 import {
@@ -23,26 +28,64 @@ import {
   SubmitTokenCsrDto,
   TokenEnrollmentDecisionDto,
 } from './dto/token-enrollment.dto';
+import { EnrollmentStationOnboardingService } from './enrollment-station-onboarding.service';
 import { EnrollmentStationGuard } from './enrollment-station.guard';
 import type { EnrollmentStationRequest } from './enrollment-station.guard';
 import type { TokenEnrollmentStatus } from './token-enrollment.entity';
 import { TokenEnrollmentService } from './token-enrollment.service';
 
 @Controller('admin/token-enrollments')
-@UseGuards(ClientCertificateGuard)
+@UseGuards(ClientCertificateGuard, AdministratorStationGuard)
 export class TokenEnrollmentAdminController {
   constructor(
     private readonly service: TokenEnrollmentService,
+    private readonly stationOnboarding: EnrollmentStationOnboardingService,
     private readonly ldapService: LdapService,
   ) {}
+
+  @Get('station-requests')
+  async listStationRequests(@ClientIdentity() clientIdentity: string) {
+    await this.requireAdministrator(clientIdentity);
+    return this.stationOnboarding.listRequests();
+  }
+
+  @Post('station-requests')
+  async createStationRequest(
+    @ClientIdentity() clientIdentity: string,
+    @Ip() ipAddress: string,
+    @Body() input: CreateEnrollmentStationRequestDto,
+  ) {
+    const actor = await this.requireAdministrator(clientIdentity);
+    return this.stationOnboarding.createRequest(input, { actor, ipAddress });
+  }
+
+  @Post('station-requests/:id/bootstrap')
+  async issueStationBootstrap(
+    @ClientIdentity() clientIdentity: string,
+    @Ip() ipAddress: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
+  ) {
+    const actor = await this.requireAdministrator(clientIdentity);
+    return this.stationOnboarding.issueBootstrap(id, { actor, ipAddress });
+  }
+
+  @Post('station-requests/:id/cancel')
+  async cancelStationRequest(
+    @ClientIdentity() clientIdentity: string,
+    @Ip() ipAddress: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
+  ) {
+    const actor = await this.requireAdministrator(clientIdentity);
+    return this.stationOnboarding.cancelRequest(id, { actor, ipAddress });
+  }
 
   @Get()
   async list(
     @ClientIdentity() clientIdentity: string,
     @Query('status') status?: TokenEnrollmentStatus,
   ) {
-    await this.requireAdministrator(clientIdentity);
-    return this.service.listRequests(status);
+    const actor = await this.requireAdministrator(clientIdentity);
+    return this.service.listRequests(status, actor.username);
   }
 
   @Get('tokens')
@@ -156,8 +199,49 @@ export class TokenEnrollmentAdminController {
 export class TokenEnrollmentApproverController {
   constructor(
     private readonly service: TokenEnrollmentService,
+    private readonly stationOnboarding: EnrollmentStationOnboardingService,
     private readonly ldapService: LdapService,
   ) {}
+
+  @Get('station-requests')
+  async listStationRequests(@ClientIdentity() clientIdentity: string) {
+    await this.requireApprover(clientIdentity);
+    return this.stationOnboarding.listRequests();
+  }
+
+  @Post('station-requests/:id/approve')
+  async approveStationRequest(
+    @ClientIdentity() clientIdentity: string,
+    @Ip() ipAddress: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() input: EnrollmentStationDecisionDto,
+  ) {
+    const actor = await this.requireApprover(clientIdentity);
+    return this.stationOnboarding.decide(
+      id,
+      'APPROVED',
+      actor,
+      input.comment,
+      ipAddress,
+    );
+  }
+
+  @Post('station-requests/:id/reject')
+  async rejectStationRequest(
+    @ClientIdentity() clientIdentity: string,
+    @Ip() ipAddress: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() input: EnrollmentStationDecisionDto,
+  ) {
+    const actor = await this.requireApprover(clientIdentity);
+    return this.stationOnboarding.decide(
+      id,
+      'REJECTED',
+      actor,
+      input.comment,
+      ipAddress,
+    );
+  }
 
   @Get()
   async list(

@@ -55,6 +55,8 @@ describe('PostgresResourceController', () => {
     expect(body).toContain("await api('/objects')");
     expect(body).not.toContain('data-command=');
     expect(body).toContain('Ctrl + Enter');
+    expect(body).not.toContain('Чтение и изменение');
+    expect(body).not.toContain('Права определяет PostgreSQL');
     expect(headers.get('Cache-Control')).toBe('no-store');
   });
 
@@ -86,7 +88,7 @@ describe('PostgresResourceController', () => {
     );
   });
 
-  it('shows account provisioning only for the privileged PostgreSQL resource', async () => {
+  it('keeps account provisioning controls out of the SQL console', async () => {
     const accessService = {
       requirePostgresSession: jest.fn().mockResolvedValue({
         resourceCode: 'postgres-superuser-test',
@@ -115,9 +117,9 @@ describe('PostgresResourceController', () => {
       response,
     );
 
-    expect(body).toContain('id="open-account"');
-    expect(body).toContain('Создать учётную запись');
-    expect(body).toContain('Только DQL');
+    expect(body).not.toContain('id="open-account"');
+    expect(body).not.toContain('Создать учётную запись');
+    expect(body).not.toContain('Только DQL');
     expect(body).not.toContain('generated-password');
   });
 });

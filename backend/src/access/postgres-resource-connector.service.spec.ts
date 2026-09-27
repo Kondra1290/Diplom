@@ -14,7 +14,7 @@ describe('PostgresResourceConnectorService SQL console', () => {
   it('allows an exact remote PostgreSQL target from the configured allowlist', () => {
     const config = {
       get: jest.fn((name: string, fallback: string) =>
-        name === 'ACCESS_TARGET_ALLOWLIST' ? '192.168.56.11:5432' : fallback,
+        name === 'ACCESS_TARGET_ALLOWLIST' ? '192.168.56.11:5433' : fallback,
       ),
     } as unknown as ConfigService;
     const configuredService = new PostgresResourceConnectorService(config);
@@ -24,12 +24,34 @@ describe('PostgresResourceConnectorService SQL console', () => {
         configuredService as unknown as {
           parseTarget: (url: string) => unknown;
         }
-      ).parseTarget('postgresql://192.168.56.11:5432/protected_resource_demo/'),
+      ).parseTarget('postgresql://192.168.56.11:5433/protected_resource_demo/'),
     ).toEqual({
       hostname: '192.168.56.11',
-      port: 5432,
+      port: 5433,
       database: 'protected_resource_demo',
     });
+  });
+
+  it('rejects the PAM database endpoint even if it is accidentally allowlisted', () => {
+    const config = {
+      get: jest.fn((name: string, fallback: string) => {
+        if (name === 'ACCESS_TARGET_ALLOWLIST') {
+          return '192.168.56.11:5432,192.168.56.11:5433';
+        }
+        if (name === 'PGHOST') return '192.168.56.11';
+        if (name === 'PGPORT') return '5432';
+        return fallback;
+      }),
+    } as unknown as ConfigService;
+    const configuredService = new PostgresResourceConnectorService(config);
+
+    expect(() =>
+      (
+        configuredService as unknown as {
+          parseTarget: (url: string) => unknown;
+        }
+      ).parseTarget('postgresql://192.168.56.11:5432/protected_resource_demo/'),
+    ).toThrow('PAM PostgreSQL endpoint');
   });
 
   it('rejects a remote PostgreSQL target outside the configured allowlist', () => {

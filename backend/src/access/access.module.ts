@@ -3,6 +3,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 
 import { AuditModule } from '../audit/audit.module';
 import { AuthModule } from '../auth/auth.module';
+import { AdministratorStationModule } from '../auth/administrator-station.module';
 import { IntegrationsModule } from '../integrations/integrations.module';
 import { LdapModule } from '../ldap/ldap.module';
 import { ResourceModule } from '../resources/resource.module';
@@ -27,12 +28,16 @@ import { PostgresResourceController } from './postgres-resource.controller';
 import { TargetMtlsHttpService } from './target-mtls-http.service';
 import { WebResourceConnectorService } from './web-resource-connector.service';
 import { SessionAccountabilityAdminController } from './session-accountability-admin.controller';
+import { ConnectorProfileRegistryService } from './connector-profile-registry.service';
+import { FormCookieConnectorService } from './form-cookie-connector.service';
+import { FormCookieProxyController } from './form-cookie-proxy.controller';
 
 @Module({
   imports: [
     TypeOrmModule.forFeature([AccessRequest, AccessApproval, JitAccountLease]),
     AuditModule,
     AuthModule,
+    AdministratorStationModule,
     IntegrationsModule,
     LdapModule,
     ResourceModule,
@@ -41,6 +46,7 @@ import { SessionAccountabilityAdminController } from './session-accountability-a
     AccessController,
     DemoResourceProxyController,
     GrafanaProxyController,
+    FormCookieProxyController,
     PostgresResourceController,
     AccessApprovalAdminController,
     AccessApprovalApproverController,
@@ -56,6 +62,8 @@ import { SessionAccountabilityAdminController } from './session-accountability-a
     GrafanaConnectorService,
     PostgresResourceConnectorService,
     WebResourceConnectorService,
+    ConnectorProfileRegistryService,
+    FormCookieConnectorService,
     AccessApprovalService,
     PostgresJitAccountService,
   ],
@@ -66,6 +74,8 @@ import { SessionAccountabilityAdminController } from './session-accountability-a
     GrafanaConnectorService,
     PostgresResourceConnectorService,
     TargetMtlsHttpService,
+    ConnectorProfileRegistryService,
+    FormCookieConnectorService,
   ],
 })
 export class AccessModule {}

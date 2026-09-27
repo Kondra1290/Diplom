@@ -20,6 +20,7 @@ rectangle "Контур PAM" {
   component "NestJS backend\nброкер доступа" as Backend
   component "OPA\nPBAC-решения" as OPA
   component "Vault KV v2 / AppRole\nуправляемые секреты" as Vault
+  component "Vault Intermediate CA\nвыпуск аппаратных сертификатов" as PKI
   component "Vault Transit\nподпись checkpoint" as Transit
   database "PostgreSQL password_manager\nсостояние и аудит" as MainDB
 }
@@ -47,6 +48,7 @@ Backend --> LDAP : LDAPS\nличность и группы
 Backend --> OPA : HTTPS/mTLS\nконтекст и allow/deny
 Backend --> MainDB : ресурсы, назначения,\nзаявки, сессии, аудит
 Backend --> Vault : HTTPS + AppRole\nсекрет после allow
+Backend --> PKI : проверенный CSR\nсертификат без закрытого ключа
 Backend --> Gateway : HTTPS/mTLS\nweb-сессии
 Backend --> TargetDB : PostgreSQL TLS verify-full\nобычная или JIT-роль
 Gateway --> Grafana : внутренний loopback
@@ -68,4 +70,3 @@ note bottom of Admin
   но решение принимает только approver1.
 end note
 @enduml
-

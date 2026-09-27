@@ -6,7 +6,7 @@ $projectRoot = Split-Path -Parent $PSScriptRoot
 $backendRoot = Join-Path $projectRoot 'backend'
 . (Join-Path $PSScriptRoot 'common.ps1')
 $environmentSettings = Import-EnvironmentSettings -Path (Join-Path $backendRoot '.env')
-$postgresTargetUrl = "postgresql://$($environmentSettings.PGHOST):$($environmentSettings.PGPORT)/protected_resource_demo/"
+$postgresTargetUrl = "postgresql://$($environmentSettings.POSTGRES_RESOURCE_HOST):$($environmentSettings.POSTGRES_RESOURCE_PORT)/protected_resource_demo/"
 $provisionReferenceScript = Join-Path $backendRoot 'scripts\provision-credential-reference.mjs'
 $verifyGrafanaScript = Join-Path $PSScriptRoot 'verify-privileged-target-accounts.mjs'
 $psqlPath = 'C:\Program Files\PostgreSQL\18\bin\psql.exe'
@@ -66,7 +66,7 @@ function Test-PostgresSuperuser {
     $env:PGPASSWORD = $Password
     $ErrorActionPreference = 'Continue'
     Set-LibpqTlsEnvironment -Settings $environmentSettings -Prefix 'POSTGRES_RESOURCE_SSL' -BaseDirectory $backendRoot
-    $output = @(& $psqlPath -X -A -t -q -v ON_ERROR_STOP=1 -h $environmentSettings.PGHOST -p $environmentSettings.PGPORT -U $Username -d protected_resource_demo -c "SELECT CASE WHEN rolsuper THEN 'SUPERUSER_OK' ELSE 'NOT_SUPERUSER' END FROM pg_roles WHERE rolname = current_user;" 2>&1)
+    $output = @(& $psqlPath -X -A -t -q -v ON_ERROR_STOP=1 -h $environmentSettings.POSTGRES_RESOURCE_HOST -p $environmentSettings.POSTGRES_RESOURCE_PORT -U $Username -d protected_resource_demo -c "SELECT CASE WHEN rolsuper THEN 'SUPERUSER_OK' ELSE 'NOT_SUPERUSER' END FROM pg_roles WHERE rolname = current_user;" 2>&1)
     $exitCode = $LASTEXITCODE
     if ($exitCode -ne 0) {
       throw "PostgreSQL rejected the supplied administrative credentials.`n$($output -join [Environment]::NewLine)"

@@ -12,12 +12,14 @@ export class AnalyzeResourceTargetDto {
     'http_basic',
     'demo_cookie_proxy',
     'grafana_basic_proxy',
+    'form_cookie_proxy',
     'postgres_broker',
   ])
   connectorType?:
     | 'http_basic'
     | 'demo_cookie_proxy'
     | 'grafana_basic_proxy'
+    | 'form_cookie_proxy'
     | 'postgres_broker';
 
   @IsString()

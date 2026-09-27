@@ -21,6 +21,11 @@ export interface DemoCookieSessionState {
   cookie: Buffer;
 }
 
+export interface FormCookieSessionState {
+  kind: 'form-cookie';
+  cookie: Buffer;
+}
+
 export interface PostgresSessionState {
   kind: 'postgres-client';
   client: Client;
@@ -36,6 +41,7 @@ export type TargetSessionState =
   | StaticContentSessionState
   | GrafanaCookieSessionState
   | DemoCookieSessionState
+  | FormCookieSessionState
   | PostgresSessionState;
 
 export async function disposeTargetSessionState(
@@ -45,7 +51,11 @@ export async function disposeTargetSessionState(
     return;
   }
 
-  if (state.kind === 'grafana-cookie' || state.kind === 'demo-cookie') {
+  if (
+    state.kind === 'grafana-cookie' ||
+    state.kind === 'demo-cookie' ||
+    state.kind === 'form-cookie'
+  ) {
     state.cookie.fill(0);
     return;
   }

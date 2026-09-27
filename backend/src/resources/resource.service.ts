@@ -20,6 +20,7 @@ export interface ResourceSummary {
   description: string | null;
   allowedAction: string;
   connectorType: string;
+  connectorProfileCode: string | null;
   targetUrl: string | null;
   credentialReferenceId: string;
   sessionTtlSeconds: number;
@@ -33,6 +34,7 @@ export interface ResourceSummary {
   accessStartHour: number;
   accessEndHour: number;
   accessAllowedWeekdays: string[];
+  availableNow?: boolean;
 }
 
 export interface UserAccessPolicyValues {
@@ -90,6 +92,17 @@ export class ResourceService implements OnModuleInit {
             this.configService.get<string>('VAULT_SECRET_PATH') ?? 'test-app',
           allowedAction: 'open_session',
           connectorType: 'demo_cookie_proxy',
+          connectorProfileCode: 'generic-json-cookie-v1',
+          connectorConfig: {
+            loginPath: 'api/login',
+            verificationPath: 'api/me',
+            logoutPath: 'api/logout',
+            usernameField: 'username',
+            passwordField: 'password',
+            sessionCookieNames: ['demo_session'],
+            allowedPathPrefixes: ['/'],
+            allowedMethods: ['GET', 'HEAD', 'POST'],
+          },
           targetUrl: 'https://192.168.56.11:8443/test-app/',
           sessionTtlSeconds: 300,
           active: true,
@@ -103,6 +116,17 @@ export class ResourceService implements OnModuleInit {
           vaultPath: 'admin-panel',
           allowedAction: 'open_session',
           connectorType: 'demo_cookie_proxy',
+          connectorProfileCode: 'generic-json-cookie-v1',
+          connectorConfig: {
+            loginPath: 'api/login',
+            verificationPath: 'api/me',
+            logoutPath: 'api/logout',
+            usernameField: 'username',
+            passwordField: 'password',
+            sessionCookieNames: ['demo_session'],
+            allowedPathPrefixes: ['/'],
+            allowedMethods: ['GET', 'HEAD', 'POST'],
+          },
           targetUrl: 'https://192.168.56.11:8443/admin-panel/',
           sessionTtlSeconds: 300,
           active: true,
@@ -158,6 +182,7 @@ export class ResourceService implements OnModuleInit {
       description: resource.description,
       allowedAction: resource.allowedAction,
       connectorType: resource.connectorType,
+      connectorProfileCode: resource.connectorProfileCode,
       targetUrl: resource.targetUrl,
       credentialReferenceId: resource.credentialReferenceId,
       sessionTtlSeconds: resource.sessionTtlSeconds,
@@ -308,17 +333,11 @@ export class ResourceService implements OnModuleInit {
         );
       }
 
-      if (
-        resource.connectorType === 'postgres_broker' &&
-        !assignment.credentialReferenceId
-      ) {
-        throw new BadRequestException(
-          'Для PostgreSQL необходимо выбрать конкретную учётную запись',
-        );
-      }
-
       const requestedReferenceId =
-        assignment.credentialReferenceId ?? resource.credentialReferenceId;
+        resource.connectorType === 'postgres_broker' && resource.dynamicAccounts
+          ? resource.credentialReferenceId
+          : (assignment.credentialReferenceId ??
+            resource.credentialReferenceId);
       const reference = referencesById.get(requestedReferenceId);
 
       if (!reference) {

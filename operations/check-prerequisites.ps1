@@ -144,6 +144,8 @@ if (Test-Path -LiteralPath $environmentPath -PathType Leaf) {
     'PGUSER',
     'PGPASSWORD',
     'PGDATABASE',
+    'POSTGRES_RESOURCE_HOST',
+    'POSTGRES_RESOURCE_PORT',
     'DB_SYNCHRONIZE',
     'ACCESS_TARGET_ALLOWLIST',
     'ACCESS_TARGET_CA_PATH',

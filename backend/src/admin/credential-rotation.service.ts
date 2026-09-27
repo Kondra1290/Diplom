@@ -718,11 +718,13 @@ export class CredentialRotationService
     resource: Resource,
     reference: CredentialReference,
   ): string[] {
+    const normalizedVaultPath = reference.vaultPath.replace(/\/+$/, '');
     if (
       resource.connectorType === 'postgres_broker' &&
-      resource.code === 'postgres-demo'
+      resource.code === 'postgres-demo' &&
+      normalizedVaultPath === 'postgres-demo'
     ) {
-      return [`${reference.vaultPath}/petrov`, `${reference.vaultPath}/ivanov`];
+      return [`${normalizedVaultPath}/petrov`, `${normalizedVaultPath}/ivanov`];
     }
 
     return [reference.vaultPath];

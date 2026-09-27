@@ -229,6 +229,13 @@ export class UserAdministrationService {
         context,
         `Пользователь создан; группы: ${created.groups.join(', ') || 'нет'}`,
       );
+      await this.recordResourceAccessChanges(
+        correlationId,
+        username,
+        created.resourceAccesses.map((assignment) => assignment.resourceCode),
+        [],
+        context,
+      );
 
       return created;
     } catch (error: unknown) {
@@ -253,6 +260,7 @@ export class UserAdministrationService {
   ): Promise<LdapUserAdministrationSummary> {
     const normalizedUsername = username.trim().toLowerCase();
     const correlationId = randomUUID();
+    let previousResourceCodes = new Set<string>();
 
     try {
       const updated = await this.withManagementClient(async (client) => {
@@ -299,6 +307,17 @@ export class UserAdministrationService {
         }
 
         const resources = await this.resourceService.listAll();
+        const currentResourceAssignments =
+          await this.resourceService.listUserResourceAssignments(
+            normalizedUsername,
+          );
+        previousResourceCodes = new Set(
+          this.getResourceAccesses(
+            [...currentGroupNames],
+            resources,
+            currentResourceAssignments,
+          ).map((assignment) => assignment.resourceCode),
+        );
         const desiredGroups = this.getDesiredGroups(
           input.resourceAccesses,
           resources,
@@ -416,12 +435,63 @@ export class UserAdministrationService {
         context,
         `Права доступа пользователя изменены; группы: ${updated.groups.join(', ') || 'нет'}`,
       );
+      const updatedResourceCodes = new Set(
+        updated.resourceAccesses.map((assignment) => assignment.resourceCode),
+      );
+      await this.recordResourceAccessChanges(
+        correlationId,
+        normalizedUsername,
+        [...updatedResourceCodes].filter(
+          (resourceCode) => !previousResourceCodes.has(resourceCode),
+        ),
+        [...previousResourceCodes].filter(
+          (resourceCode) => !updatedResourceCodes.has(resourceCode),
+        ),
+        context,
+      );
 
       return updated;
     } catch (error: unknown) {
       throw this.toPublicError(
         error,
         'Не удалось изменить права доступа пользователя LDAP',
+      );
+    }
+  }
+
+  async terminateSessions(
+    username: string,
+    context: AdministrationContext,
+  ): Promise<{ closedSessions: number }> {
+    const normalizedUsername = username.trim().toLowerCase();
+    const correlationId = randomUUID();
+
+    try {
+      await this.withManagementClient(async (client) => {
+        if (!(await this.findUser(client, normalizedUsername))) {
+          throw new NotFoundException('Пользователь LDAP не найден');
+        }
+      });
+
+      const closedSessions =
+        await this.accessSessionService.closeUserSessions(normalizedUsername);
+
+      await this.recordAuditBestEffort(
+        correlationId,
+        'LDAP_USER_SESSIONS_TERMINATED',
+        'SUCCESS',
+        'WARN',
+        'close_session',
+        normalizedUsername,
+        context,
+        `Администратор завершил активные сессии пользователя; закрыто: ${closedSessions}`,
+      );
+
+      return { closedSessions };
+    } catch (error: unknown) {
+      throw this.toPublicError(
+        error,
+        'Не удалось завершить активные сессии пользователя',
       );
     }
   }
@@ -829,12 +899,9 @@ export class UserAdministrationService {
         );
       }
 
-      if (
-        resource.code !== 'postgres-demo' &&
-        assignment.accessLevel !== 'standard'
-      ) {
+      if (assignment.accessLevel !== 'standard') {
         throw new ConflictException(
-          `Ресурс ${resource.name} не поддерживает выбранный уровень доступа`,
+          `Уровень доступа к ресурсу ${resource.name} определяется целевой системой`,
         );
       }
       const desiredGroup = this.getResourceGroup(resource.code);
@@ -1034,6 +1101,40 @@ export class UserAdministrationService {
     } catch {
       this.logger.error(
         `Could not record LDAP user administration completion for ${input[5]}`,
+      );
+    }
+  }
+
+  private async recordResourceAccessChanges(
+    correlationId: string,
+    username: string,
+    grantedResourceCodes: string[],
+    revokedResourceCodes: string[],
+    context: AdministrationContext,
+  ): Promise<void> {
+    for (const resourceCode of grantedResourceCodes) {
+      await this.recordAuditBestEffort(
+        correlationId,
+        'LDAP_USER_RESOURCE_ACCESS_GRANTED',
+        'SUCCESS',
+        'INFO',
+        'update_ldap_user_access',
+        `${username}:${resourceCode}`,
+        context,
+        `Пользователю ${username} назначен доступ к ресурсу ${resourceCode}`,
+      );
+    }
+
+    for (const resourceCode of revokedResourceCodes) {
+      await this.recordAuditBestEffort(
+        correlationId,
+        'LDAP_USER_RESOURCE_ACCESS_REVOKED',
+        'SUCCESS',
+        'WARN',
+        'update_ldap_user_access',
+        `${username}:${resourceCode}`,
+        context,
+        `У пользователя ${username} отозван доступ к ресурсу ${resourceCode}`,
       );
     }
   }

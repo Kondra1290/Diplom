@@ -22,8 +22,8 @@ import {
   HardwareToken,
   HardwareTokenStatus,
 } from '../auth/hardware-token.entity';
-import { normalizeCertificateSerialNumber } from '../auth/certificate-revocation.service';
-import { RevokedClientCertificate } from '../auth/revoked-client-certificate.entity';
+import { normalizeCertificateSerialNumber } from '../auth/certificate-serial';
+import { DemoCertificateRegistryService } from '../auth/demo-certificate-registry.service';
 import { VaultService } from '../integrations/vault.service';
 import { LdapService, LdapUserIdentity } from '../ldap/ldap.service';
 import {
@@ -94,17 +94,27 @@ export class TokenEnrollmentService {
     private readonly auditService: AuditService,
     private readonly vaultService: VaultService,
     private readonly accessSessions: AccessSessionService,
+    private readonly demoCertificates: DemoCertificateRegistryService,
   ) {}
 
   async listRequests(
     status?: TokenEnrollmentStatus,
+    administratorUsername?: string,
   ): Promise<TokenEnrollmentSummary[]> {
     await this.expireRequests();
-    const rows = await this.requests.find({
-      where: status ? { status } : {},
-      order: { requestedAt: 'DESC' },
-      take: 250,
-    });
+    const query = this.requests
+      .createQueryBuilder('request')
+      .leftJoinAndSelect('request.station', 'station')
+      .orderBy('request.requested_at', 'DESC')
+      .take(250);
+    if (status) query.andWhere('request.status = :status', { status });
+    if (administratorUsername) {
+      query.andWhere(
+        '(lower(request.requested_by) = :administratorUsername OR lower(station.administrator_username) = :administratorUsername)',
+        { administratorUsername: administratorUsername.toLowerCase() },
+      );
+    }
+    const rows = await query.getMany();
     return rows.map((row) => this.toSummary(row));
   }
 
@@ -113,7 +123,9 @@ export class TokenEnrollmentService {
   }
 
   async listStations(): Promise<EnrollmentStation[]> {
-    return this.stations.find({ order: { createdAt: 'DESC' } });
+    return this.stations.find({
+      order: { createdAt: 'DESC' },
+    });
   }
 
   async registerStation(
@@ -121,12 +133,36 @@ export class TokenEnrollmentService {
     context: AdministrationContext,
   ): Promise<EnrollmentStation> {
     const serial = normalizeCertificateSerialNumber(input.certificateSerial);
+    const administratorUsername = input.administratorUsername
+      .trim()
+      .toLowerCase();
+    const administrator = await this.ldapService.findIdentity(
+      administratorUsername,
+    );
+    if (!administrator.canManageSystem) {
+      throw new ForbiddenException(
+        'Закреплённый пользователь должен быть системным администратором',
+      );
+    }
+    const assignedStation = await this.stations
+      .createQueryBuilder('station')
+      .where('lower(station.administrator_username) = :administratorUsername', {
+        administratorUsername,
+      })
+      .andWhere('station.certificate_serial != :serial', { serial })
+      .getOne();
+    if (assignedStation) {
+      throw new ConflictException(
+        `Администратор уже закреплён за станцией ${assignedStation.name}`,
+      );
+    }
     const existing = await this.stations.findOneBy({
       certificateSerial: serial,
     });
     let saved: EnrollmentStation;
     if (existing) {
       existing.name = input.name.trim();
+      existing.administratorUsername = administratorUsername;
       existing.active = true;
       existing.disabledAt = null;
       saved = await this.stations.save(existing);
@@ -136,6 +172,8 @@ export class TokenEnrollmentService {
         certificateSerial: serial,
         active: true,
         createdBy: context.actor.username,
+        administratorUsername,
+        registeredIpAddress: null,
         disabledAt: null,
       });
     }
@@ -162,6 +200,7 @@ export class TokenEnrollmentService {
   ): Promise<TokenEnrollmentSummary> {
     const username = input.username.trim().toLowerCase();
     await this.ldapService.findIdentity(username);
+    await this.assertHardwareAuthenticationCanBeAssigned(username);
     await this.expireRequests();
     const open = await this.requests.exists({
       where: {
@@ -239,6 +278,7 @@ export class TokenEnrollmentService {
     if (!station) {
       throw new NotFoundException('Enrollment Station не найдена');
     }
+    this.requireStationAdministrator(station, context.actor.username);
     station.active = false;
     station.disabledAt = new Date();
     const saved = await this.stations.save(station);
@@ -335,6 +375,7 @@ export class TokenEnrollmentService {
     });
     if (!station)
       throw new NotFoundException('Активная Enrollment Station не найдена');
+    this.requireStationAdministrator(station, context.actor.username);
     row.station = station;
     row.stationAuthorizedAt = new Date();
     row.stationAuthorizationExpiresAt = new Date(Date.now() + 10 * 60 * 1000);
@@ -364,6 +405,15 @@ export class TokenEnrollmentService {
     const row = await this.requests.findOneBy({ id });
     if (!row) {
       throw new NotFoundException('Заявка регистрации токена не найдена');
+    }
+    if (
+      row.requestedBy.toLowerCase() !== context.actor.username.toLowerCase() &&
+      row.station?.administratorUsername.toLowerCase() !==
+        context.actor.username.toLowerCase()
+    ) {
+      throw new ForbiddenException(
+        'Администратор не связан с этой заявкой регистрации токена',
+      );
     }
     if (
       !['PENDING_APPROVAL', 'APPROVED', 'READY_FOR_ENROLLMENT'].includes(
@@ -421,6 +471,7 @@ export class TokenEnrollmentService {
   }> {
     const row = await this.loadSensitiveRequest(id);
     this.requireStationState(row, stationId, 'READY_FOR_ENROLLMENT');
+    await this.assertHardwareAuthenticationCanBeAssigned(row.username);
     const csr = input.csrPem.trim();
     if (
       !/^-----BEGIN (?:NEW )?CERTIFICATE REQUEST-----[\s\S]+-----END (?:NEW )?CERTIFICATE REQUEST-----$/.test(
@@ -585,6 +636,7 @@ export class TokenEnrollmentService {
   ): Promise<TokenEnrollmentSummary> {
     const row = await this.loadSensitiveRequest(id);
     this.requireStationState(row, stationId, 'CERTIFICATE_ISSUED');
+    await this.assertHardwareAuthenticationCanBeAssigned(row.username);
     if (!row.proofExpiresAt || row.proofExpiresAt.getTime() <= Date.now()) {
       throw new UnauthorizedException(
         'Срок proof-of-possession challenge истёк',
@@ -642,26 +694,10 @@ export class TokenEnrollmentService {
       if (replacedTokens.length > 0) {
         const replacementTime = new Date();
         const tokenRepository = manager.getRepository(HardwareToken);
-        const revocationRepository = manager.getRepository(
-          RevokedClientCertificate,
-        );
         for (const replaced of replacedTokens) {
           replaced.status = 'REPLACED';
           replaced.revokedAt = replacementTime;
           await tokenRepository.save(replaced);
-          const existingRevocation = await revocationRepository.findOneBy({
-            serialNumber: replaced.certificateSerial,
-          });
-          await revocationRepository.save({
-            ...(existingRevocation ?? {}),
-            serialNumber: replaced.certificateSerial,
-            commonName: replaced.ownerUsername,
-            reason: null,
-            active: true,
-            lifecycleStatus: 'REVOKED',
-            revokedAt: replacementTime,
-            restoredAt: null,
-          });
         }
       }
       const token = await manager.getRepository(HardwareToken).save({
@@ -736,34 +772,6 @@ export class TokenEnrollmentService {
       token.suspendedAt = action === 'suspend' ? new Date() : null;
       token.revokedAt = action === 'revoke' ? new Date() : token.revokedAt;
       const saved = await manager.getRepository(HardwareToken).save(token);
-      const revocations = manager.getRepository(RevokedClientCertificate);
-      const existing = await revocations.findOneBy({
-        serialNumber: token.certificateSerial,
-      });
-      if (action === 'restore') {
-        if (existing?.lifecycleStatus === 'REVOKED') {
-          throw new ConflictException(
-            'Окончательно отозванный сертификат восстановить нельзя',
-          );
-        }
-        if (existing) {
-          existing.active = false;
-          existing.lifecycleStatus = 'RESTORED';
-          existing.restoredAt = new Date();
-          await revocations.save(existing);
-        }
-      } else {
-        await revocations.save({
-          ...(existing ?? {}),
-          serialNumber: token.certificateSerial,
-          commonName: token.ownerUsername,
-          reason: null,
-          active: true,
-          lifecycleStatus: action === 'revoke' ? 'REVOKED' : 'SUSPENDED',
-          revokedAt: new Date(),
-          restoredAt: null,
-        });
-      }
       await this.auditService.record(
         {
           correlationId: randomUUID(),
@@ -880,6 +888,28 @@ export class TokenEnrollmentService {
     }
   }
 
+  private async assertHardwareAuthenticationCanBeAssigned(
+    username: string,
+  ): Promise<void> {
+    const existingHardwareBinding = await this.tokens.exists({
+      where: {
+        ownerUsername: username,
+        status: In(['FIRST_USE_PENDING', 'ACTIVE', 'SUSPENDED']),
+      },
+    });
+
+    // Existing hardware bindings win during upgrades and replacement flows.
+    // This avoids locking an owner out if legacy demo certificate files remain
+    // on the server after the token was registered.
+    if (existingHardwareBinding) return;
+
+    if (await this.demoCertificates.hasBoundCertificateForUser(username)) {
+      throw new ConflictException(
+        'Для пользователя привязан демонстрационный программный сертификат. Окончательно отзовите его перед регистрацией аппаратного токена',
+      );
+    }
+  }
+
   private readCommonName(subject: string): string | undefined {
     return subject
       .split(/\n|,/)
@@ -929,5 +959,19 @@ export class TokenEnrollmentService {
       failureCode: row.failureCode,
       failureMessage: row.failureMessage,
     };
+  }
+
+  private requireStationAdministrator(
+    station: EnrollmentStation,
+    administratorUsername: string,
+  ): void {
+    if (
+      station.administratorUsername.toLowerCase() !==
+      administratorUsername.toLowerCase()
+    ) {
+      throw new ForbiddenException(
+        `Enrollment Station закреплена за администратором ${station.administratorUsername}`,
+      );
+    }
   }
 }

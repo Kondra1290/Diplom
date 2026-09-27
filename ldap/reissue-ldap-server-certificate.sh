@@ -4,7 +4,7 @@ set -euo pipefail
 TLS_DIR=${LDAP_TLS_DIR:-/etc/ldap/tls}
 CA_KEY_PATH=${LDAP_CA_KEY_PATH:-${TLS_DIR}/ca.key}
 LDAP_HOST=${LDAP_HOST:-ldap.corp.test}
-LDAP_IP=${LDAP_IP:-192.168.56.12}
+LDAP_IP=${LDAP_IP:-192.168.56.11}
 BACKUP_ROOT=${LDAP_CERT_BACKUP_ROOT:-/root/ldap-cert-backups}
 BACKUP_DIRECTORY="${BACKUP_ROOT}/before-reissue-$(date -u +%Y%m%d-%H%M%S)"
 temporary_directory=$(mktemp -d /tmp/ldap-cert-reissue.XXXXXX)

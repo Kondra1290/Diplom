@@ -48,6 +48,21 @@ export class EnrollmentStation {
   @Column({ name: 'created_by', type: 'varchar', length: 128 })
   createdBy!: string;
 
+  @Column({
+    name: 'administrator_username',
+    type: 'varchar',
+    length: 128,
+  })
+  administratorUsername!: string;
+
+  @Column({
+    name: 'registered_ip_address',
+    type: 'varchar',
+    length: 64,
+    nullable: true,
+  })
+  registeredIpAddress!: string | null;
+
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt!: Date;
 

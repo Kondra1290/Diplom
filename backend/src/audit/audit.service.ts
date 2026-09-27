@@ -57,6 +57,9 @@ export type AuditEventTypeCode =
   | 'LDAP_USER_DELETED'
   | 'LDAP_USER_DELETE_FAILED'
   | 'LDAP_USER_ACCESS_UPDATED'
+  | 'LDAP_USER_RESOURCE_ACCESS_GRANTED'
+  | 'LDAP_USER_RESOURCE_ACCESS_REVOKED'
+  | 'LDAP_USER_SESSIONS_TERMINATED'
   | 'ACCESS_REQUEST_RECOVERED'
   | 'CREDENTIAL_ROTATION_STARTED'
   | 'CREDENTIAL_ROTATION_SUCCEEDED'
@@ -76,8 +79,6 @@ export type AuditEventTypeCode =
   | 'MANAGED_ACCOUNT_LIFECYCLE_UPDATED'
   | 'MANAGED_ACCOUNT_VERIFIED'
   | 'MANAGED_ACCOUNT_OUT_OF_SYNC'
-  | 'ACCESS_REVIEW_STARTED'
-  | 'ACCESS_REVIEW_DECIDED'
   | 'RESOURCE_APPROVAL_POLICY_REQUESTED'
   | 'RESOURCE_APPROVAL_POLICY_APPROVED'
   | 'RESOURCE_APPROVAL_POLICY_REJECTED'
@@ -91,6 +92,14 @@ export type AuditEventTypeCode =
   | 'TOKEN_ENROLLMENT_PROOF_VERIFIED'
   | 'TOKEN_ENROLLMENT_FAILED'
   | 'TOKEN_ENROLLMENT_CANCELLED'
+  | 'ENROLLMENT_STATION_REQUESTED'
+  | 'ENROLLMENT_STATION_APPROVED'
+  | 'ENROLLMENT_STATION_REJECTED'
+  | 'ENROLLMENT_STATION_BOOTSTRAP_ISSUED'
+  | 'ENROLLMENT_STATION_CSR_ACCEPTED'
+  | 'ENROLLMENT_STATION_ACTIVATED'
+  | 'ENROLLMENT_STATION_ONBOARDING_CANCELLED'
+  | 'ENROLLMENT_STATION_ONBOARDING_FAILED'
   | 'HARDWARE_TOKEN_FIRST_USE_ACTIVATED'
   | 'HARDWARE_TOKEN_SUSPENDED'
   | 'HARDWARE_TOKEN_RESTORED'
@@ -122,7 +131,7 @@ export type AuditActionCode =
   | 'manage_jit_account'
   | 'update_managed_account_lifecycle'
   | 'verify_managed_account'
-  | 'review_access'
+  | 'enroll_station'
   | 'enroll_hardware_token'
   | 'manage_hardware_token';
 
@@ -131,6 +140,7 @@ export type AuditObjectTypeCode =
   | 'CLIENT_CERTIFICATE'
   | 'LDAP_USER'
   | 'TARGET_RESOURCE'
+  | 'ENROLLMENT_STATION'
   | 'HARDWARE_TOKEN'
   | 'TOKEN_ENROLLMENT';
 
@@ -214,6 +224,10 @@ const EVENT_TYPES: Record<AuditEventTypeCode, string> = {
   LDAP_USER_DELETED: 'Пользователь LDAP удалён',
   LDAP_USER_DELETE_FAILED: 'Ошибка удаления пользователя LDAP',
   LDAP_USER_ACCESS_UPDATED: 'Права доступа пользователя LDAP изменены',
+  LDAP_USER_RESOURCE_ACCESS_GRANTED: 'Пользователю назначен доступ к ресурсу',
+  LDAP_USER_RESOURCE_ACCESS_REVOKED: 'У пользователя отозван доступ к ресурсу',
+  LDAP_USER_SESSIONS_TERMINATED:
+    'Активные сессии пользователя завершены администратором',
   ACCESS_REQUEST_RECOVERED: 'Зависший запрос доступа завершён',
   CREDENTIAL_ROTATION_STARTED: 'Начата ротация учётных данных',
   CREDENTIAL_ROTATION_SUCCEEDED: 'Ротация учётных данных завершена',
@@ -235,8 +249,6 @@ const EVENT_TYPES: Record<AuditEventTypeCode, string> = {
     'Обновлён жизненный цикл управляемой учётной записи',
   MANAGED_ACCOUNT_VERIFIED: 'Управляемая учётная запись проверена',
   MANAGED_ACCOUNT_OUT_OF_SYNC: 'Управляемая учётная запись рассинхронизирована',
-  ACCESS_REVIEW_STARTED: 'Начата периодическая ревизия прав доступа',
-  ACCESS_REVIEW_DECIDED: 'Принято решение по назначению доступа',
   RESOURCE_APPROVAL_POLICY_REQUESTED:
     'Запрошено изменение политики согласования ресурса',
   RESOURCE_APPROVAL_POLICY_APPROVED:
@@ -256,6 +268,18 @@ const EVENT_TYPES: Record<AuditEventTypeCode, string> = {
     'Владение закрытым ключом аппаратного токена подтверждено',
   TOKEN_ENROLLMENT_FAILED: 'Регистрация аппаратного токена завершилась ошибкой',
   TOKEN_ENROLLMENT_CANCELLED: 'Регистрация аппаратного токена отменена',
+  ENROLLMENT_STATION_REQUESTED:
+    'Запрошена регистрация доверенной Enrollment Station',
+  ENROLLMENT_STATION_APPROVED: 'Регистрация Enrollment Station согласована',
+  ENROLLMENT_STATION_REJECTED: 'Регистрация Enrollment Station отклонена',
+  ENROLLMENT_STATION_BOOTSTRAP_ISSUED:
+    'Выдано одноразовое разрешение Enrollment Station',
+  ENROLLMENT_STATION_CSR_ACCEPTED: 'CSR Enrollment Station принят',
+  ENROLLMENT_STATION_ACTIVATED: 'Enrollment Station активирована',
+  ENROLLMENT_STATION_ONBOARDING_CANCELLED:
+    'Регистрация Enrollment Station отменена',
+  ENROLLMENT_STATION_ONBOARDING_FAILED:
+    'Регистрация Enrollment Station завершилась ошибкой',
   HARDWARE_TOKEN_FIRST_USE_ACTIVATED:
     'Аппаратный токен активирован при первом входе',
   HARDWARE_TOKEN_SUSPENDED: 'Аппаратный токен приостановлен',
@@ -301,7 +325,7 @@ const ACTIONS: Record<AuditActionCode, string> = {
   update_managed_account_lifecycle:
     'Настройка жизненного цикла управляемой учётной записи',
   verify_managed_account: 'Проверка управляемой учётной записи',
-  review_access: 'Ревизия прав доступа',
+  enroll_station: 'Регистрация Enrollment Station',
   enroll_hardware_token: 'Регистрация аппаратного токена',
   manage_hardware_token: 'Управление аппаратным токеном',
 };
@@ -418,9 +442,7 @@ export class AuditService implements OnModuleInit {
       input.severityCode === 'ERROR' ||
       input.eventTypeCode === 'CLIENT_CERTIFICATE_REVOKED' ||
       input.eventTypeCode === 'LDAP_USER_DELETED' ||
-      input.eventTypeCode === 'MANAGED_ACCOUNT_OUT_OF_SYNC' ||
-      (input.eventTypeCode === 'ACCESS_REVIEW_DECIDED' &&
-        input.resultCode === 'DENY')
+      input.eventTypeCode === 'MANAGED_ACCOUNT_OUT_OF_SYNC'
     );
   }
 
@@ -567,6 +589,7 @@ export class AuditService implements OnModuleInit {
       CLIENT_CERTIFICATE: 'Клиентский сертификат',
       LDAP_USER: 'Пользователь LDAP',
       TARGET_RESOURCE: 'Целевой ресурс',
+      ENROLLMENT_STATION: 'Доверенная Enrollment Station',
       HARDWARE_TOKEN: 'Аппаратный токен',
       TOKEN_ENROLLMENT: 'Заявка регистрации токена',
     });

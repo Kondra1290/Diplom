@@ -4,11 +4,12 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { AccessModule } from '../access/access.module';
 import { AuditModule } from '../audit/audit.module';
 import { AuthModule } from '../auth/auth.module';
+import { AdministratorStationModule } from '../auth/administrator-station.module';
 import { IntegrationsModule } from '../integrations/integrations.module';
 import { LdapModule } from '../ldap/ldap.module';
 import { ResourceModule } from '../resources/resource.module';
 import { CertificateAdministrationController } from './certificate-administration.controller';
-import { CertificateAdministrationService } from './certificate-administration.service';
+import { DemoCertificateAdministrationService } from './certificate-administration.service';
 import { ResourceAdministrationController } from './resource-administration.controller';
 import { ResourceAdministrationService } from './resource-administration.service';
 import { UserAdministrationController } from './user-administration.controller';
@@ -16,9 +17,6 @@ import { UserAdministrationService } from './user-administration.service';
 import { CredentialRotationJob } from './credential-rotation.entity';
 import { CredentialRotationService } from './credential-rotation.service';
 import { LdapManagementCredentialService } from './ldap-management-credential.service';
-import { AccessReviewCampaign, AccessReviewItem } from './access-review.entity';
-import { AccessReviewController } from './access-review.controller';
-import { AccessReviewService } from './access-review.service';
 import { ResourcePolicyChange } from './resource-policy-change.entity';
 import {
   ResourcePolicyChangeAdminController,
@@ -37,19 +35,21 @@ import {
   TokenEnrollmentAdminController,
   TokenEnrollmentApproverController,
 } from './token-enrollment.controller';
+import { EnrollmentStationRequest } from './enrollment-station-onboarding.entity';
+import { EnrollmentStationOnboardingService } from './enrollment-station-onboarding.service';
 
 @Module({
   imports: [
     TypeOrmModule.forFeature([
       CredentialRotationJob,
-      AccessReviewCampaign,
-      AccessReviewItem,
       ResourcePolicyChange,
       HardwareToken,
       EnrollmentStation,
       TokenEnrollmentRequest,
+      EnrollmentStationRequest,
     ]),
     AuthModule,
+    AdministratorStationModule,
     LdapModule,
     AuditModule,
     ResourceModule,
@@ -60,7 +60,6 @@ import {
     CertificateAdministrationController,
     ResourceAdministrationController,
     UserAdministrationController,
-    AccessReviewController,
     ResourcePolicyChangeAdminController,
     ResourcePolicyChangeApproverController,
     TokenEnrollmentAdminController,
@@ -68,15 +67,16 @@ import {
     EnrollmentStationController,
   ],
   providers: [
-    CertificateAdministrationService,
+    DemoCertificateAdministrationService,
     ResourceAdministrationService,
     UserAdministrationService,
     CredentialRotationService,
     LdapManagementCredentialService,
-    AccessReviewService,
     ResourcePolicyChangeService,
     TokenEnrollmentService,
+    EnrollmentStationOnboardingService,
     EnrollmentStationGuard,
   ],
+  exports: [EnrollmentStationOnboardingService],
 })
 export class AdminModule {}

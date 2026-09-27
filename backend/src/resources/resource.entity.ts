@@ -44,6 +44,21 @@ export class Resource {
   })
   connectorType!: string;
 
+  @Column({
+    name: 'connector_profile_code',
+    type: 'varchar',
+    length: 64,
+    nullable: false,
+  })
+  connectorProfileCode!: string;
+
+  @Column({
+    name: 'connector_config',
+    type: 'jsonb',
+    default: () => "'{}'::jsonb",
+  })
+  connectorConfig!: Record<string, string | string[]>;
+
   @Column({ name: 'target_url', type: 'text', nullable: true })
   targetUrl!: string | null;
 

@@ -67,11 +67,12 @@ try {
     'audit_severity_levels',
     'audit_actions',
     'audit_object_types',
-    'revoked_client_certificates',
+    'demo_client_certificate_revocations',
     'credential_references',
     'credential_rotation_jobs',
     'user_resource_access_policies',
     'enrollment_stations',
+    'enrollment_station_requests',
     'hardware_tokens',
     'token_enrollment_requests',
     'schema_migrations',
@@ -85,6 +86,13 @@ try {
     missingTables.length === 0
       ? `${requiredTables.length} required tables found`
       : `missing: ${missingTables.join(', ')}`,
+  );
+  addCheck(
+    'legacy_shared_certificate_registry_removed',
+    !actualTables.has('revoked_client_certificates'),
+    actualTables.has('revoked_client_certificates')
+      ? 'legacy shared revocation table still exists'
+      : 'only separated certificate registries are present',
   );
 
   const migrationResult = await database.query(
@@ -265,14 +273,26 @@ try {
 
   const invalidRevocationResult = await database.query(
     `SELECT count(*)::integer AS count
-       FROM revoked_client_certificates
+       FROM demo_client_certificate_revocations
       WHERE (active = true AND restored_at IS NOT NULL)
          OR (active = false AND restored_at IS NULL)`,
   );
   addCheck(
-    'valid_certificate_revocations',
+    'valid_demo_certificate_revocations',
     invalidRevocationResult.rows[0].count === 0,
     `${invalidRevocationResult.rows[0].count} invalid rows`,
+  );
+
+  const mixedCertificateRegistryResult = await database.query(
+    `SELECT count(*)::integer AS count
+       FROM demo_client_certificate_revocations AS demo
+       JOIN hardware_tokens AS token
+         ON token.certificate_serial = demo.serial_number`,
+  );
+  addCheck(
+    'separate_demo_and_hardware_certificate_registries',
+    mixedCertificateRegistryResult.rows[0].count === 0,
+    `${mixedCertificateRegistryResult.rows[0].count} overlapping serial numbers`,
   );
 
   const invalidResourceResult = await database.query(
@@ -285,7 +305,16 @@ try {
           resource.allowed_action <> 'open_session'
           OR reference.id IS NULL
           OR reference.active = false
-          OR resource.connector_type NOT IN ('http_basic', 'demo_cookie_proxy', 'grafana_basic_proxy', 'postgres_broker')
+          OR resource.connector_type NOT IN ('http_basic', 'demo_cookie_proxy', 'grafana_basic_proxy', 'form_cookie_proxy', 'postgres_broker')
+          OR resource.connector_profile_code IS NULL
+          OR jsonb_typeof(resource.connector_config) <> 'object'
+          OR NOT (
+            (resource.connector_type = 'http_basic' AND resource.connector_profile_code = 'http-basic-static-v1')
+            OR (resource.connector_type = 'demo_cookie_proxy' AND resource.connector_profile_code = 'generic-json-cookie-v1')
+            OR (resource.connector_type = 'grafana_basic_proxy' AND resource.connector_profile_code = 'grafana-v1')
+            OR (resource.connector_type = 'form_cookie_proxy' AND resource.connector_profile_code = 'generic-json-cookie-v1')
+            OR (resource.connector_type = 'postgres_broker' AND resource.connector_profile_code = 'postgres-v1')
+          )
           OR resource.target_url IS NULL
           OR resource.target_url = ''
           OR reference.connector_type IS DISTINCT FROM resource.connector_type

@@ -1,7 +1,9 @@
 import { useEffect, useId, useRef, useState } from "react";
-import type { FormEvent } from "react";
+import type { FormEvent, MouseEvent as ReactMouseEvent } from "react";
 import "./App.css";
+import { ScrollableTable, TablePagination } from "./TablePagination";
 import { TokenEnrollmentPanels } from "./TokenEnrollmentPanels";
+import { LARGE_TABLE_PAGE_SIZE, usePaginatedRows } from "./useTablePagination";
 
 const CONFIGURED_API_URL = (
   import.meta.env.VITE_API_URL ?? "https://localhost:3000"
@@ -34,7 +36,31 @@ const API_URL = isBackendHostedConsole
   : initialNormalizedPath === "/admin"
     ? ADMIN_API_URL
     : CONFIGURED_API_URL;
-const AUDIT_PAGE_SIZE = 30;
+const AUDIT_PAGE_SIZE = LARGE_TABLE_PAGE_SIZE;
+const SHOW_SECURITY_CONTROLS = false;
+
+function showFullTruncatedTableText(event: ReactMouseEvent<HTMLElement>) {
+  const target = event.target;
+  if (!(target instanceof HTMLElement)) return;
+
+  const cell = target.closest("td");
+  if (!(cell instanceof HTMLTableCellElement)) return;
+  if (cell.matches(":has(button, input, select, textarea, a)")) return;
+
+  const text = cell.innerText.replace(/\s+/g, " ").trim();
+  if (!text || cell.title) return;
+
+  const contentElements = [cell, ...cell.querySelectorAll<HTMLElement>("*")];
+  const isTruncated = contentElements.some(
+    (element) =>
+      element.scrollWidth > element.clientWidth ||
+      element.scrollHeight > element.clientHeight,
+  );
+
+  if (isTruncated) {
+    cell.title = text;
+  }
+}
 
 interface AccessAllowedResponse {
   allowed: true;
@@ -112,6 +138,7 @@ interface ResourceSummary {
   approvalRequired: boolean;
   approvalTtlSeconds: number;
   dynamicAccounts: boolean;
+  availableNow?: boolean;
 }
 
 interface CurrentIdentity {
@@ -123,14 +150,14 @@ interface CurrentIdentity {
   canApproveAccess: boolean;
 }
 
-type LoginChoiceId = "admin1" | "approver" | "ivanov" | "petrov";
+type LoginChoiceId =
+  "admin1" | "system-admin" | "approver" | "ivanov" | "petrov";
 
 interface LoginChoice {
   id: LoginChoiceId;
   expectedUsernames: string[];
   title: string;
   role: string;
-  description: string;
   hardwareRequired?: boolean;
 }
 
@@ -140,29 +167,31 @@ const LOGIN_CHOICES: LoginChoice[] = [
     expectedUsernames: ["admin1"],
     title: "admin1",
     role: "Системный администратор",
-    description: "Управление пользователями, ресурсами и аудитом",
     hardwareRequired: true,
+  },
+  {
+    id: "system-admin",
+    expectedUsernames: [],
+    title: "Другой администратор",
+    role: "Системный администратор",
   },
   {
     id: "approver",
     expectedUsernames: ["approver", "approver1"],
     title: "approver",
     role: "Согласующий доступа",
-    description: "Одобрение и отклонение заявок сотрудников",
   },
   {
     id: "ivanov",
     expectedUsernames: ["ivanov"],
     title: "ivanov",
     role: "Привилегированный пользователь",
-    description: "Доступ к назначенным привилегированным ресурсам",
   },
   {
     id: "petrov",
     expectedUsernames: ["petrov"],
     title: "petrov",
     role: "Пользователь",
-    description: "Доступ к назначенным рабочим ресурсам",
   },
 ];
 
@@ -170,6 +199,10 @@ function loginChoiceMatchesIdentity(
   choice: LoginChoice,
   identity: CurrentIdentity,
 ): boolean {
+  if (choice.id === "system-admin") {
+    return identity.canManageSystem && identity.username !== "admin1";
+  }
+
   if (!choice.expectedUsernames.includes(identity.username)) {
     return false;
   }
@@ -196,9 +229,11 @@ interface AuditLogSummary {
   objectName: string | null;
 }
 
-interface CertificateRevocationSummary {
+interface DemoCertificateRevocationSummary {
   serialNumber: string;
   commonName: string | null;
+  certificateKind: "SOFTWARE_DEMO";
+  revocationScope: "LOCAL_PROJECT_ONLY";
   status: "ACTIVE" | "SUSPENDED" | "REVOKED" | "EXPIRED" | "NOT_YET_VALID";
   validFrom: string;
   validTo: string;
@@ -206,13 +241,19 @@ interface CertificateRevocationSummary {
   restoredAt: string | null;
 }
 
+type ClientAuthenticationAdministrationMode =
+  "HARDWARE_TOKEN" | "SOFTWARE_DEMO";
+
 interface ResourceAdministrationSummary {
   code: string;
   name: string;
   description: string | null;
   credentialReference: CredentialReferenceSummary;
+  credentialReferences: CredentialReferenceSummary[];
   allowedAction: string;
   connectorType: string;
+  connectorProfileCode: string;
+  connectorConfig: Record<string, string | string[]>;
   targetUrl: string | null;
   sessionTtlSeconds: number;
   approvalRequired: boolean;
@@ -242,22 +283,6 @@ interface SecurityAlertSummary {
   acknowledgedBy: string | null;
 }
 
-interface AccessReviewItemSummary {
-  id: string;
-  username: string;
-  resourceCode: string;
-  decision: "PENDING" | "CONFIRMED" | "REVOKE_REQUIRED";
-}
-
-interface AccessReviewCampaignSummary {
-  id: string;
-  status: "OPEN" | "COMPLETED";
-  createdBy: string;
-  createdAt: string;
-  dueAt: string;
-  items: AccessReviewItemSummary[];
-}
-
 interface ResourcePolicyChangeSummary {
   id: string;
   resourceCode: string;
@@ -280,11 +305,23 @@ interface ResourceTargetAnalysis {
     | "http_basic"
     | "demo_cookie_proxy"
     | "grafana_basic_proxy"
+    | "form_cookie_proxy"
     | "postgres_broker";
   connectorLabel: string;
   suggestedConnectorType: ResourceTargetAnalysis["connectorType"];
   suggestedConnectorLabel: string;
   credentialReferences: CredentialReferenceSummary[];
+}
+
+interface ConnectorProfileSummary {
+  code: string;
+  label: string;
+  description: string;
+  connectorType: ResourceTargetAnalysis["connectorType"];
+  supportedConnectorTypes: ResourceTargetAnalysis["connectorType"][];
+  configurable: boolean;
+  supportsCredentialRotation: boolean;
+  supportsResourceActivityAudit: boolean;
 }
 
 type SessionTtlUnit = "seconds" | "minutes" | "hours";
@@ -369,6 +406,7 @@ interface LdapUserAdministrationSummary {
 
 interface ResourceAccessAssignment {
   resourceCode: string;
+  credentialReferenceId: string;
   accessLevel: "standard" | "read_only" | "read_write";
   accessPolicy: UserResourceAccessPolicy;
 }
@@ -526,6 +564,8 @@ interface ResourceServiceGroup {
   key: string;
   label: string;
   resources: ResourceAdministrationSummary[];
+  primaryResource: ResourceAdministrationSummary;
+  credentialReferences: CredentialReferenceSummary[];
 }
 
 function normalizeResourceTarget(targetUrl: string): string {
@@ -542,6 +582,13 @@ function normalizeResourceTarget(targetUrl: string): string {
 }
 
 function resourceServiceKey(resource: ResourceAdministrationSummary): string {
+  // A critical resource is an explicit privileged entry point.  It must not be
+  // merged with an ordinary resource merely because both point at the same
+  // target (for example postgres-superuser-test and postgres-demo).
+  if (resource.criticalResource) {
+    return `critical:${resource.code}`;
+  }
+
   const serviceTarget = resource.targetUrl
     ? normalizeResourceTarget(resource.targetUrl)
     : `code:${resource.code}`;
@@ -552,6 +599,10 @@ function resourceServiceKey(resource: ResourceAdministrationSummary): string {
 function resourceServiceLabel(
   resources: ResourceAdministrationSummary[],
 ): string {
+  if (resources.length === 1 && resources[0].criticalResource) {
+    return resources[0].name;
+  }
+
   const connectorType = resources[0]?.connectorType;
 
   if (connectorType === "grafana_basic_proxy") {
@@ -580,16 +631,38 @@ function groupResourceServices(
   }
 
   return [...groups.entries()]
-    .map(([key, profiles]) => ({
-      key,
-      label: resourceServiceLabel(profiles),
-      resources: profiles.sort((left, right) =>
-        left.credentialReference.label.localeCompare(
-          right.credentialReference.label,
-          "ru",
+    .map(([key, profiles]) => {
+      const sortedProfiles = profiles.sort((left, right) =>
+        left.name.localeCompare(right.name, "ru"),
+      );
+      const preferredCode = profiles.some(
+        (item) => item.code === "postgres-demo",
+      )
+        ? "postgres-demo"
+        : profiles.some((item) => item.code === "grafana")
+          ? "grafana"
+          : undefined;
+      const primaryResource =
+        sortedProfiles.find((item) => item.code === preferredCode) ??
+        sortedProfiles[0];
+      const references = new Map<string, CredentialReferenceSummary>();
+      for (const profile of sortedProfiles) {
+        for (const reference of profile.credentialReferences ?? [
+          profile.credentialReference,
+        ]) {
+          references.set(reference.id, reference);
+        }
+      }
+      return {
+        key,
+        label: resourceServiceLabel(profiles),
+        resources: sortedProfiles,
+        primaryResource,
+        credentialReferences: [...references.values()].sort((left, right) =>
+          left.label.localeCompare(right.label, "ru"),
         ),
-      ),
-    }))
+      };
+    })
     .sort((left, right) => left.label.localeCompare(right.label, "ru"));
 }
 
@@ -626,6 +699,13 @@ function AccessPolicyEditor({
   onAllowedWeekdaysChange,
   onSessionTtlSecondsChange,
 }: AccessPolicyEditorProps) {
+  const isFullDayAccess =
+    startHour === 0 &&
+    endHour === 24 &&
+    ACCESS_WEEKDAY_OPTIONS.every((option) =>
+      allowedWeekdays.includes(option.value),
+    );
+
   return (
     <fieldset className="access-policy-fields">
       <legend>Условия доступа</legend>
@@ -639,9 +719,6 @@ function AccessPolicyEditor({
           disabled={disabled}
           required
         />
-        <span className="field-status">
-          По одной записи CIDR в строке. Один IPv4: /32, один IPv6: /128.
-        </span>
       </label>
       <label>
         Часовой пояс
@@ -667,7 +744,7 @@ function AccessPolicyEditor({
         />
       </label>
       <label>
-        Доступ до, час
+        Доступ до, час (24 — конец суток)
         <input
           type="number"
           min={1}
@@ -678,6 +755,25 @@ function AccessPolicyEditor({
           required
         />
       </label>
+      <div className="access-policy-preset">
+        <button
+          type="button"
+          className="secondary"
+          disabled={disabled || isFullDayAccess}
+          onClick={() => {
+            onStartHourChange(0);
+            onEndHourChange(24);
+            onAllowedWeekdaysChange(
+              ACCESS_WEEKDAY_OPTIONS.map((option) => option.value),
+            );
+          }}
+        >
+          {isFullDayAccess
+            ? "Круглосуточный доступ установлен"
+            : "Установить круглосуточный доступ"}
+        </button>
+        <small>Интервал 0–24, каждый день недели</small>
+      </div>
       {showSessionTtl && (
         <label>
           TTL сессии, сек.
@@ -729,16 +825,19 @@ function getUserAccessLabels(
   );
 
   return user.resourceAccesses.map((assignment) => {
-    const name =
-      resourcesByCode.get(assignment.resourceCode)?.name ??
-      assignment.resourceCode;
-    if (assignment.accessLevel === "read_only") {
-      return `${name}: просмотр`;
+    const resource = resourcesByCode.get(assignment.resourceCode);
+    const name = resource?.name ?? assignment.resourceCode;
+    if (
+      resource?.connectorType === "postgres_broker" &&
+      resource.dynamicAccounts
+    ) {
+      return name;
     }
-    if (assignment.accessLevel === "read_write") {
-      return `${name}: просмотр и изменение`;
-    }
-    return name;
+    const credential = resource?.credentialReferences.find(
+      (reference) => reference.id === assignment.credentialReferenceId,
+    );
+
+    return credential ? `${name}: ${credential.label}` : name;
   });
 }
 
@@ -760,6 +859,7 @@ interface ResourceAccessEditorProps {
   value: ResourceAccessAssignment[];
   onChange: (value: ResourceAccessAssignment[]) => void;
   disabled?: boolean;
+  addingDisabled?: boolean;
 }
 
 function ResourceAccessEditor({
@@ -767,19 +867,26 @@ function ResourceAccessEditor({
   value,
   onChange,
   disabled = false,
+  addingDisabled = false,
 }: ResourceAccessEditorProps) {
   const [selectedServiceKey, setSelectedServiceKey] = useState("");
+  const [selectedCredentialReferenceId, setSelectedCredentialReferenceId] =
+    useState("");
   const [policyResourceCode, setPolicyResourceCode] = useState<string>();
   const assignedCodes = new Set(value.map((item) => item.resourceCode));
   const serviceGroups = groupResourceServices(resources);
   const resourcesByCode = new Map(
     resources.map((resource) => [resource.code, resource]),
   );
-  const availableServices = serviceGroups.filter((group) =>
-    group.resources.some((item) => !assignedCodes.has(item.code)),
+  const availableServices = serviceGroups.filter(
+    (group) => !group.resources.some((item) => assignedCodes.has(item.code)),
   );
   const selectedService = availableServices.find(
     (group) => group.key === selectedServiceKey,
+  );
+  const selectedServiceUsesDatabaseIdentity = Boolean(
+    selectedService?.primaryResource.connectorType === "postgres_broker" &&
+      selectedService.primaryResource.dynamicAccounts,
   );
   const policyAssignment = value.find(
     (assignment) => assignment.resourceCode === policyResourceCode,
@@ -788,7 +895,10 @@ function ResourceAccessEditor({
     ? resourcesByCode.get(policyResourceCode)
     : undefined;
 
-  function addResource(resourceCode: string): void {
+  function addResource(
+    resourceCode: string,
+    credentialReferenceId: string,
+  ): void {
     const resource = resourcesByCode.get(resourceCode);
 
     if (!resourceCode || !resource || assignedCodes.has(resourceCode)) {
@@ -799,12 +909,13 @@ function ResourceAccessEditor({
       ...value,
       {
         resourceCode,
-        accessLevel:
-          resourceCode === "postgres-demo" ? "read_only" : "standard",
+        credentialReferenceId,
+        accessLevel: "standard",
         accessPolicy: defaultUserAccessPolicy(),
       },
     ]);
     setSelectedServiceKey("");
+    setSelectedCredentialReferenceId("");
   }
 
   function removeResource(resourceCode: string): void {
@@ -814,40 +925,18 @@ function ResourceAccessEditor({
     }
   }
 
-  function changeAccessLevel(
-    resourceCode: string,
-    accessLevel: ResourceAccessAssignment["accessLevel"],
-  ): void {
-    onChange(
-      value.map((item) =>
-        item.resourceCode === resourceCode ? { ...item, accessLevel } : item,
-      ),
-    );
-  }
-
   function changeCredentialProfile(
-    currentResourceCode: string,
-    replacementResourceCode: string,
+    resourceCode: string,
+    credentialReferenceId: string,
   ): void {
-    if (
-      !replacementResourceCode ||
-      replacementResourceCode === currentResourceCode ||
-      assignedCodes.has(replacementResourceCode)
-    ) {
+    if (!credentialReferenceId) {
       return;
     }
 
     onChange(
       value.map((item) =>
-        item.resourceCode === currentResourceCode
-          ? {
-              resourceCode: replacementResourceCode,
-              accessLevel:
-                replacementResourceCode === "postgres-demo"
-                  ? "read_only"
-                  : "standard",
-              accessPolicy: item.accessPolicy,
-            }
+        item.resourceCode === resourceCode
+          ? { ...item, credentialReferenceId }
           : item,
       ),
     );
@@ -886,28 +975,54 @@ function ResourceAccessEditor({
                 : "Выберите сервис"
             }
             ariaLabel="Выберите сервис"
-            disabled={disabled || availableServices.length === 0}
-            onChange={setSelectedServiceKey}
+            disabled={
+              disabled || addingDisabled || availableServices.length === 0
+            }
+            onChange={(serviceKey) => {
+              setSelectedServiceKey(serviceKey);
+              setSelectedCredentialReferenceId("");
+            }}
           />
         </label>
 
-        {selectedService && (
+        {selectedService && !selectedServiceUsesDatabaseIdentity && (
           <label className="resource-picker">
             Учётная запись
             <ScrollableSelect
-              value=""
-              options={selectedService.resources
-                .filter((item) => !assignedCodes.has(item.code))
-                .map((item) => ({
-                  value: item.code,
-                  label: item.credentialReference.label,
-                }))}
+              value={selectedCredentialReferenceId}
+              options={selectedService.credentialReferences.map((item) => ({
+                value: item.id,
+                label: item.label,
+              }))}
               placeholder="Выберите учётную запись"
               ariaLabel={`Учётная запись для ${selectedService.label}`}
-              disabled={disabled}
-              onChange={addResource}
+              disabled={disabled || addingDisabled}
+              onChange={setSelectedCredentialReferenceId}
             />
           </label>
+        )}
+
+        {selectedService && (
+          <button
+            className="resource-access-add"
+            type="button"
+            disabled={
+              disabled ||
+              addingDisabled ||
+              (!selectedServiceUsesDatabaseIdentity &&
+                !selectedCredentialReferenceId)
+            }
+            onClick={() =>
+              addResource(
+                selectedService.primaryResource.code,
+                selectedServiceUsesDatabaseIdentity
+                  ? selectedService.primaryResource.credentialReference.id
+                  : selectedCredentialReferenceId,
+              )
+            }
+          >
+            Добавить ресурс
+          </button>
         )}
       </div>
 
@@ -927,51 +1042,37 @@ function ResourceAccessEditor({
                 </strong>
                 {!resource?.active && <span>Ресурс отключён</span>}
               </div>
-              {service && (
-                <label>
-                  Учётная запись
-                  <ScrollableSelect
-                    value={assignment.resourceCode}
-                    options={service.resources
-                      .filter(
-                        (item) =>
-                          item.code === assignment.resourceCode ||
-                          !assignedCodes.has(item.code),
-                      )
-                      .map((item) => ({
-                        value: item.code,
-                        label: item.credentialReference.label,
+              {service &&
+                !(
+                  resource?.connectorType === "postgres_broker" &&
+                  resource.dynamicAccounts
+                ) && (
+                  <label>
+                    Учётная запись
+                    <ScrollableSelect
+                      value={assignment.credentialReferenceId}
+                      options={service.credentialReferences.map((item) => ({
+                        value: item.id,
+                        label: item.label,
                       }))}
-                    placeholder="Выберите учётную запись"
-                    ariaLabel={`Учётная запись для ${service.label}`}
-                    disabled={disabled}
-                    onChange={(replacementCode) =>
-                      changeCredentialProfile(
-                        assignment.resourceCode,
-                        replacementCode,
-                      )
-                    }
-                  />
-                </label>
-              )}
-              {assignment.resourceCode === "postgres-demo" && (
-                <label>
-                  Уровень доступа
-                  <select
-                    value={assignment.accessLevel}
-                    disabled={disabled}
-                    onChange={(event) =>
-                      changeAccessLevel(
-                        assignment.resourceCode,
-                        event.target.value as "read_only" | "read_write",
-                      )
-                    }
-                  >
-                    <option value="read_only">Только просмотр</option>
-                    <option value="read_write">Просмотр и изменение</option>
-                  </select>
-                </label>
-              )}
+                      placeholder="Выберите учётную запись"
+                      ariaLabel={`Учётная запись для ${service.label}`}
+                      disabled={disabled}
+                      onChange={(credentialReferenceId) =>
+                        changeCredentialProfile(
+                          assignment.resourceCode,
+                          credentialReferenceId,
+                        )
+                      }
+                    />
+                  </label>
+                )}
+              {resource?.connectorType === "postgres_broker" &&
+                resource.dynamicAccounts && (
+                  <span className="field-status">
+                    Права пользователя определяются его ролью в PostgreSQL.
+                  </span>
+                )}
               <div className="resource-access-actions">
                 <button
                   className="resource-policy-toggle"
@@ -1198,13 +1299,16 @@ function App() {
   const [identity, setIdentity] = useState<CurrentIdentity | null>(null);
   const [auditLogs, setAuditLogs] = useState<AuditLogSummary[]>([]);
   const [revocations, setRevocations] = useState<
-    CertificateRevocationSummary[]
+    DemoCertificateRevocationSummary[]
   >([]);
   const [adminResources, setAdminResources] = useState<
     ResourceAdministrationSummary[]
   >([]);
   const [credentialReferences, setCredentialReferences] = useState<
     CredentialReferenceSummary[]
+  >([]);
+  const [connectorProfiles, setConnectorProfiles] = useState<
+    ConnectorProfileSummary[]
   >([]);
   const [credentialRotations, setCredentialRotations] = useState<
     CredentialRotationSummary[]
@@ -1227,6 +1331,10 @@ function App() {
   const [certificatePfxPassword, setCertificatePfxPassword] = useState("");
   const [certificatePfxPasswordAgain, setCertificatePfxPasswordAgain] =
     useState("");
+  const [
+    clientAuthenticationAdministrationMode,
+    setClientAuthenticationAdministrationMode,
+  ] = useState<ClientAuthenticationAdministrationMode>("HARDWARE_TOKEN");
   const [resourceAdminError, setResourceAdminError] = useState<string>();
   const [resourceAdminMessage, setResourceAdminMessage] = useState<string>();
   const [userAdminError, setUserAdminError] = useState<string>();
@@ -1238,11 +1346,15 @@ function App() {
   const [newUserResourceAccesses, setNewUserResourceAccesses] = useState<
     ResourceAccessAssignment[]
   >([]);
+  const [newUserSystemAdministrator, setNewUserSystemAdministrator] =
+    useState(false);
   const [isCreateUserModalOpen, setIsCreateUserModalOpen] = useState(false);
   const [editingUsername, setEditingUsername] = useState<string>();
   const [accessDetailsUsername, setAccessDetailsUsername] = useState<string>();
   const [editingUserResourceAccesses, setEditingUserResourceAccesses] =
     useState<ResourceAccessAssignment[]>([]);
+  const [editingUserSystemAdministrator, setEditingUserSystemAdministrator] =
+    useState(false);
   const [newResourceCode, setNewResourceCode] = useState("");
   const [newResourceName, setNewResourceName] = useState("");
   const [newResourceDescription, setNewResourceDescription] = useState("");
@@ -1253,6 +1365,22 @@ function App() {
   const [newResourceConnectorType, setNewResourceConnectorType] = useState<
     ResourceTargetAnalysis["connectorType"] | ""
   >("");
+  const [newResourceConnectorProfileCode, setNewResourceConnectorProfileCode] =
+    useState("");
+  const [newResourceLoginPath, setNewResourceLoginPath] = useState("api/login");
+  const [newResourceVerificationPath, setNewResourceVerificationPath] =
+    useState("api/me");
+  const [newResourceLogoutPath, setNewResourceLogoutPath] =
+    useState("api/logout");
+  const [newResourceUsernameField, setNewResourceUsernameField] =
+    useState("username");
+  const [newResourcePasswordField, setNewResourcePasswordField] =
+    useState("password");
+  const [newResourceCookieNames, setNewResourceCookieNames] =
+    useState("session_id");
+  const [newResourceAllowedPaths, setNewResourceAllowedPaths] = useState("/");
+  const [newResourceAllowedMethods, setNewResourceAllowedMethods] =
+    useState("GET, HEAD, POST");
   const [newResourceTargetUrl, setNewResourceTargetUrl] = useState("");
   const [newResourceSessionTtl, setNewResourceSessionTtl] = useState(300);
   const [newResourceSessionTtlUnit, setNewResourceSessionTtlUnit] =
@@ -1276,11 +1404,14 @@ function App() {
   const [adminApprovals, setAdminApprovals] = useState<AccessApprovalSummary[]>(
     [],
   );
-  const [securityAlerts, setSecurityAlerts] = useState<SecurityAlertSummary[]>([]);
-  const [accessReviews, setAccessReviews] = useState<AccessReviewCampaignSummary[]>([]);
+  const [securityAlerts, setSecurityAlerts] = useState<SecurityAlertSummary[]>(
+    [],
+  );
   const [resourcePolicyChanges, setResourcePolicyChanges] = useState<
     ResourcePolicyChangeSummary[]
   >([]);
+  const [resourcePolicyJustification, setResourcePolicyJustification] =
+    useState("");
   const [approvalFilter, setApprovalFilter] = useState<ApprovalFilter>("ALL");
   const [hasRequestedAccess, setHasRequestedAccess] = useState(false);
   const [sessionSecondsRemaining, setSessionSecondsRemaining] = useState(0);
@@ -1294,18 +1425,39 @@ function App() {
   const [isResourceActionLoading, setIsResourceActionLoading] = useState(false);
   const [rotatingResourceCode, setRotatingResourceCode] = useState<string>();
   const [isUserActionLoading, setIsUserActionLoading] = useState(false);
+  const filteredAdminApprovals = adminApprovals.filter((approval) => {
+    if (approvalFilter === "ACTIVE") {
+      return ["PENDING", "APPROVED"].includes(approval.status);
+    }
+    if (approvalFilter === "COMPLETED") {
+      return ["REJECTED", "CONSUMED", "EXPIRED"].includes(approval.status);
+    }
+    return true;
+  });
+  const approvalPages = usePaginatedRows(filteredAdminApprovals);
+  const userPages = usePaginatedRows(adminUsers);
+  const resourcePages = usePaginatedRows(adminResources);
+  const securityAlertPages = usePaginatedRows(securityAlerts);
+  const visibleAuditLogs = auditLogs.slice(0, AUDIT_PAGE_SIZE);
+  const hasNextAuditPage = auditLogs.length > AUDIT_PAGE_SIZE;
   const accessDetailsUser = adminUsers.find(
     (user) => user.username === accessDetailsUsername,
   );
   const selectedResource = resources.find((item) => item.code === resource);
+  const editingResource = adminResources.find(
+    (item) => item.code === editingResourceCode,
+  );
   const newResourceTtlDefinition = SESSION_TTL_UNITS.find(
     (item) => item.value === newResourceSessionTtlUnit,
   )!;
+  const selectedConnectorProfile = connectorProfiles.find(
+    (profile) => profile.code === newResourceConnectorProfileCode,
+  );
+  const isGenericConnectorProfile =
+    selectedConnectorProfile?.code === "generic-json-cookie-v1";
   const newResourceSessionTtlValue = Math.max(
     newResourceTtlDefinition.min,
-    Math.round(
-      newResourceSessionTtl / newResourceTtlDefinition.multiplier,
-    ),
+    Math.round(newResourceSessionTtl / newResourceTtlDefinition.multiplier),
   );
   const hasOpenApprovalForSelectedResource =
     pendingApproval?.resourceCode === resource &&
@@ -1428,7 +1580,7 @@ function App() {
         if (isAdminConsole && currentIdentity.canManageSystem) {
           try {
             const logs = await getJson<AuditLogSummary[]>(
-              `/audit?limit=${AUDIT_PAGE_SIZE}`,
+              `/audit?limit=${AUDIT_PAGE_SIZE + 1}`,
             );
 
             if (!cancelled) {
@@ -1460,16 +1612,14 @@ function App() {
           }
 
           try {
-            const [alerts, reviews, policyChanges] = await Promise.all([
+            const [alerts, policyChanges] = await Promise.all([
               getJson<SecurityAlertSummary[]>("/admin/security-alerts"),
-              getJson<AccessReviewCampaignSummary[]>("/admin/access-reviews"),
               getJson<ResourcePolicyChangeSummary[]>(
                 "/admin/resource-policy-changes",
               ),
             ]);
             if (!cancelled) {
               setSecurityAlerts(alerts);
-              setAccessReviews(reviews);
               setResourcePolicyChanges(policyChanges);
             }
           } catch (loadSecurityControlsError: unknown) {
@@ -1484,8 +1634,8 @@ function App() {
 
           try {
             const certificateRevocations = await getJson<
-              CertificateRevocationSummary[]
-            >("/admin/client-certificates");
+              DemoCertificateRevocationSummary[]
+            >("/admin/demo-client-certificates");
 
             if (!cancelled) {
               setRevocations(certificateRevocations);
@@ -1501,16 +1651,20 @@ function App() {
           }
 
           try {
-            const [catalog, rotations] = await Promise.all([
+            const [catalog, rotations, profiles] = await Promise.all([
               getJson<ResourceAdministrationSummary[]>("/admin/resources"),
               getJson<CredentialRotationSummary[]>(
                 "/admin/resources/rotations",
+              ),
+              getJson<ConnectorProfileSummary[]>(
+                "/admin/resources/connector-profiles",
               ),
             ]);
 
             if (!cancelled) {
               setAdminResources(catalog);
               setCredentialRotations(rotations);
+              setConnectorProfiles(profiles);
             }
           } catch (loadResourceError: unknown) {
             if (!cancelled) {
@@ -1729,6 +1883,17 @@ function App() {
       setIsTargetAnalysisLoading(true);
       void postJson<ResourceTargetAnalysis>("/admin/resources/analyze-target", {
         targetUrl,
+        ...(selectedConnectorProfile
+          ? {
+              connectorType:
+                newResourceConnectorType &&
+                selectedConnectorProfile.supportedConnectorTypes.includes(
+                  newResourceConnectorType,
+                )
+                  ? newResourceConnectorType
+                  : selectedConnectorProfile.connectorType,
+            }
+          : {}),
       })
         .then((analysis) => {
           if (cancelled) {
@@ -1737,7 +1902,27 @@ function App() {
 
           setNewResourceTargetUrl(analysis.targetUrl);
           setNewResourceConnectorType(analysis.connectorType);
-          setTargetAnalysisLabel(`Определено автоматически: ${analysis.connectorLabel}`);
+          if (analysis.connectorType === "demo_cookie_proxy") {
+            setNewResourceCookieNames((current) =>
+              current.trim() === "session_id" ? "demo_session" : current,
+            );
+          }
+          setNewResourceConnectorProfileCode((current) => {
+            if (current) return current;
+            return (
+              connectorProfiles.find(
+                (profile) =>
+                  profile.supportedConnectorTypes.includes(
+                    analysis.connectorType,
+                  ),
+              )?.code ?? ""
+            );
+          });
+          setTargetAnalysisLabel(
+            selectedConnectorProfile
+              ? `Выбран профиль: ${selectedConnectorProfile.label}`
+              : `Определено автоматически: ${analysis.connectorLabel}`,
+          );
           setCredentialReferences(analysis.credentialReferences);
           setNewResourceCredentialReferenceId((current) =>
             analysis.credentialReferences.some(
@@ -1772,14 +1957,46 @@ function App() {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [isResourceModalOpen, newResourceTargetUrl]);
+  }, [
+    connectorProfiles,
+    isResourceModalOpen,
+    newResourceConnectorProfileCode,
+    newResourceConnectorType,
+    newResourceTargetUrl,
+    selectedConnectorProfile,
+  ]);
 
   function changeNewResourceTargetUrl(value: string): void {
     setNewResourceTargetUrl(value);
     setNewResourceConnectorType("");
+    setNewResourceConnectorProfileCode("");
+    setNewResourceLoginPath("api/login");
+    setNewResourceVerificationPath("api/me");
+    setNewResourceLogoutPath("api/logout");
+    setNewResourceUsernameField("username");
+    setNewResourcePasswordField("password");
+    setNewResourceCookieNames("session_id");
+    setNewResourceAllowedPaths("/");
+    setNewResourceAllowedMethods("GET, HEAD, POST");
     setCredentialReferences([]);
     setNewResourceCredentialReferenceId("");
     setTargetAnalysisLabel("");
+    setTargetAnalysisError(undefined);
+  }
+
+  function changeConnectorProfile(code: string): void {
+    const profile = connectorProfiles.find((item) => item.code === code);
+    setNewResourceConnectorProfileCode(code);
+    setNewResourceConnectorType((current) =>
+      profile &&
+      current &&
+      profile.supportedConnectorTypes.includes(current)
+        ? current
+        : (profile?.connectorType ?? ""),
+    );
+    setCredentialReferences([]);
+    setNewResourceCredentialReferenceId("");
+    setTargetAnalysisLabel(profile ? `Выбран профиль: ${profile.label}` : "");
     setTargetAnalysisError(undefined);
   }
 
@@ -1803,6 +2020,15 @@ function App() {
     setNewResourceDescription("");
     setNewResourceCredentialReferenceId("");
     setNewResourceConnectorType("");
+    setNewResourceConnectorProfileCode("");
+    setNewResourceLoginPath("api/login");
+    setNewResourceVerificationPath("api/me");
+    setNewResourceLogoutPath("api/logout");
+    setNewResourceUsernameField("username");
+    setNewResourcePasswordField("password");
+    setNewResourceCookieNames("session_id");
+    setNewResourceAllowedPaths("/");
+    setNewResourceAllowedMethods("GET, HEAD, POST");
     setNewResourceTargetUrl("");
     setNewResourceApprovalRequired(false);
     setNewResourceDynamicAccounts(false);
@@ -1814,6 +2040,7 @@ function App() {
     setTargetAnalysisError(undefined);
     setResourceAdminError(undefined);
     setResourceAdminMessage(undefined);
+    setResourcePolicyJustification("");
     setIsResourceModalOpen(true);
   }
 
@@ -1827,6 +2054,36 @@ function App() {
     setNewResourceConnectorType(
       item.connectorType as ResourceTargetAnalysis["connectorType"],
     );
+    setNewResourceConnectorProfileCode(item.connectorProfileCode);
+    const connectorConfig = item.connectorConfig ?? {};
+    setNewResourceLoginPath(String(connectorConfig.loginPath ?? "api/login"));
+    setNewResourceVerificationPath(
+      String(connectorConfig.verificationPath ?? "api/me"),
+    );
+    setNewResourceLogoutPath(
+      String(connectorConfig.logoutPath ?? "api/logout"),
+    );
+    setNewResourceUsernameField(
+      String(connectorConfig.usernameField ?? "username"),
+    );
+    setNewResourcePasswordField(
+      String(connectorConfig.passwordField ?? "password"),
+    );
+    setNewResourceCookieNames(
+      Array.isArray(connectorConfig.sessionCookieNames)
+        ? connectorConfig.sessionCookieNames.join(", ")
+        : "session_id",
+    );
+    setNewResourceAllowedPaths(
+      Array.isArray(connectorConfig.allowedPathPrefixes)
+        ? connectorConfig.allowedPathPrefixes.join(", ")
+        : "/",
+    );
+    setNewResourceAllowedMethods(
+      Array.isArray(connectorConfig.allowedMethods)
+        ? connectorConfig.allowedMethods.join(", ")
+        : "GET, HEAD, POST",
+    );
     setNewResourceTargetUrl(item.targetUrl ?? "");
     setNewResourceApprovalRequired(item.approvalRequired);
     setNewResourceDynamicAccounts(item.dynamicAccounts);
@@ -1838,6 +2095,7 @@ function App() {
     setTargetAnalysisError(undefined);
     setResourceAdminError(undefined);
     setResourceAdminMessage(undefined);
+    setResourcePolicyJustification("");
     setIsResourceModalOpen(true);
   }
 
@@ -1874,9 +2132,7 @@ function App() {
     const updateRemainingTime = () => {
       const seconds = Math.max(
         0,
-        Math.ceil(
-          (new Date(expiresAt).getTime() - Date.now()) / 1000,
-        ),
+        Math.ceil((new Date(expiresAt).getTime() - Date.now()) / 1000),
       );
       setSessionSecondsRemaining(seconds);
 
@@ -1896,7 +2152,7 @@ function App() {
 
   function buildAuditQuery(offset = auditOffset): URLSearchParams {
     const parameters = new URLSearchParams({
-      limit: String(AUDIT_PAGE_SIZE),
+      limit: String(AUDIT_PAGE_SIZE + 1),
       offset: String(offset),
     });
 
@@ -1924,7 +2180,7 @@ function App() {
   }
 
   async function refreshAudit(nextOffset = auditOffset): Promise<void> {
-    if (identity?.role !== "admin") {
+    if (!identity?.canManageSystem) {
       return;
     }
 
@@ -1988,8 +2244,8 @@ function App() {
 
     try {
       setRevocations(
-        await getJson<CertificateRevocationSummary[]>(
-          "/admin/client-certificates",
+        await getJson<DemoCertificateRevocationSummary[]>(
+          "/admin/demo-client-certificates",
         ),
       );
       setCertificateError(undefined);
@@ -2057,6 +2313,7 @@ function App() {
           firstName: newUserFirstName,
           middleName: newUserMiddleName.trim() || undefined,
           surname: newUserSurname,
+          systemAdministrator: newUserSystemAdministrator,
           resourceAccesses: newUserResourceAccesses,
         },
       );
@@ -2068,6 +2325,7 @@ function App() {
       setNewUserFirstName("");
       setNewUserMiddleName("");
       setNewUserSurname("");
+      setNewUserSystemAdministrator(false);
       setNewUserResourceAccesses([]);
       setIsCreateUserModalOpen(false);
       await Promise.all([refreshAdminUsers(), refreshAudit()]);
@@ -2112,8 +2370,44 @@ function App() {
     }
   }
 
+  async function terminateUserSessions(username: string): Promise<void> {
+    if (
+      !window.confirm(
+        `Завершить все активные сессии пользователя ${username}? Постоянные права доступа останутся без изменений.`,
+      )
+    ) {
+      return;
+    }
+
+    setIsUserActionLoading(true);
+    setUserAdminError(undefined);
+    setUserAdminMessage(undefined);
+
+    try {
+      const outcome = await postJson<{ closedSessions: number }>(
+        `/admin/users/${encodeURIComponent(username)}/sessions/terminate`,
+        {},
+      );
+      setUserAdminMessage(
+        outcome.closedSessions > 0
+          ? `Активные сессии пользователя ${username} завершены: ${outcome.closedSessions}. Права доступа не изменены.`
+          : `У пользователя ${username} нет активных сессий. Права доступа не изменены.`,
+      );
+      await refreshAudit();
+    } catch (requestError: unknown) {
+      setUserAdminError(
+        requestError instanceof Error
+          ? requestError.message
+          : "Не удалось завершить активные сессии пользователя.",
+      );
+    } finally {
+      setIsUserActionLoading(false);
+    }
+  }
+
   function startEditingUser(user: LdapUserAdministrationSummary): void {
     setEditingUsername(user.username);
+    setEditingUserSystemAdministrator(user.canManageSystem);
     setEditingUserResourceAccesses(
       user.resourceAccesses.map((assignment) => ({
         ...assignment,
@@ -2129,6 +2423,7 @@ function App() {
     setNewUserFirstName("");
     setNewUserMiddleName("");
     setNewUserSurname("");
+    setNewUserSystemAdministrator(false);
     setNewUserResourceAccesses([]);
     setUserAdminError(undefined);
     setUserAdminMessage(undefined);
@@ -2162,6 +2457,7 @@ function App() {
       const updated = await patchJson<LdapUserAdministrationSummary>(
         `/admin/users/${encodeURIComponent(editingUsername)}/access`,
         {
+          systemAdministrator: editingUserSystemAdministrator,
           resourceAccesses: editingUserResourceAccesses,
         },
       );
@@ -2266,12 +2562,20 @@ function App() {
         return;
       }
       refreshInProgress = true;
-      const endpoint = isApproverConsole
+      const approvalEndpoint = isApproverConsole
         ? "/approver/access-approvals"
         : "/admin/access-approvals";
-      void getJson<AccessApprovalSummary[]>(endpoint)
-        .then(setAdminApprovals)
-        .catch(() => undefined)
+      const policyEndpoint = isApproverConsole
+        ? "/approver/resource-policy-changes"
+        : "/admin/resource-policy-changes";
+      void Promise.allSettled([
+        getJson<AccessApprovalSummary[]>(approvalEndpoint).then(
+          setAdminApprovals,
+        ),
+        getJson<ResourcePolicyChangeSummary[]>(policyEndpoint).then(
+          setResourcePolicyChanges,
+        ),
+      ])
         .finally(() => {
           refreshInProgress = false;
         });
@@ -2340,12 +2644,36 @@ function App() {
         credentialReferenceId: newResourceCredentialReferenceId,
         allowedAction: "open_session",
         connectorType: newResourceConnectorType,
+        connectorProfileCode: newResourceConnectorProfileCode,
+        connectorConfig: isGenericConnectorProfile
+          ? {
+              loginPath: newResourceLoginPath,
+              verificationPath: newResourceVerificationPath,
+              ...(newResourceLogoutPath.trim()
+                ? { logoutPath: newResourceLogoutPath }
+                : {}),
+              usernameField: newResourceUsernameField,
+              passwordField: newResourcePasswordField,
+              sessionCookieNames: newResourceCookieNames
+                .split(",")
+                .map((value) => value.trim())
+                .filter(Boolean),
+              allowedPathPrefixes: newResourceAllowedPaths
+                .split(",")
+                .map((value) => value.trim())
+                .filter(Boolean),
+              allowedMethods: newResourceAllowedMethods
+                .split(",")
+                .map((value) => value.trim().toUpperCase())
+                .filter(Boolean),
+            }
+          : {},
         targetUrl: newResourceTargetUrl,
         sessionTtlSeconds: newResourceSessionUnlimited
           ? 0
           : newResourceSessionTtl,
         approvalRequired: newResourceApprovalRequired,
-        approvalTtlSeconds: 900,
+        approvalTtlSeconds: 60,
         dynamicAccounts: newResourceDynamicAccounts,
       };
       const saved = editingResourceCode
@@ -2354,17 +2682,17 @@ function App() {
             resourceInput,
           )
         : await postJson<ResourceAdministrationSummary>("/admin/resources", {
-          code: newResourceCode,
-          ...resourceInput,
-          active: true,
-          accessAllowedCidrs: ["0.0.0.0/0", "::/0"],
-          accessTimezone: "Europe/Moscow",
-          accessStartHour: 0,
-          accessEndHour: 24,
-          accessAllowedWeekdays: ACCESS_WEEKDAY_OPTIONS.map(
-            (option) => option.value,
-          ),
-        });
+            code: newResourceCode,
+            ...resourceInput,
+            active: true,
+            accessAllowedCidrs: ["0.0.0.0/0", "::/0"],
+            accessTimezone: "Europe/Moscow",
+            accessStartHour: 0,
+            accessEndHour: 24,
+            accessAllowedWeekdays: ACCESS_WEEKDAY_OPTIONS.map(
+              (option) => option.value,
+            ),
+          });
 
       setResourceAdminMessage(
         editingResourceCode
@@ -2377,6 +2705,15 @@ function App() {
       setNewResourceDescription("");
       setNewResourceCredentialReferenceId("");
       setNewResourceConnectorType("");
+      setNewResourceConnectorProfileCode("");
+      setNewResourceLoginPath("api/login");
+      setNewResourceVerificationPath("api/me");
+      setNewResourceLogoutPath("api/logout");
+      setNewResourceUsernameField("username");
+      setNewResourcePasswordField("password");
+      setNewResourceCookieNames("session_id");
+      setNewResourceAllowedPaths("/");
+      setNewResourceAllowedMethods("GET, HEAD, POST");
       setNewResourceTargetUrl("");
       setNewResourceSessionTtl(300);
       setNewResourceSessionTtlUnit("minutes");
@@ -2555,7 +2892,7 @@ function App() {
 
     try {
       const response = await fetch(
-        `${API_URL}/admin/client-certificates/issue`,
+        `${API_URL}/admin/demo-client-certificates/issue`,
         {
           method: "POST",
           credentials: "include",
@@ -2612,8 +2949,8 @@ function App() {
     setCertificateMessage(undefined);
 
     try {
-      const result = await postJson<CertificateRevocationSummary>(
-        "/admin/client-certificates/suspend",
+      const result = await postJson<DemoCertificateRevocationSummary>(
+        "/admin/demo-client-certificates/suspend",
         { serialNumber },
       );
 
@@ -2646,8 +2983,8 @@ function App() {
     setCertificateMessage(undefined);
 
     try {
-      const result = await postJson<CertificateRevocationSummary>(
-        "/admin/client-certificates/revoke",
+      const result = await postJson<DemoCertificateRevocationSummary>(
+        "/admin/demo-client-certificates/revoke",
         { serialNumber },
       );
 
@@ -2672,8 +3009,8 @@ function App() {
     setCertificateMessage(undefined);
 
     try {
-      const result = await postJson<CertificateRevocationSummary>(
-        "/admin/client-certificates/restore",
+      const result = await postJson<DemoCertificateRevocationSummary>(
+        "/admin/demo-client-certificates/restore",
         { serialNumber },
       );
 
@@ -2801,23 +3138,27 @@ function App() {
     const endpoint = isApproverConsole
       ? "/approver/access-approvals"
       : "/admin/access-approvals";
-    const approvals = await getJson<AccessApprovalSummary[]>(
-      endpoint,
-    );
+    const approvals = await getJson<AccessApprovalSummary[]>(endpoint);
     setAdminApprovals(approvals);
+  }
+
+  async function refreshResourcePolicyChanges(): Promise<void> {
+    const endpoint = isApproverConsole
+      ? "/approver/resource-policy-changes"
+      : "/admin/resource-policy-changes";
+    const changes = await getJson<ResourcePolicyChangeSummary[]>(endpoint);
+    setResourcePolicyChanges(changes);
   }
 
   async function refreshSecurityControls(): Promise<void> {
     if (isAdminConsole) {
-      const [alerts, reviews, changes] = await Promise.all([
+      const [alerts, changes] = await Promise.all([
         getJson<SecurityAlertSummary[]>("/admin/security-alerts"),
-        getJson<AccessReviewCampaignSummary[]>("/admin/access-reviews"),
         getJson<ResourcePolicyChangeSummary[]>(
           "/admin/resource-policy-changes",
         ),
       ]);
       setSecurityAlerts(alerts);
-      setAccessReviews(reviews);
       setResourcePolicyChanges(changes);
     } else if (isApproverConsole) {
       setResourcePolicyChanges(
@@ -2830,28 +3171,41 @@ function App() {
 
   async function requestApprovalPolicyChange(
     item: ResourceAdministrationSummary,
-  ): Promise<void> {
-    const justification = window.prompt(
-      `Обоснуйте ${item.approvalRequired ? "отключение" : "включение"} согласования для ${item.name}`,
-    );
-    if (!justification) return;
+    providedJustification?: string,
+  ): Promise<boolean> {
+    const justification =
+      providedJustification?.trim() ||
+      window
+        .prompt(
+          `Обоснуйте ${item.approvalRequired ? "отключение" : "включение"} согласования для ${item.name}`,
+        )
+        ?.trim();
+    if (!justification) return false;
     setIsResourceActionLoading(true);
     try {
-      await postJson(
+      const createdChange = await postJson<ResourcePolicyChangeSummary>(
         `/admin/resource-policy-changes/${encodeURIComponent(item.code)}`,
         {
           approvalRequired: !item.approvalRequired,
           justification,
         },
       );
-      await refreshSecurityControls();
-      setResourceAdminMessage("Заявка изменения политики отправлена согласующему.");
+      setResourcePolicyChanges((current) => [
+        createdChange,
+        ...current.filter((change) => change.id !== createdChange.id),
+      ]);
+      await refreshResourcePolicyChanges().catch(() => undefined);
+      setResourceAdminMessage(
+        "Заявка изменения политики отправлена согласующему.",
+      );
+      return true;
     } catch (requestError: unknown) {
       setResourceAdminError(
         requestError instanceof Error
           ? requestError.message
           : "Не удалось создать заявку изменения политики.",
       );
+      return false;
     } finally {
       setIsResourceActionLoading(false);
     }
@@ -2867,7 +3221,7 @@ function App() {
         `/approver/resource-policy-changes/${encodeURIComponent(id)}/${decision}`,
         {},
       );
-      await refreshSecurityControls();
+      await refreshResourcePolicyChanges();
     } catch (requestError: unknown) {
       setResourceAdminError(
         requestError instanceof Error
@@ -2877,37 +3231,6 @@ function App() {
     } finally {
       setIsResourceActionLoading(false);
     }
-  }
-
-  async function startAccessReview(): Promise<void> {
-    setIsResourceActionLoading(true);
-    try {
-      await postJson("/admin/access-reviews", {});
-      await refreshSecurityControls();
-    } catch (requestError: unknown) {
-      setResourceAdminError(
-        requestError instanceof Error
-          ? requestError.message
-          : "Не удалось начать ревизию прав.",
-      );
-    } finally {
-      setIsResourceActionLoading(false);
-    }
-  }
-
-  async function decideAccessReview(
-    itemId: string,
-    decision: "CONFIRMED" | "REVOKE_REQUIRED",
-  ): Promise<void> {
-    await postJson(`/admin/access-reviews/items/${itemId}/decision`, {
-      decision,
-    });
-    await refreshSecurityControls();
-  }
-
-  async function acknowledgeAlert(id: string): Promise<void> {
-    await postJson(`/admin/security-alerts/${id}/acknowledge`, {});
-    await refreshSecurityControls();
   }
 
   function changeResource(code: string) {
@@ -2983,19 +3306,20 @@ function App() {
   if (requiresLoginChoice && !selectedLoginChoice) {
     return (
       <main className="login-choice-shell">
-        <section className="login-choice-panel" aria-labelledby="login-choice-title">
+        <section
+          className="login-choice-panel"
+          aria-labelledby="login-choice-title"
+        >
           <div className="login-choice-brand" aria-hidden="true">
             PM
           </div>
           <p className="eyebrow">Password Manager</p>
           <h1 id="login-choice-title">Выберите пользователя</h1>
-          <p className="login-choice-intro">
-            После выбора браузер запросит клиентский сертификат. Выбор роли не
-            заменяет сертификатную аутентификацию.
-          </p>
-
           {loginSelectionError && (
-            <div className="message error-message login-choice-error" role="alert">
+            <div
+              className="message error-message login-choice-error"
+              role="alert"
+            >
               <strong>Вход не выполнен</strong>
               <p>{loginSelectionError}</p>
             </div>
@@ -3011,9 +3335,6 @@ function App() {
               >
                 <span className="login-choice-title">{choice.title}</span>
                 <span className="login-choice-role">{choice.role}</span>
-                <span className="login-choice-description">
-                  {choice.description}
-                </span>
                 {choice.hardwareRequired && (
                   <span className="login-choice-hardware">
                     Требуется Рутокен Lite
@@ -3030,24 +3351,27 @@ function App() {
   if (requiresLoginChoice && selectedLoginChoice && isCatalogLoading) {
     return (
       <main className="login-choice-shell">
-        <section className="login-choice-panel login-verification" aria-live="polite">
+        <section
+          className="login-choice-panel login-verification"
+          aria-live="polite"
+        >
           <div className="login-choice-brand" aria-hidden="true">
             PM
           </div>
           <p className="eyebrow">Проверка сертификата</p>
           <h1>Проверяем пользователя {selectedLoginChoice.title}</h1>
-          <p className="login-choice-intro">
-            {selectedLoginChoice.hardwareRequired
-              ? "Подключите Рутокен Lite и подтвердите использование сертификата admin1."
-              : "Выберите соответствующий клиентский сертификат в системном окне браузера."}
-          </p>
         </section>
       </main>
     );
   }
 
   return (
-    <main className={`shell${isManagementConsole ? " admin-shell" : ""}`}>
+    <main
+      className={`shell${isManagementConsole ? " admin-shell" : ""}${isApproverConsole ? " approver-shell" : ""}`}
+      onMouseOver={
+        isManagementConsole ? showFullTruncatedTableText : undefined
+      }
+    >
       <header className="header">
         <div className="brand-mark" aria-hidden="true">
           PM
@@ -3071,9 +3395,9 @@ function App() {
                 ? "system administrator"
                 : identity.canApproveAccess
                   ? "access approver"
-                : identity.role === "admin"
-                  ? "privileged resource user"
-                  : "user"}
+                  : identity.role === "admin"
+                    ? "privileged resource user"
+                    : "user"}
             </span>
           )}
         </div>
@@ -3091,22 +3415,27 @@ function App() {
           <div>
             <p className="eyebrow">Консоль управления</p>
             <h2 id="admin-title">Управление Password Manager</h2>
-            <p>
-              Отдельная консоль для управления пользователями, ресурсами,
-              сертификатами и журналом аудита.
-            </p>
           </div>
           <nav aria-label="Разделы администрирования">
             <a href="#access-approvals">Согласования</a>
             <a href="#ldap-users">Пользователи</a>
             <a href="#resource-catalog">Каталог ресурсов</a>
-            <a href="#certificate-revocations">Сертификаты</a>
-            <a href="#hardware-tokens">Аппаратные токены</a>
-            <a href="#security-controls">Контроли безопасности</a>
+            <a href="#client-authentication-administration">
+              Клиентская аутентификация
+            </a>
+            {SHOW_SECURITY_CONTROLS && (
+              <a href="#security-controls">Контроли безопасности</a>
+            )}
             <a href="#audit-log">Журнал аудита</a>
           </nav>
         </section>
       )}
+
+      {isApproverConsole &&
+        identity?.canApproveAccess &&
+        !identity.canManageSystem && (
+          <TokenEnrollmentPanels apiUrl={API_URL} mode="approver" />
+        )}
 
       {((isAdminConsole && identity?.canManageSystem) ||
         (isApproverConsole &&
@@ -3117,21 +3446,16 @@ function App() {
             <div>
               <p className="eyebrow">Контроль доступа</p>
               <h2>Заявки на согласование</h2>
-              <p className="section-explanation">
-                Заявку создаёт сотрудник при запросе ресурса с обязательным
-                согласованием. После одобрения сотрудник должен активировать
-                разрешение до указанного срока. Статусы обновляются
-                автоматически.
-              </p>
             </div>
             <div className="approval-toolbar">
               <label>
                 Показать
                 <select
                   value={approvalFilter}
-                  onChange={(event) =>
-                    setApprovalFilter(event.target.value as ApprovalFilter)
-                  }
+                  onChange={(event) => {
+                    setApprovalFilter(event.target.value as ApprovalFilter);
+                    approvalPages.setPage(0);
+                  }}
                 >
                   <option value="ALL">Все заявки</option>
                   <option value="ACTIVE">Требуют внимания</option>
@@ -3152,11 +3476,6 @@ function App() {
             <div className="approval-resource-settings">
               <div>
                 <strong>Ресурсы с обязательным согласованием</strong>
-                <p>
-                  Нажмите на ресурс, чтобы включить или выключить создание
-                  заявок для него. Изменение применяется ко всем последующим
-                  запросам.
-                </p>
               </div>
               <div className="approval-resource-list">
                 {adminResources
@@ -3188,7 +3507,11 @@ function App() {
               </div>
             </div>
           )}
-          <div className="audit-table-wrap">
+          <ScrollableTable
+            className="audit-table-wrap approval-requests-table-wrap"
+            ariaLabel="Заявки на согласование"
+            resetKey={`${approvalFilter}:${approvalPages.currentPage}:${filteredAdminApprovals.length}`}
+          >
             <table>
               <thead>
                 <tr>
@@ -3202,83 +3525,63 @@ function App() {
                 </tr>
               </thead>
               <tbody>
-                {adminApprovals
-                  .filter((approval) => {
-                    if (approvalFilter === "ACTIVE")
-                      return ["PENDING", "APPROVED"].includes(approval.status);
-                    if (approvalFilter === "COMPLETED")
-                      return ["REJECTED", "CONSUMED", "EXPIRED"].includes(
-                        approval.status,
-                      );
-                    return true;
-                  })
-                  .map((approval) => (
-                    <tr key={approval.id}>
-                      <td>
-                        {new Date(approval.requestedAt).toLocaleString("ru-RU")}
-                      </td>
-                      <td>{approval.requesterUsername}</td>
-                      <td>
-                        <code>{approval.resourceCode}</code>
-                      </td>
-                      <td>{approval.justification}</td>
-                      <td>
-                        <span
-                          className={`approval-status approval-status-${approval.status.toLowerCase()}`}
-                        >
-                          {APPROVAL_STATUS_LABELS[approval.status]}
-                        </span>
-                        {approval.status === "APPROVED" && (
+                {approvalPages.pageRows.map((approval) => (
+                  <tr key={approval.id}>
+                    <td>
+                      {new Date(approval.requestedAt).toLocaleString("ru-RU")}
+                    </td>
+                    <td>{approval.requesterUsername}</td>
+                    <td>
+                      <code>{approval.resourceCode}</code>
+                    </td>
+                    <td
+                      className="approval-justification"
+                      title={approval.justification}
+                    >
+                      {approval.justification}
+                    </td>
+                    <td>
+                      <span
+                        className={`approval-status approval-status-${approval.status.toLowerCase()}`}
+                      >
+                        {APPROVAL_STATUS_LABELS[approval.status]}
+                      </span>
+                      {approval.status === "APPROVED" && (
+                        <small>
+                          до{" "}
+                          {new Date(approval.expiresAt).toLocaleString("ru-RU")}
+                        </small>
+                      )}
+                    </td>
+                    <td>
+                      {approval.decidedBy ? (
+                        <>
+                          {approval.decidedBy}
                           <small>
-                            до{" "}
-                            {new Date(approval.expiresAt).toLocaleString(
-                              "ru-RU",
-                            )}
+                            {approval.decidedAt
+                              ? new Date(approval.decidedAt).toLocaleString(
+                                  "ru-RU",
+                                )
+                              : ""}
                           </small>
-                        )}
-                      </td>
-                      <td>
-                        {approval.decidedBy ? (
-                          <>
-                            {approval.decidedBy}
-                            <small>
-                              {approval.decidedAt
-                                ? new Date(approval.decidedAt).toLocaleString(
-                                    "ru-RU",
-                                  )
-                                : ""}
-                            </small>
-                          </>
-                        ) : (
-                          "—"
-                        )}
-                      </td>
-                      <td>
-                        {isApproverConsole && approval.status === "PENDING" && (
-                          <div className="table-action-group">
-                            <button
-                              type="button"
-                              className="table-action"
-                              disabled={isResourceActionLoading}
-                              onClick={() =>
-                                void decideApproval(approval.id, "approve")
-                              }
-                            >
-                              Одобрить
-                            </button>
-                            <button
-                              type="button"
-                              className="secondary table-action"
-                              disabled={isResourceActionLoading}
-                              onClick={() =>
-                                void decideApproval(approval.id, "reject")
-                              }
-                            >
-                              Отклонить
-                            </button>
-                          </div>
-                        )}
-                        {isApproverConsole && approval.status === "APPROVED" && (
+                        </>
+                      ) : (
+                        "—"
+                      )}
+                    </td>
+                    <td>
+                      {isApproverConsole && approval.status === "PENDING" && (
+                        <div className="table-action-group">
+                          <button
+                            type="button"
+                            className="table-action"
+                            disabled={isResourceActionLoading}
+                            onClick={() =>
+                              void decideApproval(approval.id, "approve")
+                            }
+                          >
+                            Одобрить
+                          </button>
                           <button
                             type="button"
                             className="secondary table-action"
@@ -3287,61 +3590,73 @@ function App() {
                               void decideApproval(approval.id, "reject")
                             }
                           >
-                            Отозвать разрешение
+                            Отклонить
                           </button>
-                        )}
-                        {!isApproverConsole ||
-                        ["REJECTED", "CONSUMED", "EXPIRED"].includes(
-                          approval.status,
-                        )
-                          ? "—"
-                          : null}
-                      </td>
-                    </tr>
-                  ))}
-                {adminApprovals.filter(
-                  (approval) =>
-                    approvalFilter === "ALL" ||
-                    (approvalFilter === "ACTIVE"
-                      ? ["PENDING", "APPROVED"].includes(approval.status)
-                      : ["REJECTED", "CONSUMED", "EXPIRED"].includes(
-                          approval.status,
-                        )),
-                ).length === 0 && (
+                        </div>
+                      )}
+                      {isApproverConsole && approval.status === "APPROVED" && (
+                        <button
+                          type="button"
+                          className="secondary table-action"
+                          disabled={isResourceActionLoading}
+                          onClick={() =>
+                            void decideApproval(approval.id, "reject")
+                          }
+                        >
+                          Отозвать разрешение
+                        </button>
+                      )}
+                      {!isApproverConsole ||
+                      ["REJECTED", "CONSUMED", "EXPIRED"].includes(
+                        approval.status,
+                      )
+                        ? "—"
+                        : null}
+                    </td>
+                  </tr>
+                ))}
+                {filteredAdminApprovals.length === 0 && (
                   <tr>
                     <td colSpan={7}>Заявок в выбранной категории нет.</td>
                   </tr>
                 )}
               </tbody>
             </table>
-          </div>
+          </ScrollableTable>
+          <TablePagination
+            ariaLabel="Страницы заявок на согласование"
+            currentPage={approvalPages.currentPage}
+            pageCount={approvalPages.pageCount}
+            onPageChange={approvalPages.setPage}
+          />
         </section>
       )}
 
-      {isAdminConsole && identity?.canManageSystem && (
-        <TokenEnrollmentPanels
-          apiUrl={API_URL}
-          mode="admin"
-          users={adminUsers.map((user) => ({
-            username: user.username,
-            displayName: user.displayName,
-          }))}
-        />
-      )}
-
-      {isApproverConsole &&
-        identity?.canApproveAccess &&
-        !identity.canManageSystem && (
-          <TokenEnrollmentPanels apiUrl={API_URL} mode="approver" />
-        )}
-
-      {isManagementConsole && identity && resourcePolicyChanges.length > 0 && (
+      {isManagementConsole && identity && (
         <section className="admin-panel" id="resource-policy-changes">
           <div className="audit-heading">
             <div>
               <p className="eyebrow">Разделение полномочий</p>
               <h2>Изменения политики согласования</h2>
             </div>
+            <button
+              type="button"
+              className="secondary"
+              disabled={isResourceActionLoading}
+              onClick={() => {
+                void refreshResourcePolicyChanges().catch(
+                  (requestError: unknown) => {
+                    setResourceAdminError(
+                      requestError instanceof Error
+                        ? requestError.message
+                        : "Не удалось обновить заявки изменения политики.",
+                    );
+                  },
+                );
+              }}
+            >
+              Обновить
+            </button>
           </div>
           <div className="audit-table-wrapper">
             <table>
@@ -3358,7 +3673,9 @@ function App() {
               <tbody>
                 {resourcePolicyChanges.map((change) => (
                   <tr key={change.id}>
-                    <td><code>{change.resourceCode}</code></td>
+                    <td>
+                      <code>{change.resourceCode}</code>
+                    </td>
                     <td>
                       {change.requestedApprovalRequired
                         ? "Включить согласование"
@@ -3374,7 +3691,9 @@ function App() {
                             type="button"
                             className="table-action"
                             disabled={isResourceActionLoading}
-                            onClick={() => void decidePolicyChange(change.id, "approve")}
+                            onClick={() =>
+                              void decidePolicyChange(change.id, "approve")
+                            }
                           >
                             Одобрить
                           </button>
@@ -3382,27 +3701,40 @@ function App() {
                             type="button"
                             className="secondary table-action"
                             disabled={isResourceActionLoading}
-                            onClick={() => void decidePolicyChange(change.id, "reject")}
+                            onClick={() =>
+                              void decidePolicyChange(change.id, "reject")
+                            }
                           >
                             Отклонить
                           </button>
                         </div>
-                      ) : "—"}
+                      ) : (
+                        "—"
+                      )}
                     </td>
                   </tr>
                 ))}
+                {resourcePolicyChanges.length === 0 && (
+                  <tr>
+                    <td colSpan={6}>
+                      Заявок изменения политики согласования нет.
+                    </td>
+                  </tr>
+                )}
               </tbody>
             </table>
           </div>
         </section>
       )}
 
-      {isAdminConsole && identity?.canManageSystem && (
+      {SHOW_SECURITY_CONTROLS &&
+        isAdminConsole &&
+        identity?.canManageSystem && (
         <section className="admin-panel" id="security-controls">
           <div className="audit-heading">
             <div>
               <p className="eyebrow">Контроль безопасности</p>
-              <h2>Оповещения и ревизия прав</h2>
+              <h2>Оповещения безопасности</h2>
             </div>
             <div className="audit-actions">
               <button
@@ -3413,74 +3745,52 @@ function App() {
               >
                 Обновить
               </button>
-              <button
-                type="button"
-                disabled={
-                  isResourceActionLoading ||
-                  accessReviews.some((campaign) => campaign.status === "OPEN")
-                }
-                onClick={() => void startAccessReview()}
-              >
-                Начать ревизию прав
-              </button>
             </div>
           </div>
 
           <h3>Открытые оповещения</h3>
-          <div className="audit-table-wrapper">
+          <ScrollableTable
+            className="audit-table-wrapper"
+            ariaLabel="Список оповещений безопасности"
+            resetKey={`${securityAlertPages.currentPage}:${securityAlerts.length}`}
+          >
             <table>
-              <thead><tr><th>Время</th><th>Событие</th><th>Пользователь</th><th>Объект</th><th>Статус</th><th>Действие</th></tr></thead>
+              <thead>
+                <tr>
+                  <th>Время</th>
+                  <th>Событие</th>
+                  <th>Пользователь</th>
+                  <th>Объект</th>
+                  <th>Статус</th>
+                </tr>
+              </thead>
               <tbody>
-                {securityAlerts.map((alert) => (
+                {securityAlertPages.pageRows.map((alert) => (
                   <tr key={alert.id}>
                     <td>{new Date(alert.createdAt).toLocaleString("ru-RU")}</td>
                     <td>{alert.eventType}</td>
                     <td>{alert.actorUsername}</td>
                     <td>{alert.objectName ?? "—"}</td>
                     <td>{alert.status}</td>
-                    <td>
-                      {alert.status === "OPEN" ? (
-                        <button type="button" className="secondary table-action" onClick={() => void acknowledgeAlert(alert.id)}>
-                          Подтвердить просмотр
-                        </button>
-                      ) : "—"}
-                    </td>
                   </tr>
                 ))}
-                {securityAlerts.length === 0 && <tr><td colSpan={6}>Оповещений нет.</td></tr>}
+                {securityAlerts.length === 0 && (
+                  <tr>
+                    <td colSpan={5}>Оповещений нет.</td>
+                  </tr>
+                )}
               </tbody>
             </table>
-          </div>
+          </ScrollableTable>
 
-          {accessReviews.filter((campaign) => campaign.status === "OPEN").map((campaign) => (
-            <div key={campaign.id}>
-              <h3>Текущая ревизия до {new Date(campaign.dueAt).toLocaleDateString("ru-RU")}</h3>
-              <div className="audit-table-wrapper">
-                <table>
-                  <thead><tr><th>Пользователь</th><th>Ресурс</th><th>Решение</th><th>Действие</th></tr></thead>
-                  <tbody>
-                    {campaign.items.map((item) => (
-                      <tr key={item.id}>
-                        <td>{item.username}</td>
-                        <td><code>{item.resourceCode}</code></td>
-                        <td>{item.decision}</td>
-                        <td>
-                          {item.decision === "PENDING" ? (
-                            <div className="table-action-group">
-                              <button type="button" className="table-action" onClick={() => void decideAccessReview(item.id, "CONFIRMED")}>Подтвердить</button>
-                              <button type="button" className="danger table-action" onClick={() => void decideAccessReview(item.id, "REVOKE_REQUIRED")}>Отозвать доступ</button>
-                            </div>
-                          ) : "—"}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          ))}
+          <TablePagination
+            ariaLabel="Страницы оповещений"
+            currentPage={securityAlertPages.currentPage}
+            pageCount={securityAlertPages.pageCount}
+            onPageChange={securityAlertPages.setPage}
+          />
         </section>
-      )}
+        )}
 
       {isAdminConsole && isCatalogLoading && (
         <section className="panel console-state" aria-live="polite">
@@ -3525,225 +3835,223 @@ function App() {
         !isCatalogLoading &&
         !identity?.canManageSystem &&
         !identity?.canApproveAccess && (
-        <div
-          className={`content-grid ${hasRequestedAccess ? "" : "result-hidden"}`}
-        >
-          <section className="panel">
-            <div className="panel-heading">
-              <div>
-                <p className="eyebrow">Новый запрос</p>
-                <h2>Выберите ресурс</h2>
-              </div>
-              <span className="step">01</span>
-            </div>
-
-            {catalogError && (
-              <div className="message error-message">
-                <strong>Каталог недоступен</strong>
-                <p>{catalogError}</p>
-              </div>
-            )}
-
-            <form onSubmit={requestAccess}>
-              <label>
-                Ресурс
-                <select
-                  value={resource}
-                  onChange={(event) => changeResource(event.target.value)}
-                  required
-                  disabled={isCatalogLoading || resources.length === 0}
-                >
-                  {resources.length === 0 && (
-                    <option value="">
-                      {isCatalogLoading
-                        ? "Загрузка каталога…"
-                        : "Нет доступных ресурсов"}
-                    </option>
-                  )}
-                  {resources.map((item) => (
-                    <option key={item.code} value={item.code}>
-                      {item.name}
-                      {item.approvalRequired ? " — по заявке" : ""}
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              {selectedResource && !selectedResource.approvalRequired && (
-                <p className="resource-access-mode">
-                  Для этого ресурса согласование выключено. После проверки
-                  политик система сразу попытается создать доступ.
-                </p>
-              )}
-
-              {selectedResource?.approvalRequired && (
-                <div className="approval-request-box">
-                  <div>
-                    <strong>Для ресурса требуется согласование</strong>
-                    <p>
-                      Заявку составляет {identity?.displayName ?? "сотрудник"}
-                      {identity?.username ? ` (${identity.username})` : ""}.
-                      После отправки она появится в консоли системного
-                      администратора.
-                    </p>
-                  </div>
-                  <label>
-                    Обоснование заявки
-                    <textarea
-                      value={accessJustification}
-                      onChange={(event) =>
-                        setAccessJustification(event.target.value)
-                      }
-                      maxLength={1000}
-                      placeholder="Например: диагностика отчётов по рабочей задаче № 125"
-                      required
-                      disabled={hasOpenApprovalForSelectedResource}
-                    />
-                  </label>
-                </div>
-              )}
-
-              <button
-                type="submit"
-                disabled={
-                  isLoading ||
-                  isCatalogLoading ||
-                  !resource ||
-                  hasOpenApprovalForSelectedResource
-                }
-              >
-                {isLoading
-                  ? "Обрабатываем запрос…"
-                  : hasOpenApprovalForSelectedResource
-                    ? "Заявка уже отправлена"
-                    : selectedResource?.approvalRequired
-                      ? "Отправить заявку"
-                      : "Получить доступ"}
-              </button>
-            </form>
-          </section>
-
-          {hasRequestedAccess && (
-            <section className="panel result-panel" aria-live="polite">
+          <div
+            className={`content-grid ${hasRequestedAccess ? "" : "result-hidden"}`}
+          >
+            <section className="panel">
               <div className="panel-heading">
                 <div>
-                  <p className="eyebrow">Результат</p>
-                  <h2>Решение системы</h2>
+                  <p className="eyebrow">Новый запрос</p>
+                  <h2>Выберите ресурс</h2>
                 </div>
-                <span className="step">02</span>
+                <span className="step">01</span>
               </div>
 
-              {isLoading && !result && !error && !sessionNotice && (
-                <div className="empty-state">
-                  <p>Обработка запроса…</p>
-                </div>
-              )}
-
-              {!result && !error && sessionNotice && (
-                <div className="message success-message">
-                  <strong>Сессия завершена</strong>
-                  <p>{sessionNotice}</p>
-                </div>
-              )}
-
-              {error && (
+              {catalogError && (
                 <div className="message error-message">
-                  <strong>Доступ не получен</strong>
-                  <p>{error}</p>
+                  <strong>Каталог недоступен</strong>
+                  <p>{catalogError}</p>
                 </div>
               )}
 
-              {result && (
-                <div className="session-card">
-                  <div className="message success-message">
-                    <strong>Сессия доступа готова</strong>
-                    <p>
-                      {result.session.expiresAt === null
-                        ? "Сессия действует без ограничения времени."
-                        : `До завершения сессии: ${sessionSecondsRemaining} сек.`}
-                    </p>
-                  </div>
-                  {sessionActionError && (
-                    <div className="message error-message">
-                      <strong>Не удалось завершить сессию</strong>
-                      <p>{sessionActionError}</p>
-                    </div>
-                  )}
-                  <div className="session-actions">
-                    <button type="button" onClick={openResource}>
-                      Открыть ресурс
-                    </button>
-                    <button
-                      className="secondary"
-                      type="button"
-                      onClick={() => void closeSession()}
-                    >
-                      Завершить сессию
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {pendingApproval && !result && (
-                <div className="session-card">
-                  <div
-                    className={`message ${pendingApproval.status === "REJECTED" || pendingApproval.status === "EXPIRED" ? "error-message" : "success-message"}`}
+              <form onSubmit={requestAccess}>
+                <label>
+                  Ресурс
+                  <select
+                    value={resource}
+                    onChange={(event) => changeResource(event.target.value)}
+                    required
+                    disabled={isCatalogLoading || resources.length === 0}
                   >
-                    <strong>
-                      {pendingApproval.status === "PENDING"
-                        ? "Заявка ожидает согласования"
-                        : pendingApproval.status === "APPROVED"
-                          ? "Заявка одобрена"
-                          : pendingApproval.status === "REJECTED"
-                            ? "Заявка отклонена"
-                            : "Срок согласования истёк"}
-                    </strong>
-                    <p>{pendingApproval.justification}</p>
-                    {pendingApproval.status === "APPROVED" && (
-                      <p>
-                        Разрешение выдано. Для создания сессии нажмите
-                        «Получить доступ» до окончания срока согласования.
-                      </p>
+                    {resources.length === 0 && (
+                      <option value="">
+                        {isCatalogLoading
+                          ? "Загрузка каталога…"
+                          : "Нет доступных ресурсов"}
+                      </option>
                     )}
-                  </div>
-                  <div className="session-actions">
-                    {pendingApproval.status === "APPROVED" ? (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void performAccessRequest(pendingApproval.id)
-                        }
-                      >
-                        Получить доступ
-                      </button>
-                    ) : pendingApproval.status === "PENDING" ? (
-                      <button
-                        type="button"
-                        className="secondary"
-                        onClick={() => void refreshPendingApproval()}
-                      >
-                        Проверить решение
-                      </button>
-                    ) : null}
-                  </div>
-                </div>
-              )}
+                    {resources.map((item) => (
+                      <option key={item.code} value={item.code}>
+                        {item.name}
+                        {item.approvalRequired ? " — по заявке" : ""}
+                      </option>
+                    ))}
+                  </select>
+                </label>
 
-              {correlationId && (
-                <p className="correlation">
-                  Correlation ID <code>{correlationId}</code>
-                </p>
-              )}
+                {selectedResource?.availableNow === false && (
+                  <p className="resource-availability-notice" role="status">
+                    Ресурс назначен пользователю, но сейчас недоступен по
+                    сетевым или временным условиям. Проверьте часы, дни недели,
+                    часовой пояс и разрешённые IP-адреса в правах пользователя.
+                  </p>
+                )}
+
+                {selectedResource?.approvalRequired && (
+                  <div className="approval-request-box">
+                    <div>
+                      <strong>Для ресурса требуется согласование</strong>
+                    </div>
+                    <label>
+                      Обоснование заявки
+                      <textarea
+                        value={accessJustification}
+                        onChange={(event) =>
+                          setAccessJustification(event.target.value)
+                        }
+                        maxLength={1000}
+                        placeholder="Например: диагностика отчётов по рабочей задаче № 125"
+                        required
+                        disabled={hasOpenApprovalForSelectedResource}
+                      />
+                    </label>
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={
+                    isLoading ||
+                    isCatalogLoading ||
+                    !resource ||
+                    selectedResource?.availableNow === false ||
+                    hasOpenApprovalForSelectedResource
+                  }
+                >
+                  {isLoading
+                    ? "Обрабатываем запрос…"
+                    : selectedResource?.availableNow === false
+                      ? "Ресурс сейчас недоступен"
+                    : hasOpenApprovalForSelectedResource
+                      ? "Заявка уже отправлена"
+                      : selectedResource?.approvalRequired
+                        ? "Отправить заявку"
+                        : "Получить доступ"}
+                </button>
+              </form>
             </section>
-          )}
-        </div>
-      )}
+
+            {hasRequestedAccess && (
+              <section className="panel result-panel" aria-live="polite">
+                <div className="panel-heading">
+                  <div>
+                    <p className="eyebrow">Результат</p>
+                    <h2>Решение системы</h2>
+                  </div>
+                  <span className="step">02</span>
+                </div>
+
+                {isLoading && !result && !error && !sessionNotice && (
+                  <div className="empty-state">
+                    <p>Обработка запроса…</p>
+                  </div>
+                )}
+
+                {!result && !error && sessionNotice && (
+                  <div className="message success-message">
+                    <strong>Сессия завершена</strong>
+                    <p>{sessionNotice}</p>
+                  </div>
+                )}
+
+                {error && (
+                  <div className="message error-message">
+                    <strong>Доступ не получен</strong>
+                    <p>{error}</p>
+                  </div>
+                )}
+
+                {result && (
+                  <div className="session-card">
+                    <div className="message success-message">
+                      <strong>Сессия доступа готова</strong>
+                      <p>
+                        {result.session.expiresAt === null
+                          ? "Сессия действует без ограничения времени."
+                          : `До завершения сессии: ${sessionSecondsRemaining} сек.`}
+                      </p>
+                    </div>
+                    {sessionActionError && (
+                      <div className="message error-message">
+                        <strong>Не удалось завершить сессию</strong>
+                        <p>{sessionActionError}</p>
+                      </div>
+                    )}
+                    <div className="session-actions">
+                      <button type="button" onClick={openResource}>
+                        Открыть ресурс
+                      </button>
+                      <button
+                        className="secondary"
+                        type="button"
+                        onClick={() => void closeSession()}
+                      >
+                        Завершить сессию
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {pendingApproval && !result && (
+                  <div className="session-card">
+                    <div
+                      className={`message ${pendingApproval.status === "REJECTED" || pendingApproval.status === "EXPIRED" ? "error-message" : "success-message"}`}
+                    >
+                      <strong>
+                        {pendingApproval.status === "PENDING"
+                          ? "Заявка ожидает согласования"
+                          : pendingApproval.status === "APPROVED"
+                            ? "Заявка одобрена"
+                            : pendingApproval.status === "REJECTED"
+                              ? "Заявка отклонена"
+                              : "Срок согласования истёк"}
+                      </strong>
+                      <p>{pendingApproval.justification}</p>
+                      {pendingApproval.status === "APPROVED" && (
+                        <p>
+                          Разрешение выдано. Для создания сессии нажмите
+                          «Получить доступ» до окончания срока согласования.
+                        </p>
+                      )}
+                    </div>
+                    <div className="session-actions">
+                      {pendingApproval.status === "APPROVED" ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void performAccessRequest(pendingApproval.id)
+                          }
+                        >
+                          Получить доступ
+                        </button>
+                      ) : pendingApproval.status === "PENDING" ? (
+                        <button
+                          type="button"
+                          className="secondary"
+                          onClick={() => void refreshPendingApproval()}
+                        >
+                          Проверить решение
+                        </button>
+                      ) : null}
+                    </div>
+                  </div>
+                )}
+
+                {correlationId && (
+                  <p className="correlation">
+                    Correlation ID <code>{correlationId}</code>
+                  </p>
+                )}
+              </section>
+            )}
+          </div>
+        )}
 
       {isAdminConsole && identity?.canManageSystem && (
         <section className="admin-panel" id="ldap-users">
           <div className="audit-heading">
             <div>
-              <p className="eyebrow">Только для администратора</p>
+              {/* <p className="eyebrow">Только для администратора</p> */}
               <h2>Пользователи</h2>
             </div>
             <div className="catalog-heading-actions">
@@ -3765,13 +4073,6 @@ function App() {
             </div>
           </div>
 
-          <p className="admin-description">
-            Пользователь идентифицируется по CN клиентского сертификата. Пароль
-            LDAP не создаётся и не используется. После добавления выпустите
-            сертификат с тем же именем; при удалении активные сессии
-            закрываются, а последующие запросы отклоняются.
-          </p>
-
           {userAdminError && (
             <p className="certificate-feedback error-text">{userAdminError}</p>
           )}
@@ -3781,7 +4082,11 @@ function App() {
             </p>
           )}
 
-          <div className="user-table-wrap">
+          <ScrollableTable
+            className="user-table-wrap"
+            ariaLabel="Пользователи"
+            resetKey={`${userPages.currentPage}:${adminUsers.length}`}
+          >
             <table className="user-table">
               <colgroup>
                 <col className="user-column-username" />
@@ -3800,7 +4105,7 @@ function App() {
                 </tr>
               </thead>
               <tbody>
-                {adminUsers.map((user) => (
+                {userPages.pageRows.map((user) => (
                   <tr key={user.username}>
                     <td>
                       <code className="serial-number">{user.username}</code>
@@ -3852,6 +4157,16 @@ function App() {
                           Изменить
                         </button>
                         <button
+                          className="secondary table-action"
+                          type="button"
+                          disabled={isUserActionLoading}
+                          onClick={() =>
+                            void terminateUserSessions(user.username)
+                          }
+                        >
+                          Завершить сессии
+                        </button>
+                        <button
                           className="danger table-action"
                           type="button"
                           disabled={
@@ -3873,7 +4188,13 @@ function App() {
                 )}
               </tbody>
             </table>
-          </div>
+          </ScrollableTable>
+          <TablePagination
+            ariaLabel="Страницы пользователей"
+            currentPage={userPages.currentPage}
+            pageCount={userPages.pageCount}
+            onPageChange={userPages.setPage}
+          />
         </section>
       )}
 
@@ -3974,13 +4295,47 @@ function App() {
                 </label>
               </fieldset>
 
+              <fieldset className="user-role-fields">
+                <legend>Роль в системе</legend>
+                <label className="inline-checkbox-label">
+                  <span>
+                    Системный администратор — доступ к Консоли управления
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={newUserSystemAdministrator}
+                    onChange={(event) =>
+                      setNewUserSystemAdministrator(event.target.checked)
+                    }
+                    disabled={
+                      isUserActionLoading ||
+                      (!newUserSystemAdministrator &&
+                        newUserResourceAccesses.length > 0)
+                    }
+                  />
+                </label>
+                {newUserResourceAccesses.length > 0 && (
+                  <small>
+                    Чтобы предоставить доступ к Консоли управления, сначала
+                    удалите все назначенные ресурсы.
+                  </small>
+                )}
+              </fieldset>
+
               <fieldset className="user-resource-fields">
                 <legend>Доступ к ресурсам</legend>
+                {newUserSystemAdministrator && (
+                  <small>
+                    Системному администратору нельзя назначать защищённые
+                    ресурсы. Снимите роль администратора, чтобы выбрать ресурс.
+                  </small>
+                )}
                 <ResourceAccessEditor
                   resources={adminResources}
                   value={newUserResourceAccesses}
                   onChange={setNewUserResourceAccesses}
                   disabled={isUserActionLoading}
+                  addingDisabled={newUserSystemAdministrator}
                 />
               </fieldset>
 
@@ -4006,6 +4361,8 @@ function App() {
                     !newUsername ||
                     !newUserFirstName ||
                     !newUserSurname ||
+                    (newUserSystemAdministrator &&
+                      newUserResourceAccesses.length > 0) ||
                     !hasValidUserAccessPolicies(newUserResourceAccesses)
                   }
                 >
@@ -4049,13 +4406,54 @@ function App() {
             </div>
 
             <form className="user-modal-form" onSubmit={updateUserAccess}>
+              <fieldset className="user-role-fields">
+                <legend>Роль в системе</legend>
+                <label className="inline-checkbox-label">
+                  <span>
+                    Системный администратор — доступ к Консоли управления
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={editingUserSystemAdministrator}
+                    onChange={(event) =>
+                      setEditingUserSystemAdministrator(event.target.checked)
+                    }
+                    disabled={
+                      isUserActionLoading ||
+                      editingUsername === identity.username ||
+                      (!editingUserSystemAdministrator &&
+                        editingUserResourceAccesses.length > 0)
+                    }
+                  />
+                </label>
+                {editingUsername === identity.username && (
+                  <small>
+                    Нельзя снять роль администратора у текущей учётной записи.
+                  </small>
+                )}
+                {editingUsername !== identity.username &&
+                  editingUserResourceAccesses.length > 0 && (
+                    <small>
+                      Чтобы предоставить доступ к Консоли управления, сначала
+                      удалите все назначенные ресурсы.
+                    </small>
+                  )}
+              </fieldset>
+
               <fieldset className="user-resource-fields">
                 <legend>Доступ к ресурсам</legend>
+                {editingUserSystemAdministrator && (
+                  <small>
+                    Системному администратору нельзя назначать защищённые
+                    ресурсы. Снимите роль администратора, чтобы выбрать ресурс.
+                  </small>
+                )}
                 <ResourceAccessEditor
                   resources={adminResources}
                   value={editingUserResourceAccesses}
                   onChange={setEditingUserResourceAccesses}
                   disabled={isUserActionLoading}
+                  addingDisabled={editingUserSystemAdministrator}
                 />
               </fieldset>
 
@@ -4078,6 +4476,8 @@ function App() {
                   type="submit"
                   disabled={
                     isUserActionLoading ||
+                    (editingUserSystemAdministrator &&
+                      editingUserResourceAccesses.length > 0) ||
                     !hasValidUserAccessPolicies(editingUserResourceAccesses)
                   }
                 >
@@ -4138,7 +4538,7 @@ function App() {
         <section className="admin-panel" id="resource-catalog">
           <div className="audit-heading">
             <div>
-              <p className="eyebrow">Только для администратора</p>
+              {/* <p className="eyebrow">Только для администратора</p> */}
               <h2>Каталог ресурсов</h2>
             </div>
             <div className="catalog-heading-actions">
@@ -4171,13 +4571,18 @@ function App() {
             </p>
           )}
 
-          <div className="audit-table-wrap">
+          <ScrollableTable
+            className="audit-table-wrap"
+            ariaLabel="Каталог ресурсов"
+            resetKey={`${resourcePages.currentPage}:${adminResources.length}`}
+          >
             <table>
               <thead>
                 <tr>
                   <th>Код</th>
                   <th>Название</th>
                   <th>Учётные данные</th>
+                  <th>Профиль</th>
                   <th>Целевой URL</th>
                   <th>TTL сессии</th>
                   <th>Статус</th>
@@ -4187,7 +4592,7 @@ function App() {
                 </tr>
               </thead>
               <tbody>
-                {adminResources.map((item) => {
+                {resourcePages.pageRows.map((item) => {
                   const rotation = credentialRotations.find(
                     (entry) => entry.resourceCode === item.code,
                   );
@@ -4201,6 +4606,12 @@ function App() {
                         <span>{item.name}</span>
                       </td>
                       <td>{item.credentialReference.label}</td>
+                      <td>
+                        {connectorProfiles.find(
+                          (profile) =>
+                            profile.code === item.connectorProfileCode,
+                        )?.label ?? item.connectorProfileCode}
+                      </td>
                       <td>
                         <code className="serial-number">
                           {item.targetUrl ?? "не настроен"}
@@ -4242,22 +4653,6 @@ function App() {
                               ? `Согласование: включено${item.approvalPolicyLocked ? " (защищено)" : ""}`
                               : `Согласование: выключено${item.approvalPolicyLocked ? " (защищено)" : ""}`}
                           </button>
-                          {item.connectorType === "postgres_broker" && (
-                            <button
-                              className="secondary table-action"
-                              type="button"
-                              disabled={isResourceActionLoading}
-                              onClick={() =>
-                                void setResourcePamMode(item, {
-                                  dynamicAccounts: !item.dynamicAccounts,
-                                })
-                              }
-                            >
-                              {item.dynamicAccounts
-                                ? "JIT включён"
-                                : "JIT выключен"}
-                            </button>
-                          )}
                         </div>
                       </td>
                       <td>
@@ -4267,7 +4662,8 @@ function App() {
                               ? "result-SUCCESS"
                               : rotation?.status === "FAILED" ||
                                   rotation?.status === "RECOVERY_REQUIRED" ||
-                                  rotation?.status === "MANUAL_RECOVERY_REQUIRED"
+                                  rotation?.status ===
+                                    "MANUAL_RECOVERY_REQUIRED"
                                 ? "result-DENY"
                                 : ""
                           }`}
@@ -4318,13 +4714,16 @@ function App() {
                               : "Сменить пароль"}
                           </button>
                           {(rotation?.status === "RECOVERY_REQUIRED" ||
-                            rotation?.status === "MANUAL_RECOVERY_REQUIRED") && (
+                            rotation?.status ===
+                              "MANUAL_RECOVERY_REQUIRED") && (
                             <button
                               data-testid={`recover-${item.code}`}
                               className="secondary table-action"
                               type="button"
                               disabled={Boolean(rotatingResourceCode)}
-                              onClick={() => void retryRotationRecovery(rotation)}
+                              onClick={() =>
+                                void retryRotationRecovery(rotation)
+                              }
                             >
                               {rotatingResourceCode === item.code
                                 ? "Восстановление…"
@@ -4338,12 +4737,18 @@ function App() {
                 })}
                 {adminResources.length === 0 && (
                   <tr>
-                    <td colSpan={9}>Каталог ресурсов пуст.</td>
+                    <td colSpan={10}>Каталог ресурсов пуст.</td>
                   </tr>
                 )}
               </tbody>
             </table>
-          </div>
+          </ScrollableTable>
+          <TablePagination
+            ariaLabel="Страницы каталога ресурсов"
+            currentPage={resourcePages.currentPage}
+            pageCount={resourcePages.pageCount}
+            onPageChange={resourcePages.setPage}
+          />
         </section>
       )}
 
@@ -4442,14 +4847,123 @@ function App() {
                 </span>
               </label>
               <label className="resource-modal-wide-field">
-                Тип ресурса
-                <input
-                  type="text"
-                  value={targetAnalysisLabel.replace("Определено автоматически: ", "")}
-                  placeholder="Определяется автоматически по URL"
-                  readOnly
-                />
+                Профиль коннектора
+                <select
+                  value={newResourceConnectorProfileCode}
+                  onChange={(event) =>
+                    changeConnectorProfile(event.target.value)
+                  }
+                  disabled={isTargetAnalysisLoading}
+                  required
+                >
+                  <option value="">Определить автоматически</option>
+                  {connectorProfiles.map((profile) => (
+                    <option key={profile.code} value={profile.code}>
+                      {profile.label}
+                    </option>
+                  ))}
+                </select>
               </label>
+
+              {isGenericConnectorProfile && (
+                <>
+                  <label>
+                    Путь входа
+                    <input
+                      value={newResourceLoginPath}
+                      onChange={(event) =>
+                        setNewResourceLoginPath(event.target.value)
+                      }
+                      placeholder="api/login"
+                      maxLength={512}
+                      required
+                    />
+                  </label>
+                  <label>
+                    Путь проверки сессии
+                    <input
+                      value={newResourceVerificationPath}
+                      onChange={(event) =>
+                        setNewResourceVerificationPath(event.target.value)
+                      }
+                      placeholder="api/me"
+                      maxLength={512}
+                      required
+                    />
+                  </label>
+                  <label>
+                    Путь выхода (необязательно)
+                    <input
+                      value={newResourceLogoutPath}
+                      onChange={(event) =>
+                        setNewResourceLogoutPath(event.target.value)
+                      }
+                      placeholder="api/logout"
+                      maxLength={512}
+                    />
+                  </label>
+                  <label>
+                    Имена session cookie
+                    <input
+                      value={newResourceCookieNames}
+                      onChange={(event) =>
+                        setNewResourceCookieNames(event.target.value)
+                      }
+                      placeholder="session_id, csrf_session"
+                      maxLength={512}
+                      required
+                    />
+                  </label>
+                  <label>
+                    JSON-поле логина
+                    <input
+                      value={newResourceUsernameField}
+                      onChange={(event) =>
+                        setNewResourceUsernameField(event.target.value)
+                      }
+                      placeholder="username"
+                      maxLength={64}
+                      required
+                    />
+                  </label>
+                  <label>
+                    JSON-поле пароля
+                    <input
+                      value={newResourcePasswordField}
+                      onChange={(event) =>
+                        setNewResourcePasswordField(event.target.value)
+                      }
+                      placeholder="password"
+                      maxLength={64}
+                      required
+                    />
+                  </label>
+                  <label className="resource-modal-wide-field">
+                    Разрешённые пути через запятую
+                    <input
+                      value={newResourceAllowedPaths}
+                      onChange={(event) =>
+                        setNewResourceAllowedPaths(event.target.value)
+                      }
+                      placeholder="/, /api/reports"
+                      maxLength={2000}
+                      required
+                    />
+                  </label>
+                  <label className="resource-modal-wide-field">
+                    Разрешённые HTTP-методы через запятую
+                    <input
+                      value={newResourceAllowedMethods}
+                      onChange={(event) =>
+                        setNewResourceAllowedMethods(event.target.value)
+                      }
+                      placeholder="GET, HEAD, POST"
+                      maxLength={128}
+                      required
+                    />
+                  </label>
+                </>
+              )}
               <label className="resource-modal-wide-field">
                 Учётная запись
                 <ScrollableSelect
@@ -4532,12 +5046,66 @@ function App() {
                   onChange={(event) =>
                     setNewResourceApprovalRequired(event.target.checked)
                   }
+                  disabled={Boolean(editingResource?.approvalPolicyLocked)}
                 />
               </label>
 
+              {editingResource?.approvalPolicyLocked && (
+                <div className="resource-policy-locked resource-modal-wide-field">
+                  <div>
+                    <strong>Защищённая политика согласования</strong>
+                    <p>
+                      Для администраторской учётной записи прямое изменение
+                      запрещено. Отправьте обоснованную заявку независимому
+                      согласующему.
+                    </p>
+                  </div>
+                  <label>
+                    Обоснование изменения политики
+                    <textarea
+                      value={resourcePolicyJustification}
+                      onChange={(event) =>
+                        setResourcePolicyJustification(event.target.value)
+                      }
+                      placeholder={
+                        editingResource.approvalRequired
+                          ? "Почему обязательное согласование необходимо отключить"
+                          : "Почему обязательное согласование необходимо включить"
+                      }
+                      maxLength={2000}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    className="secondary"
+                    disabled={
+                      isResourceActionLoading ||
+                      resourcePolicyJustification.trim().length === 0
+                    }
+                    onClick={() => {
+                      void requestApprovalPolicyChange(
+                        editingResource,
+                        resourcePolicyJustification,
+                      ).then((submitted) => {
+                        if (!submitted) return;
+                        setResourcePolicyJustification("");
+                        setIsResourceModalOpen(false);
+                        setEditingResourceCode(undefined);
+                      });
+                    }}
+                  >
+                    {editingResource.approvalRequired
+                      ? "Запросить отключение согласования"
+                      : "Запросить включение согласования"}
+                  </button>
+                </div>
+              )}
+
               {newResourceConnectorType === "postgres_broker" && (
                 <label className="resource-modal-checkbox resource-setting-row resource-modal-wide-field">
-                  <span>Создавать индивидуальную учётную запись на время сессии</span>
+                  <span>
+                    Создавать индивидуальную учётную запись на время сессии
+                  </span>
                   <input
                     type="checkbox"
                     checked={newResourceDynamicAccounts}
@@ -4578,6 +5146,7 @@ function App() {
                     !newResourceName ||
                     !newResourceCredentialReferenceId ||
                     !newResourceConnectorType ||
+                    !newResourceConnectorProfileCode ||
                     !newResourceTargetUrl
                   }
                 >
@@ -4594,197 +5163,251 @@ function App() {
       )}
 
       {isAdminConsole && identity?.canManageSystem && (
-        <section className="admin-panel" id="certificate-revocations">
-          <div className="audit-heading">
+        <section
+          className="admin-panel"
+          id="client-authentication-administration"
+        >
+          <div className="client-authentication-selector">
             <div>
-              <p className="eyebrow">Только для администратора</p>
-              <h2>Отзыв клиентских сертификатов</h2>
+              <p className="eyebrow">Два независимых режима</p>
+              <h2>Управление клиентской аутентификацией</h2>
             </div>
-            <button
-              className="secondary"
-              type="button"
-              onClick={refreshRevocations}
-              disabled={isCertificateActionLoading}
-            >
-              Обновить
-            </button>
-          </div>
-
-          <p className="admin-description">
-            Окончательно отозванный сертификат восстановить нельзя. Временную
-            приостановку можно отменить после возвращения сотрудника.
-          </p>
-
-          <form className="admin-form" onSubmit={issueCertificate}>
-            <label>
-              Пользователь
+            <label className="client-authentication-mode-select">
+              Режим управления
               <select
-                value={certificateUsername}
-                onChange={(event) => setCertificateUsername(event.target.value)}
-                disabled={isCertificateActionLoading}
-                required
+                value={clientAuthenticationAdministrationMode}
+                onChange={(event) =>
+                  setClientAuthenticationAdministrationMode(
+                    event.target
+                      .value as ClientAuthenticationAdministrationMode,
+                  )
+                }
               >
-                <option value="">Выберите пользователя</option>
-                {adminUsers.map((user) => (
-                  <option key={user.username} value={user.username}>
-                    {user.displayName} ({user.username})
-                  </option>
-                ))}
+                <option value="HARDWARE_TOKEN">
+                  Регистрация и привязка токенов
+                </option>
+                <option value="SOFTWARE_DEMO">
+                  Отзыв клиентских сертификатов
+                </option>
               </select>
             </label>
-            <label>
-              Срок действия, дней
-              <input
-                type="number"
-                min={30}
-                max={825}
-                value={certificateValidityDays}
-                onChange={(event) =>
-                  setCertificateValidityDays(Number(event.target.value))
-                }
-                disabled={isCertificateActionLoading}
-                required
-              />
-            </label>
-            <label>
-              Пароль файла PFX
-              <input
-                type="password"
-                minLength={12}
-                maxLength={128}
-                autoComplete="new-password"
-                value={certificatePfxPassword}
-                onChange={(event) =>
-                  setCertificatePfxPassword(event.target.value)
-                }
-                disabled={isCertificateActionLoading}
-                required
-              />
-            </label>
-            <label>
-              Повторите пароль PFX
-              <input
-                type="password"
-                minLength={12}
-                maxLength={128}
-                autoComplete="new-password"
-                value={certificatePfxPasswordAgain}
-                onChange={(event) =>
-                  setCertificatePfxPasswordAgain(event.target.value)
-                }
-                disabled={isCertificateActionLoading}
-                required
-              />
-            </label>
-            <button
-              className="secondary"
-              type="submit"
-              disabled={isCertificateActionLoading}
-            >
-              Выпустить новый сертификат
-            </button>
-          </form>
-
-          {certificateError && (
-            <p className="certificate-feedback error-text">
-              {certificateError}
-            </p>
-          )}
-          {certificateMessage && (
-            <p className="certificate-feedback success-text">
-              {certificateMessage}
-            </p>
-          )}
-
-          <div className="audit-table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Сертификат</th>
-                  <th>Серийный номер</th>
-                  <th>Статус</th>
-                  <th>Действителен до</th>
-                  <th>Действие</th>
-                </tr>
-              </thead>
-              <tbody>
-                {revocations.map((record) => (
-                  <tr key={record.serialNumber}>
-                    <td>{record.commonName ?? "—"}</td>
-                    <td>
-                      <code className="serial-number">
-                        {record.serialNumber}
-                      </code>
-                    </td>
-                    <td>
-                      <span
-                        className={`result-tag ${
-                          record.status === "REVOKED" ||
-                          record.status === "SUSPENDED" ||
-                          record.status === "EXPIRED"
-                            ? "result-DENY"
-                            : "result-SUCCESS"
-                        }`}
-                      >
-                        {record.status}
-                      </span>
-                    </td>
-                    <td>{new Date(record.validTo).toLocaleString("ru-RU")}</td>
-                    <td>
-                      {record.status === "SUSPENDED" ? (
-                        <button
-                          className="secondary table-action"
-                          type="button"
-                          disabled={isCertificateActionLoading}
-                          onClick={() =>
-                            void restoreCertificate(record.serialNumber)
-                          }
-                        >
-                          Восстановить
-                        </button>
-                      ) : record.status === "ACTIVE" ? (
-                        <div className="table-action-group">
-                          <button
-                            className="secondary table-action"
-                            type="button"
-                            disabled={
-                              isCertificateActionLoading ||
-                              record.commonName === identity.username
-                            }
-                            onClick={() =>
-                              void suspendCertificate(record.serialNumber)
-                            }
-                          >
-                            Приостановить
-                          </button>
-                          <button
-                            className="danger table-action"
-                            type="button"
-                            disabled={
-                              isCertificateActionLoading ||
-                              record.commonName === identity.username
-                            }
-                            onClick={() =>
-                              void revokeCertificate(record.serialNumber)
-                            }
-                          >
-                            Отозвать
-                          </button>
-                        </div>
-                      ) : (
-                        "—"
-                      )}
-                    </td>
-                  </tr>
-                ))}
-                {revocations.length === 0 && (
-                  <tr>
-                    <td colSpan={5}>Клиентские сертификаты не найдены.</td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
           </div>
+
+          {clientAuthenticationAdministrationMode === "HARDWARE_TOKEN" ? (
+            <TokenEnrollmentPanels
+              apiUrl={API_URL}
+              mode="admin"
+              currentUsername={identity.username}
+              users={adminUsers.map((user) => ({
+                username: user.username,
+                displayName: user.displayName,
+              }))}
+              embedded
+            />
+          ) : (
+            <div
+              className="client-authentication-mode-content"
+              id="demo-certificate-revocations"
+            >
+              <div className="audit-heading">
+                <div>
+                  <p className="eyebrow">
+                    Только демонстрационный режим диплома
+                  </p>
+                  <h2>Локальный отзыв программных сертификатов</h2>
+                </div>
+                <button
+                  className="secondary"
+                  type="button"
+                  onClick={refreshRevocations}
+                  disabled={isCertificateActionLoading}
+                >
+                  Обновить
+                </button>
+              </div>
+
+              <form className="admin-form" onSubmit={issueCertificate}>
+                <label>
+                  Пользователь
+                  <select
+                    value={certificateUsername}
+                    onChange={(event) =>
+                      setCertificateUsername(event.target.value)
+                    }
+                    disabled={isCertificateActionLoading}
+                    required
+                  >
+                    <option value="">Выберите пользователя</option>
+                    {adminUsers.map((user) => (
+                      <option key={user.username} value={user.username}>
+                        {user.displayName} ({user.username})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  Срок действия, дней
+                  <input
+                    type="number"
+                    min={30}
+                    max={825}
+                    value={certificateValidityDays}
+                    onChange={(event) =>
+                      setCertificateValidityDays(Number(event.target.value))
+                    }
+                    disabled={isCertificateActionLoading}
+                    required
+                  />
+                </label>
+                <label>
+                  Пароль файла PFX
+                  <input
+                    type="password"
+                    minLength={12}
+                    maxLength={128}
+                    autoComplete="new-password"
+                    value={certificatePfxPassword}
+                    onChange={(event) =>
+                      setCertificatePfxPassword(event.target.value)
+                    }
+                    disabled={isCertificateActionLoading}
+                    required
+                  />
+                </label>
+                <label>
+                  Повторите пароль PFX
+                  <input
+                    type="password"
+                    minLength={12}
+                    maxLength={128}
+                    autoComplete="new-password"
+                    value={certificatePfxPasswordAgain}
+                    onChange={(event) =>
+                      setCertificatePfxPasswordAgain(event.target.value)
+                    }
+                    disabled={isCertificateActionLoading}
+                    required
+                  />
+                </label>
+                <button
+                  className="secondary"
+                  type="submit"
+                  disabled={isCertificateActionLoading}
+                >
+                  Выпустить новый сертификат
+                </button>
+              </form>
+
+              {certificateError && (
+                <p className="certificate-feedback error-text">
+                  {certificateError}
+                </p>
+              )}
+              {certificateMessage && (
+                <p className="certificate-feedback success-text">
+                  {certificateMessage}
+                </p>
+              )}
+
+              <div className="audit-table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Программный демо-сертификат</th>
+                      <th>Серийный номер</th>
+                      <th>Статус</th>
+                      <th>Действителен до</th>
+                      <th>Действие</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {revocations.map((record) => (
+                      <tr key={record.serialNumber}>
+                        <td>
+                          {record.commonName ?? "—"}
+                          <br />
+                          <small>SOFTWARE_DEMO · локальный отзыв</small>
+                        </td>
+                        <td>
+                          <code className="serial-number">
+                            {record.serialNumber}
+                          </code>
+                        </td>
+                        <td>
+                          <span
+                            className={`result-tag ${
+                              record.status === "REVOKED" ||
+                              record.status === "SUSPENDED" ||
+                              record.status === "EXPIRED"
+                                ? "result-DENY"
+                                : "result-SUCCESS"
+                            }`}
+                          >
+                            {record.status}
+                          </span>
+                        </td>
+                        <td>
+                          {new Date(record.validTo).toLocaleString("ru-RU")}
+                        </td>
+                        <td>
+                          {record.status === "SUSPENDED" ? (
+                            <button
+                              className="secondary table-action"
+                              type="button"
+                              disabled={isCertificateActionLoading}
+                              onClick={() =>
+                                void restoreCertificate(record.serialNumber)
+                              }
+                            >
+                              Восстановить
+                            </button>
+                          ) : record.status === "ACTIVE" ? (
+                            <div className="table-action-group">
+                              <button
+                                className="secondary table-action"
+                                type="button"
+                                disabled={
+                                  isCertificateActionLoading ||
+                                  record.commonName === identity.username
+                                }
+                                onClick={() =>
+                                  void suspendCertificate(record.serialNumber)
+                                }
+                              >
+                                Приостановить
+                              </button>
+                              <button
+                                className="danger table-action"
+                                type="button"
+                                disabled={
+                                  isCertificateActionLoading ||
+                                  record.commonName === identity.username
+                                }
+                                onClick={() =>
+                                  void revokeCertificate(record.serialNumber)
+                                }
+                              >
+                                Отозвать
+                              </button>
+                            </div>
+                          ) : (
+                            "—"
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                    {revocations.length === 0 && (
+                      <tr>
+                        <td colSpan={5}>
+                          Демонстрационные программные сертификаты не найдены.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
         </section>
       )}
 
@@ -4792,7 +5415,7 @@ function App() {
         <section className="audit-panel" id="audit-log">
           <div className="audit-heading">
             <div>
-              <p className="eyebrow">Только для администратора</p>
+              {/* <p className="eyebrow">Только для администратора</p> */}
               <h2>Последние события аудита</h2>
             </div>
             <div className="audit-actions">
@@ -4840,6 +5463,15 @@ function App() {
                 <option value="RESOURCE_UPDATED">RESOURCE_UPDATED</option>
                 <option value="LDAP_USER_CREATED">LDAP_USER_CREATED</option>
                 <option value="LDAP_USER_DELETED">LDAP_USER_DELETED</option>
+                <option value="LDAP_USER_RESOURCE_ACCESS_GRANTED">
+                  LDAP_USER_RESOURCE_ACCESS_GRANTED
+                </option>
+                <option value="LDAP_USER_RESOURCE_ACCESS_REVOKED">
+                  LDAP_USER_RESOURCE_ACCESS_REVOKED
+                </option>
+                <option value="LDAP_USER_SESSIONS_TERMINATED">
+                  LDAP_USER_SESSIONS_TERMINATED
+                </option>
                 <option value="LDAP_USER_CREATE_FAILED">
                   LDAP_USER_CREATE_FAILED
                 </option>
@@ -4897,7 +5529,11 @@ function App() {
 
           {auditError && <p className="audit-error">{auditError}</p>}
 
-          <div className="audit-table-wrap">
+          <ScrollableTable
+            className="audit-table-wrap"
+            ariaLabel="Последние события аудита"
+            resetKey={`${auditOffset}:${auditLogs.length}`}
+          >
             <table>
               <thead>
                 <tr>
@@ -4905,11 +5541,12 @@ function App() {
                   <th>Пользователь</th>
                   <th>Событие</th>
                   <th>Результат</th>
-                  <th>Ресурс</th>
+                  <th>Объект</th>
+                  <th>Сессия</th>
                 </tr>
               </thead>
               <tbody>
-                {auditLogs.map((log) => (
+                {visibleAuditLogs.map((log) => (
                   <tr key={log.id}>
                     <td>{new Date(log.createdAt).toLocaleString("ru-RU")}</td>
                     <td>{log.actorUsername}</td>
@@ -4932,31 +5569,42 @@ function App() {
                 )}
               </tbody>
             </table>
-          </div>
-          <div className="audit-pagination">
-            <button
-              className="secondary"
-              type="button"
-              disabled={auditOffset === 0}
-              onClick={() =>
-                void refreshAudit(Math.max(0, auditOffset - AUDIT_PAGE_SIZE))
-              }
+          </ScrollableTable>
+          {(auditOffset > 0 || hasNextAuditPage) && (
+            <nav
+              className="large-table-pagination"
+              aria-label="Страницы журнала аудита"
             >
-              Назад
-            </button>
-            <span>
-              Записи {auditOffset + 1}–
-              {auditOffset + Math.max(auditLogs.length, 1)}
-            </span>
-            <button
-              className="secondary"
-              type="button"
-              disabled={auditLogs.length < AUDIT_PAGE_SIZE}
-              onClick={() => void refreshAudit(auditOffset + AUDIT_PAGE_SIZE)}
-            >
-              Далее
-            </button>
-          </div>
+              <button
+                className="secondary"
+                type="button"
+                disabled={auditOffset === 0}
+                onClick={() =>
+                  void refreshAudit(Math.max(0, auditOffset - AUDIT_PAGE_SIZE))
+                }
+              >
+                Назад
+              </button>
+              <div className="large-table-page-tabs">
+                <button
+                  className="large-table-page-tab active"
+                  type="button"
+                  aria-current="page"
+                  aria-label={`Страница ${Math.floor(auditOffset / AUDIT_PAGE_SIZE) + 1}`}
+                >
+                  {Math.floor(auditOffset / AUDIT_PAGE_SIZE) + 1}
+                </button>
+              </div>
+              <button
+                className="secondary"
+                type="button"
+                disabled={!hasNextAuditPage}
+                onClick={() => void refreshAudit(auditOffset + AUDIT_PAGE_SIZE)}
+              >
+                Далее
+              </button>
+            </nav>
+          )}
         </section>
       )}
     </main>

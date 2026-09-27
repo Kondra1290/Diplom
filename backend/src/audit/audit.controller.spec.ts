@@ -1,9 +1,10 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { ForbiddenException } from '@nestjs/common';
 
-import { CertificateRevocationService } from '../auth/certificate-revocation.service';
+import { DemoCertificateRevocationService } from '../auth/demo-certificate-revocation.service';
 import { LdapService } from '../ldap/ldap.service';
 import { AuditController } from './audit.controller';
+import { AdministratorStationGuard } from '../auth/administrator-station.guard';
 import { AuditService } from './audit.service';
 import { AuditCheckpointService } from './audit-checkpoint.service';
 import { AuditQueryDto } from './dto/audit-query.dto';
@@ -29,7 +30,7 @@ describe('AuditController', () => {
       controllers: [AuditController],
       providers: [
         {
-          provide: CertificateRevocationService,
+          provide: DemoCertificateRevocationService,
           useValue: {
             isRevoked: jest.fn().mockResolvedValue(false),
           },
@@ -47,7 +48,10 @@ describe('AuditController', () => {
           useValue: ldapService,
         },
       ],
-    }).compile();
+    })
+      .overrideGuard(AdministratorStationGuard)
+      .useValue({ canActivate: jest.fn().mockReturnValue(true) })
+      .compile();
 
     controller = module.get<AuditController>(AuditController);
   });

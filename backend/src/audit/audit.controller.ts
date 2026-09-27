@@ -9,6 +9,7 @@ import {
 } from '@nestjs/common';
 
 import { ClientCertificateGuard } from '../auth/client-certificate.guard';
+import { AdministratorStationGuard } from '../auth/administrator-station.guard';
 import { ClientIdentity } from '../auth/client-identity.decorator';
 import { LdapService } from '../ldap/ldap.service';
 import { AuditService } from './audit.service';
@@ -16,7 +17,7 @@ import { AuditCheckpointService } from './audit-checkpoint.service';
 import { AuditQueryDto } from './dto/audit-query.dto';
 
 @Controller('audit')
-@UseGuards(ClientCertificateGuard)
+@UseGuards(ClientCertificateGuard, AdministratorStationGuard)
 export class AuditController {
   constructor(
     private readonly auditService: AuditService,

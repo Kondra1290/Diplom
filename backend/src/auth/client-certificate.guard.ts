@@ -7,16 +7,14 @@ import {
 } from '@nestjs/common';
 import { TLSSocket } from 'node:tls';
 
-import { CertificateRevocationService } from './certificate-revocation.service';
+import { normalizeCertificateSerialNumber } from './certificate-serial';
 import { AuthenticatedRequest } from './client-identity.decorator';
-import { normalizeCertificateSerialNumber } from './certificate-revocation.service';
+import { DemoCertificateRevocationService } from './demo-certificate-revocation.service';
+import {
+  isConfiguredHardwareAdminCertificate,
+  isHardwareAdminCertificateAllowed,
+} from './hardware-admin-certificate-policy';
 import { HardwareTokenValidationService } from './hardware-token-validation.service';
-
-interface HardwareCertificateEnvironment {
-  ADMIN_HARDWARE_CERTIFICATE_REQUIRED?: string;
-  ADMIN_HARDWARE_USERNAME?: string;
-  ADMIN_HARDWARE_CERTIFICATE_SERIALS?: string;
-}
 
 interface ClientCertificateIdentityFields {
   subject?: { CN?: string | string[] };
@@ -37,42 +35,10 @@ export function extractClientCertificateIdentity(
   return (Array.isArray(commonName) ? commonName[0] : commonName)?.trim();
 }
 
-export function isHardwareAdminCertificateAllowed(
-  identity: string,
-  serialNumber: string,
-  environment: HardwareCertificateEnvironment = process.env,
-): boolean {
-  const required =
-    environment.ADMIN_HARDWARE_CERTIFICATE_REQUIRED?.trim().toLowerCase() ===
-    'true';
-
-  if (!required) {
-    return true;
-  }
-
-  const protectedUsername =
-    environment.ADMIN_HARDWARE_USERNAME?.trim() || 'admin1';
-
-  if (identity !== protectedUsername) {
-    return true;
-  }
-
-  const allowedSerialNumbers = new Set(
-    (environment.ADMIN_HARDWARE_CERTIFICATE_SERIALS ?? '')
-      .split(',')
-      .map((item) => normalizeCertificateSerialNumber(item))
-      .filter(Boolean),
-  );
-
-  return allowedSerialNumbers.has(
-    normalizeCertificateSerialNumber(serialNumber),
-  );
-}
-
 @Injectable()
 export class ClientCertificateGuard implements CanActivate {
   constructor(
-    private readonly certificateRevocationService: CertificateRevocationService,
+    private readonly demoCertificateRevocations: DemoCertificateRevocationService,
     @Optional()
     private readonly hardwareTokens?: HardwareTokenValidationService,
   ) {}
@@ -100,34 +66,59 @@ export class ClientCertificateGuard implements CanActivate {
       certificate.serialNumber ?? '',
     );
 
-    if (
-      !serialNumber ||
-      (await this.certificateRevocationService.isRevoked(serialNumber))
-    ) {
+    if (!serialNumber) {
       throw new UnauthorizedException(
-        'Клиентский сертификат отозван, приостановлен или не содержит серийный номер',
+        'Клиентский сертификат не содержит серийный номер',
       );
     }
 
     const registeredHardwareToken = this.hardwareTokens
-      ? await this.hardwareTokens.validateAndActivateFirstUse(
-          identity,
-          serialNumber,
-          request.ip,
-        )
+      ? await this.hardwareTokens.isRegisteredCertificate(serialNumber)
       : false;
 
-    if (
-      !registeredHardwareToken &&
-      !isHardwareAdminCertificateAllowed(identity, serialNumber)
-    ) {
-      throw new UnauthorizedException(
-        'Для системного администратора требуется разрешённый аппаратный сертификат Рутокен',
+    if (registeredHardwareToken) {
+      await this.hardwareTokens!.validateAndActivateFirstUse(
+        identity,
+        serialNumber,
+        request.ip,
       );
+    }
+
+    let certificateKind: NonNullable<
+      AuthenticatedRequest['clientCertificateKind']
+    > = registeredHardwareToken ? 'REGISTERED_HARDWARE_TOKEN' : 'SOFTWARE_DEMO';
+
+    if (!registeredHardwareToken) {
+      if (await this.hardwareTokens?.hasBoundTokenForOwner(identity)) {
+        throw new UnauthorizedException(
+          'Для пользователя зарегистрирован аппаратный токен; демонстрационный программный сертификат использовать нельзя',
+        );
+      }
+
+      if (!isHardwareAdminCertificateAllowed(identity, serialNumber)) {
+        throw new UnauthorizedException(
+          'Для системного администратора требуется разрешённый аппаратный сертификат Рутокен',
+        );
+      }
+
+      const configuredHardwareAdminCertificate =
+        isConfiguredHardwareAdminCertificate(identity, serialNumber);
+      if (configuredHardwareAdminCertificate) {
+        certificateKind = 'CONFIGURED_ADMIN_TOKEN';
+      }
+      if (
+        !configuredHardwareAdminCertificate &&
+        (await this.demoCertificateRevocations.isRevoked(serialNumber))
+      ) {
+        throw new UnauthorizedException(
+          'Демонстрационный программный сертификат локально отозван или приостановлен',
+        );
+      }
     }
 
     request.clientIdentity = identity;
     request.clientCertificateSerialNumber = serialNumber;
+    request.clientCertificateKind = certificateKind;
 
     return true;
   }

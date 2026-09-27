@@ -8,7 +8,10 @@ import {
 import { AxiosResponse } from 'axios';
 
 import { Resource } from '../resources/resource.entity';
-import { CONNECTOR_CONTRACTS } from './resource-connector-contract';
+import {
+  ConnectorProfileRegistryService,
+  FormCookieConnectorConfig,
+} from './connector-profile-registry.service';
 import { SensitiveCredential } from './sensitive-credential';
 import { DemoCookieSessionState } from './target-session-state';
 import { TargetMtlsHttpService } from './target-mtls-http.service';
@@ -29,18 +32,25 @@ export interface DemoProxyResponse {
 
 @Injectable()
 export class DemoResourceConnectorService {
-  constructor(private readonly targetHttpService: TargetMtlsHttpService) {}
+  constructor(
+    private readonly targetHttpService: TargetMtlsHttpService,
+    private readonly profileRegistry: ConnectorProfileRegistryService,
+  ) {}
 
   async createSession(
     resource: Resource,
     credentials: SensitiveCredential,
   ): Promise<DemoCookieSessionState> {
-    const loginUrl = this.createTargetUrl(resource, 'api/login', '');
+    const config = this.configuration(resource);
+    const loginUrl = this.createTargetUrl(resource, config.loginPath, '');
     let response: AxiosResponse<ArrayBuffer>;
 
     try {
       response = await credentials.withPlaintext(async (username, password) => {
-        let serialized = JSON.stringify({ username, password });
+        let serialized = JSON.stringify({
+          [config.usernameField]: username,
+          [config.passwordField]: password,
+        });
         const requestBody = Buffer.from(serialized, 'utf8');
         serialized = '';
 
@@ -75,16 +85,21 @@ export class DemoResourceConnectorService {
       );
     }
 
-    let cookie = this.extractSessionCookie(response);
+    let cookie = this.extractSessionCookie(response, config.sessionCookieNames);
 
     try {
-      const verification = await this.requestWithCookie(resource, cookie, {
-        method: 'GET',
-        path: 'api/me',
-        query: '',
-        headers: { accept: 'application/json' },
-        body: undefined,
-      });
+      const verification = await this.requestWithCookie(
+        resource,
+        config,
+        cookie,
+        {
+          method: 'GET',
+          path: config.verificationPath,
+          query: '',
+          headers: { accept: 'application/json' },
+          body: undefined,
+        },
+      );
 
       if (verification.status < 200 || verification.status >= 300) {
         throw new BadGatewayException(
@@ -189,7 +204,12 @@ export class DemoResourceConnectorService {
     let cookie = session.cookie.toString('utf8');
 
     try {
-      return await this.requestWithCookie(resource, cookie, request);
+      return await this.requestWithCookie(
+        resource,
+        this.configuration(resource),
+        cookie,
+        request,
+      );
     } finally {
       cookie = '';
     }
@@ -199,12 +219,15 @@ export class DemoResourceConnectorService {
     resource: Resource,
     session: DemoCookieSessionState,
   ): Promise<void> {
+    const config = this.configuration(resource);
+    if (!config.logoutPath) return;
+
     let cookie = session.cookie.toString('utf8');
 
     try {
-      const response = await this.requestWithCookie(resource, cookie, {
+      const response = await this.requestWithCookie(resource, config, cookie, {
         method: 'POST',
-        path: 'api/logout',
+        path: config.logoutPath,
         query: '',
         headers: { accept: 'application/json' },
         body: undefined,
@@ -225,13 +248,15 @@ export class DemoResourceConnectorService {
 
   private async requestWithCookie(
     resource: Resource,
+    config: FormCookieConnectorConfig,
     cookie: string,
     request: DemoProxyRequest,
   ): Promise<DemoProxyResponse> {
     const method = request.method.toUpperCase();
 
     if (
-      !CONNECTOR_CONTRACTS.demo_cookie_proxy.allowedMethods.includes(method)
+      !config.allowedMethods.includes(method) ||
+      !this.isAllowedPath(request.path, config.allowedPathPrefixes)
     ) {
       throw new BadGatewayException('Demo resource method is not allowed');
     }
@@ -378,20 +403,53 @@ export class DemoResourceConnectorService {
     });
   }
 
-  private extractSessionCookie(response: AxiosResponse<ArrayBuffer>): string {
+  private extractSessionCookie(
+    response: AxiosResponse<ArrayBuffer>,
+    allowedNames: string[],
+  ): string {
     const raw = response.headers['set-cookie'];
     const values = Array.isArray(raw) ? raw : raw ? [String(raw)] : [];
-    const cookie = values
+    const allowed = new Set(allowedNames);
+    const cookies = values
       .map((value) => value.split(';', 1)[0]?.trim())
-      .find((value) => value?.startsWith('demo_session='));
+      .filter((value): value is string => {
+        const separator = value?.indexOf('=') ?? -1;
+        return separator > 0 && allowed.has(value.slice(0, separator));
+      });
 
-    if (!cookie) {
+    if (cookies.length === 0) {
       throw new BadGatewayException(
         'Demo resource login did not return a session cookie',
       );
     }
 
-    return cookie;
+    return cookies.join('; ');
+  }
+
+  private configuration(resource: Resource): FormCookieConnectorConfig {
+    if (
+      resource.connectorType !== 'demo_cookie_proxy' ||
+      resource.connectorProfileCode !== 'generic-json-cookie-v1'
+    ) {
+      throw new ServiceUnavailableException(
+        'The demo resource is not configured with the JSON + Cookie profile',
+      );
+    }
+
+    return this.profileRegistry.formCookieConfig(
+      resource.connectorConfig,
+      'demo_cookie_proxy',
+    );
+  }
+
+  private isAllowedPath(path: string, prefixes: string[]): boolean {
+    const normalized = `/${path.replace(/^\/+/, '')}`;
+    return prefixes.some(
+      (prefix) =>
+        prefix === '/' ||
+        normalized === prefix ||
+        normalized.startsWith(prefix.endsWith('/') ? prefix : `${prefix}/`),
+    );
   }
 
   private createRequestBody(body: unknown, contentType?: string): unknown {

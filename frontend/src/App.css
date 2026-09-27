@@ -40,14 +40,6 @@
   letter-spacing: -0.04em;
 }
 
-.login-choice-intro {
-  max-width: 650px;
-  margin: 0 auto;
-  color: var(--muted);
-  font-size: 14px;
-  line-height: 1.6;
-}
-
 .login-choice-error {
   max-width: 720px;
   margin: 24px auto 0;
@@ -63,7 +55,7 @@
 
 .login-choice-card {
   display: grid;
-  min-height: 164px;
+  min-height: 128px;
   padding: 22px;
   align-content: start;
   gap: 8px;
@@ -100,12 +92,6 @@
 .login-choice-role {
   font-size: 14px;
   font-weight: 750;
-}
-
-.login-choice-description {
-  color: var(--muted);
-  font-size: 13px;
-  line-height: 1.45;
 }
 
 .login-choice-hardware {
@@ -195,14 +181,6 @@
   letter-spacing: -0.025em;
 }
 
-.admin-navigation p:not(.eyebrow) {
-  max-width: 680px;
-  margin: 0;
-  color: var(--muted);
-  font-size: 13px;
-  line-height: 1.55;
-}
-
 .admin-navigation nav {
   position: fixed;
   z-index: 20;
@@ -241,9 +219,15 @@
 }
 
 .admin-shell {
-  width: min(1160px, calc(100% - 294px));
+  width: min(1480px, calc(100% - 294px));
   margin-right: 24px;
   margin-left: 270px;
+}
+
+.approver-shell {
+  width: min(1480px, calc(100% - 48px));
+  margin-right: auto;
+  margin-left: auto;
 }
 
 .admin-panel,
@@ -349,7 +333,7 @@ button:hover:not(:disabled) {
 }
 
 button:disabled {
-  cursor: wait;
+  cursor: not-allowed;
   opacity: 0.66;
 }
 
@@ -410,24 +394,21 @@ button:disabled {
   color: var(--ink);
 }
 
-.approval-request-box p {
-  margin: 6px 0 0;
-  color: var(--muted);
-  font-size: 13px;
-  line-height: 1.5;
-}
-
 .approval-request-box textarea {
   min-height: 92px;
   resize: vertical;
   background: var(--surface);
 }
 
-.resource-access-mode {
-  margin: -8px 0 0;
-  color: var(--muted);
+.resource-availability-notice {
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid #ead59b;
+  border-radius: 12px;
+  color: #72530b;
+  background: #fff9e8;
   font-size: 13px;
-  line-height: 1.5;
+  line-height: 1.45;
 }
 
 .success-message {
@@ -487,14 +468,6 @@ footer {
   border-radius: 20px;
   background: var(--surface);
   box-shadow: 0 18px 60px rgb(18 27 45 / 7%);
-}
-
-.admin-description {
-  max-width: 780px;
-  margin: -8px 0 22px;
-  color: var(--muted);
-  font-size: 13px;
-  line-height: 1.55;
 }
 
 .revocation-form {
@@ -561,6 +534,25 @@ footer {
   display: block;
 }
 
+.user-role-fields {
+  display: block;
+}
+
+.inline-checkbox-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin: 0;
+}
+
+.inline-checkbox-label input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  flex: 0 0 auto;
+}
+
 .user-submit {
   justify-self: end;
   min-width: 260px;
@@ -595,9 +587,14 @@ footer {
 
 .resource-access-picker-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr)) auto;
   align-items: end;
   gap: 14px;
+}
+
+.resource-access-add {
+  min-height: 48px;
+  white-space: nowrap;
 }
 
 .resource-picker {
@@ -827,6 +824,19 @@ footer {
   color: #17633a;
 }
 
+.station-request-notice {
+  padding: 12px 14px;
+  border: 1px solid #b8c8f2;
+  border-radius: 12px;
+  background: #eef3ff;
+  color: #234fa8;
+  font-weight: 700;
+}
+
+.station-request-notice a {
+  color: inherit;
+}
+
 .serial-number {
   color: #5d6675;
   font: 500 10px/1.3 var(--mono);
@@ -1040,6 +1050,21 @@ footer {
   font-family: var(--mono);
 }
 
+.access-policy-preset {
+  display: flex;
+  grid-column: 2 / -1;
+  align-items: center;
+  gap: 10px;
+}
+
+.access-policy-preset button {
+  padding: 9px 12px;
+}
+
+.access-policy-preset small {
+  color: var(--muted);
+}
+
 .access-policy-weekdays {
   display: grid;
   grid-column: 2 / -1;
@@ -1151,6 +1176,32 @@ footer {
   margin: 0;
 }
 
+.resource-policy-locked {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid #e2c56e;
+  border-radius: 12px;
+  background: #fff9e8;
+}
+
+.resource-policy-locked p {
+  margin: 5px 0 0;
+  color: #72530b;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.resource-policy-locked textarea {
+  min-height: 82px;
+  resize: vertical;
+  background: white;
+}
+
+.resource-policy-locked button {
+  justify-self: start;
+}
+
 .resource-modal-wide-field,
 .resource-modal-error,
 .resource-modal-actions {
@@ -1229,11 +1280,39 @@ footer {
   padding: 10px 14px;
 }
 
-.section-explanation {
-  max-width: 760px;
-  margin: 8px 0 0;
+.client-authentication-selector {
+  display: flex;
+  align-items: end;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--soft-panel, #f7f9fd);
+}
+
+.client-authentication-selector h2 {
+  margin: 6px 0 0;
+  font-size: 22px;
+}
+
+.client-authentication-mode-select {
+  display: grid;
+  flex: 0 1 390px;
+  gap: 8px;
   color: var(--muted);
-  line-height: 1.55;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.client-authentication-mode-select select {
+  width: 100%;
+}
+
+.client-authentication-mode-content {
+  margin-top: 26px;
+  padding-top: 26px;
+  border-top: 1px solid var(--line);
 }
 
 .approval-toolbar {
@@ -1263,13 +1342,6 @@ footer {
   border: 1px solid var(--line);
   border-radius: 14px;
   background: #f8faff;
-}
-
-.approval-resource-settings p {
-  margin: 6px 0 0;
-  color: var(--muted);
-  font-size: 13px;
-  line-height: 1.5;
 }
 
 .approval-resource-list {
@@ -1326,6 +1398,66 @@ footer {
   gap: 10px;
 }
 
+.large-data-table-wrap {
+  max-height: clamp(320px, 55vh, 560px);
+  overflow: auto !important;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  scrollbar-gutter: stable;
+}
+
+.large-data-table-wrap:focus-visible {
+  outline: 3px solid rgb(39 93 245 / 18%);
+  outline-offset: 2px;
+}
+
+.large-data-table-wrap thead th {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  background: #f7f9fc;
+  box-shadow: 0 1px 0 var(--line);
+}
+
+.large-table-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 12px;
+}
+
+.large-table-pagination > button,
+.large-table-page-tab {
+  padding: 9px 12px;
+  font-size: 12px;
+}
+
+.large-table-page-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.large-table-page-tab {
+  min-width: 34px;
+}
+
+.large-table-page-tab.active,
+.large-table-page-tab.active:hover:not(:disabled) {
+  color: white;
+  background: var(--accent);
+}
+
+.large-table-page-ellipsis {
+  align-self: center;
+  min-width: 20px;
+  color: var(--muted);
+  text-align: center;
+}
+
 .audit-filter-form {
   display: grid;
   grid-template-columns: repeat(5, minmax(130px, 1fr)) auto;
@@ -1365,6 +1497,155 @@ footer {
 
 .audit-table-wrap {
   overflow-x: auto;
+}
+
+/* Keep every management-console table inside the common wide content area. */
+.admin-shell:not(.approver-shell) .audit-table-wrap,
+.admin-shell:not(.approver-shell) .audit-table-wrapper,
+.admin-shell:not(.approver-shell) .large-data-table-wrap,
+.admin-shell:not(.approver-shell) .user-table-wrap {
+  box-sizing: border-box;
+  max-width: 100%;
+  overflow-x: hidden !important;
+}
+
+.admin-shell:not(.approver-shell) table {
+  width: 100%;
+  table-layout: fixed;
+}
+
+.admin-shell:not(.approver-shell) th,
+.admin-shell:not(.approver-shell) td {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 0;
+  overflow: hidden;
+}
+
+.admin-shell:not(.approver-shell) th {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.admin-shell:not(.approver-shell) td {
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.admin-shell:not(.approver-shell) td > code,
+.admin-shell:not(.approver-shell) td > small,
+.admin-shell:not(.approver-shell) td > span:not(.approval-status):not(.result-tag):not(.registry-entry-kind) {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.admin-shell:not(.approver-shell) td > code,
+.admin-shell:not(.approver-shell) td > small {
+  display: block;
+}
+
+.admin-shell:not(.approver-shell) td:has(.table-action-group),
+.admin-shell:not(.approver-shell) td:has(> button),
+.admin-shell:not(.approver-shell) td:has(.token-station-assignment) {
+  white-space: normal;
+  text-overflow: clip;
+}
+
+.admin-shell:not(.approver-shell) .table-action-group,
+.admin-shell:not(.approver-shell) .user-table .table-action-group {
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.admin-shell:not(.approver-shell) td button,
+.admin-shell:not(.approver-shell) td select,
+.admin-shell:not(.approver-shell) .token-station-assignment {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.admin-shell:not(.approver-shell) td button {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.admin-shell:not(.approver-shell) .approval-status,
+.admin-shell:not(.approver-shell) .result-tag,
+.admin-shell:not(.approver-shell) .registry-entry-kind {
+  box-sizing: border-box;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: top;
+}
+
+.approval-requests-table-wrap,
+.approval-token-table-wrap {
+  overflow-x: hidden !important;
+}
+
+.approval-requests-table-wrap table,
+.approval-token-table-wrap table {
+  table-layout: fixed;
+}
+
+.approval-requests-table-wrap th,
+.approval-requests-table-wrap td,
+.approval-token-table-wrap th,
+.approval-token-table-wrap td {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.approval-requests-table-wrap .approval-justification {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.approval-requests-table-wrap .approval-status {
+  box-sizing: border-box;
+  max-width: 100%;
+  line-height: 1.25;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.approval-requests-table-wrap td:nth-child(5) small {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.approval-requests-table-wrap th:nth-child(1) {
+  width: 13%;
+}
+
+.approval-requests-table-wrap th:nth-child(2) {
+  width: 11%;
+}
+
+.approval-requests-table-wrap th:nth-child(3) {
+  width: 10%;
+}
+
+.approval-requests-table-wrap th:nth-child(4) {
+  width: 21%;
+}
+
+.approval-requests-table-wrap th:nth-child(5) {
+  width: 14%;
+}
+
+.approval-requests-table-wrap th:nth-child(6) {
+  width: 13%;
+}
+
+.approval-requests-table-wrap th:nth-child(7) {
+  width: 18%;
 }
 
 table {
@@ -1449,6 +1730,12 @@ th {
     margin-left: 144px;
   }
 
+  .approver-shell {
+    width: calc(100% - 24px);
+    margin-right: auto;
+    margin-left: auto;
+  }
+
   .admin-navigation nav {
     top: 12px;
     left: 12px;
@@ -1479,7 +1766,7 @@ th {
     padding: 22px;
   }
 
-.admin-panel {
+  .admin-panel {
     padding: 22px;
   }
 
@@ -1499,6 +1786,10 @@ th {
     grid-template-columns: 1fr;
   }
 
+  .resource-access-add {
+    width: 100%;
+  }
+
   .access-policy-fields {
     grid-template-columns: 1fr;
   }
@@ -1509,6 +1800,12 @@ th {
 
   .access-policy-weekdays {
     grid-column: 1;
+  }
+
+  .access-policy-preset {
+    grid-column: 1;
+    align-items: stretch;
+    flex-direction: column;
   }
 
   .resource-modal-wide-field,
@@ -1580,6 +1877,7 @@ th {
   .user-table td {
     padding: 7px 0;
     border: 0;
+    max-width: none;
   }
 
   .user-table .table-action-group {
@@ -1616,6 +1914,57 @@ th {
   margin: 1rem 0 1.5rem;
 }
 
+.token-enrollment-panel-approver {
+  display: flex;
+  flex-direction: column;
+}
+
+.token-enrollment-panel-approver .station-token-registry {
+  order: 1;
+}
+
+.token-enrollment-panel-approver .token-request-list {
+  order: 2;
+  margin-top: 1.25rem;
+}
+
+.registry-type-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 22px;
+  margin: 12px 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--soft-panel, #f7f9fd);
+}
+
+.registry-type-filters legend {
+  padding: 0 6px;
+  color: var(--muted);
+  font: 700 10px/1.2 var(--mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.registry-type-filters label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.registry-type-filters input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  cursor: pointer;
+}
+
 .token-enrollment-card {
   display: grid;
   align-content: start;
@@ -1635,7 +1984,7 @@ th {
 .token-station-assignment {
   display: grid;
   gap: 0.5rem;
-  min-width: 15rem;
+  min-width: 0;
 }
 
 .token-enrollment-panel small {
@@ -1644,8 +1993,74 @@ th {
   max-width: 24rem;
 }
 
+.registry-entry-kind {
+  display: inline-block;
+  padding: 5px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.registry-entry-kind.station {
+  background: #eef3ff;
+  color: #234fa8;
+}
+
+.registry-entry-kind.hardware-token {
+  background: #f1edff;
+  color: #6240a8;
+}
+
+.station-bootstrap-secret {
+  margin: 1rem 0;
+  padding: 1rem;
+  border: 1px solid #f2c94c;
+  border-radius: 16px;
+  background: #fff9df;
+}
+
+.station-bootstrap-secret dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 0.45rem 0.8rem;
+}
+
+.station-bootstrap-secret dt {
+  font-weight: 700;
+}
+
+.station-bootstrap-secret dd {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.station-bootstrap-secret pre {
+  overflow-x: auto;
+  padding: 0.75rem;
+  border-radius: 10px;
+  background: #17233a;
+  color: #f5f7fb;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 @media (max-width: 900px) {
+  .client-authentication-selector {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .client-authentication-mode-select {
+    flex-basis: auto;
+  }
+
   .token-enrollment-forms {
+    grid-template-columns: 1fr;
+  }
+
+  .station-bootstrap-secret dl {
     grid-template-columns: 1fr;
   }
 }

@@ -2,6 +2,7 @@ export type ConnectorType =
   | 'http_basic'
   | 'demo_cookie_proxy'
   | 'grafana_basic_proxy'
+  | 'form_cookie_proxy'
   | 'postgres_broker';
 
 export interface ConnectorContract {
@@ -58,6 +59,19 @@ export const CONNECTOR_CONTRACTS: Record<ConnectorType, ConnectorContract> = {
     supportsResourceActivityAudit: true,
     allowedMethods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'],
   },
+  form_cookie_proxy: {
+    type: 'form_cookie_proxy',
+    label: 'JSON + Cookie',
+    targetProtocols: ['https:'],
+    credentialFields: ['username', 'password'],
+    sessionKind: 'cookie-proxy',
+    rotationStrategy: 'unsupported',
+    recoveryStrategy: 'unsupported',
+    usesHttpProxy: true,
+    supportsCredentialRotation: false,
+    supportsResourceActivityAudit: true,
+    allowedMethods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'],
+  },
   postgres_broker: {
     type: 'postgres_broker',
     label: 'PostgreSQL',
@@ -77,6 +91,7 @@ export function asConnectorType(value: unknown): ConnectorType | undefined {
   return value === 'http_basic' ||
     value === 'demo_cookie_proxy' ||
     value === 'grafana_basic_proxy' ||
+    value === 'form_cookie_proxy' ||
     value === 'postgres_broker'
     ? value
     : undefined;

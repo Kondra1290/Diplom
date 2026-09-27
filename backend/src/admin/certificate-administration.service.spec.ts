@@ -3,9 +3,11 @@ import { Test } from '@nestjs/testing';
 import { DataSource } from 'typeorm';
 
 import { AuditService } from '../audit/audit.service';
-import { CertificateAdministrationService } from './certificate-administration.service';
+import { DemoCertificateRegistryService } from '../auth/demo-certificate-registry.service';
+import { HardwareTokenValidationService } from '../auth/hardware-token-validation.service';
+import { DemoCertificateAdministrationService } from './certificate-administration.service';
 
-describe('CertificateAdministrationService', () => {
+describe('DemoCertificateAdministrationService', () => {
   const dataSource = {
     getRepository: jest.fn(),
     transaction: jest.fn(),
@@ -13,14 +15,33 @@ describe('CertificateAdministrationService', () => {
   const auditService = {
     record: jest.fn(),
   };
-  let service: CertificateAdministrationService;
+  const hardwareTokens = {
+    listRegisteredCertificateSerials: jest.fn().mockResolvedValue([]),
+    hasBoundTokenForOwner: jest.fn().mockResolvedValue(false),
+  };
+  const demoCertificates = {
+    listKnownCertificates: jest.fn(),
+  };
+  let service: DemoCertificateAdministrationService;
 
   beforeEach(async () => {
     jest.clearAllMocks();
+    hardwareTokens.listRegisteredCertificateSerials.mockResolvedValue([]);
+    hardwareTokens.hasBoundTokenForOwner.mockResolvedValue(false);
+    demoCertificates.listKnownCertificates.mockImplementation(() => {
+      const actual = jest.requireActual<{
+        DemoCertificateRegistryService: new (...args: never[]) => {
+          listKnownCertificates(): unknown[];
+        };
+      }>('../auth/demo-certificate-registry.service');
+      return new actual.DemoCertificateRegistryService(
+        {} as never,
+      ).listKnownCertificates();
+    });
 
     const module = await Test.createTestingModule({
       providers: [
-        CertificateAdministrationService,
+        DemoCertificateAdministrationService,
         {
           provide: DataSource,
           useValue: dataSource,
@@ -29,10 +50,18 @@ describe('CertificateAdministrationService', () => {
           provide: AuditService,
           useValue: auditService,
         },
+        {
+          provide: HardwareTokenValidationService,
+          useValue: hardwareTokens,
+        },
+        {
+          provide: DemoCertificateRegistryService,
+          useValue: demoCertificates,
+        },
       ],
     }).compile();
 
-    service = module.get(CertificateAdministrationService);
+    service = module.get(DemoCertificateAdministrationService);
   });
 
   it('lists issued client certificates without requiring uploaded files', async () => {
@@ -48,7 +77,7 @@ describe('CertificateAdministrationService', () => {
     ]);
     dataSource.getRepository.mockReturnValue({ find });
 
-    const certificates = await service.findKnownCertificates();
+    const certificates = await service.findKnownDemoCertificates();
 
     expect(certificates).toEqual(
       expect.arrayContaining([
@@ -82,6 +111,28 @@ describe('CertificateAdministrationService', () => {
     expect(find).toHaveBeenCalledWith();
   });
 
+  it('excludes registered hardware certificates from the demo registry', async () => {
+    dataSource.getRepository.mockReturnValue({
+      find: jest.fn().mockResolvedValue([]),
+    });
+    const initial = await service.findKnownDemoCertificates();
+    const petrov = initial.find(
+      (certificate) => certificate.commonName === 'petrov',
+    );
+    expect(petrov).toBeDefined();
+
+    hardwareTokens.listRegisteredCertificateSerials.mockResolvedValueOnce([
+      petrov!.serialNumber,
+    ]);
+    const separated = await service.findKnownDemoCertificates();
+
+    expect(separated).not.toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ serialNumber: petrov!.serialNumber }),
+      ]),
+    );
+  });
+
   it('rejects revocation of an unknown serial number', async () => {
     await expect(
       service.revoke('DEADBEEF', {
@@ -97,10 +148,26 @@ describe('CertificateAdministrationService', () => {
     expect(dataSource.transaction).not.toHaveBeenCalled();
   });
 
+  it('rejects demo certificate issuance for a hardware-token owner', async () => {
+    hardwareTokens.hasBoundTokenForOwner.mockResolvedValueOnce(true);
+
+    await expect(
+      service.issue('ivanov', 'strong-password', 365, {
+        actor: {
+          username: 'admin1',
+          displayName: 'Admin User',
+          groups: ['admins'],
+          role: 'user',
+          canManageSystem: true,
+        },
+      }),
+    ).rejects.toThrow('Для пользователя зарегистрирован аппаратный токен');
+  });
+
   it('does not restore an irreversibly revoked certificate', async () => {
     const find = jest.fn().mockResolvedValue([]);
     dataSource.getRepository.mockReturnValue({ find });
-    const known = await service.findKnownCertificates();
+    const known = await service.findKnownDemoCertificates();
     const petrov = known.find(
       (certificate) => certificate.commonName === 'petrov',
     );
@@ -138,7 +205,7 @@ describe('CertificateAdministrationService', () => {
   it('temporarily suspends an active certificate', async () => {
     const find = jest.fn().mockResolvedValue([]);
     dataSource.getRepository.mockReturnValue({ find });
-    const known = await service.findKnownCertificates();
+    const known = await service.findKnownDemoCertificates();
     const petrov = known.find(
       (certificate) => certificate.commonName === 'petrov',
     );

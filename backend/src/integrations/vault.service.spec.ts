@@ -17,6 +17,8 @@ describe('VaultService', () => {
     VAULT_SECRET_MOUNT: 'secret',
     VAULT_SECRET_PATH: 'test-app',
     VAULT_CA_PATH: 'certs/ca-cert.pem',
+    VAULT_PKI_MOUNT: 'pki_int',
+    VAULT_PKI_STATION_ROLE: 'pam-enrollment-station',
     NODE_ENV: 'test',
   };
   const configService = {
@@ -93,6 +95,50 @@ describe('VaultService', () => {
     );
   });
 
+  it('signs station CSRs through the separate constrained PKI role', async () => {
+    httpService.post
+      .mockReturnValueOnce(of(loginResponse('token-1')))
+      .mockReturnValueOnce(
+        of({
+          data: {
+            data: {
+              certificate: 'station-certificate',
+              issuing_ca: 'issuing-ca',
+              ca_chain: ['root-ca'],
+              serial_number: '10:20',
+              expiration: 2_000_000_000,
+            },
+          },
+        }),
+      );
+    const service = createService();
+
+    await expect(
+      service.signEnrollmentStationCertificate(
+        'station-csr',
+        'pam-enrollment-station-02',
+        365,
+      ),
+    ).resolves.toEqual(
+      expect.objectContaining({
+        certificate: 'station-certificate',
+        serialNumber: '10:20',
+      }),
+    );
+    expect(httpService.post).toHaveBeenNthCalledWith(
+      2,
+      'https://localhost:8300/v1/pki_int/sign/pam-enrollment-station',
+      expect.objectContaining({
+        csr: 'station-csr',
+        common_name: 'pam-enrollment-station-02',
+        ttl: '8760h',
+      }),
+      expect.objectContaining({
+        headers: { 'X-Vault-Token': 'token-1' },
+      }),
+    );
+  });
+
   it('unwraps a single-use SecretID and never requires it in configuration', async () => {
     delete configuration.VAULT_SECRET_ID;
     configuration.VAULT_WRAPPED_SECRET_ID = 'wrapping-token';
@@ -122,6 +168,43 @@ describe('VaultService', () => {
         {
           role_id: 'role-id',
           secret_id: 'ephemeral-secret-id',
+        },
+        expect.any(Object),
+      );
+      expect(httpService.post).toHaveBeenCalledTimes(2);
+    } finally {
+      configuration.VAULT_SECRET_ID = 'secret-id';
+      delete configuration.VAULT_WRAPPED_SECRET_ID;
+    }
+  });
+
+  it('exchanges the short-lived wrapping token during module initialization', async () => {
+    delete configuration.VAULT_SECRET_ID;
+    configuration.VAULT_WRAPPED_SECRET_ID = 'startup-wrapping-token';
+    httpService.post
+      .mockReturnValueOnce(
+        of({ data: { data: { secret_id: 'startup-secret-id' } } }),
+      )
+      .mockReturnValueOnce(of(loginResponse('startup-service-token')));
+
+    try {
+      const service = createService();
+      await service.onModuleInit();
+
+      expect(httpService.post).toHaveBeenNthCalledWith(
+        1,
+        'https://localhost:8300/v1/sys/wrapping/unwrap',
+        {},
+        expect.objectContaining({
+          headers: { 'X-Vault-Token': 'startup-wrapping-token' },
+        }),
+      );
+      expect(httpService.post).toHaveBeenNthCalledWith(
+        2,
+        'https://localhost:8300/v1/auth/approle/login',
+        {
+          role_id: 'role-id',
+          secret_id: 'startup-secret-id',
         },
         expect.any(Object),
       );
@@ -162,6 +245,34 @@ describe('VaultService', () => {
         },
       }),
     );
+  });
+
+  it('uses a still-valid token while a failed renewal is retried', async () => {
+    jest.useFakeTimers({ now: 1_000 });
+    httpService.post
+      .mockReturnValueOnce(of(loginResponse('token-1', 60)))
+      .mockReturnValueOnce(throwError(() => ({ response: { status: 400 } })));
+    httpService.get.mockReturnValue(of(secretResponse()));
+    const service = createService();
+
+    try {
+      await service.readSecret<CredentialSecret>();
+      jest.setSystemTime(42_000);
+
+      await expect(service.readSecret<CredentialSecret>()).resolves.toEqual({
+        username: 'service-user',
+        password: 'secret-value',
+      });
+      expect(httpService.get).toHaveBeenLastCalledWith(
+        expect.any(String),
+        expect.objectContaining({
+          headers: { 'X-Vault-Token': 'token-1' },
+        }),
+      );
+    } finally {
+      service.onModuleDestroy();
+      jest.useRealTimers();
+    }
   });
 
   it('renews an idle service token before it expires', async () => {

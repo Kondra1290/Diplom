@@ -6,6 +6,7 @@ import {
   Injectable,
   Logger,
   OnModuleDestroy,
+  OnModuleInit,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -71,7 +72,7 @@ export interface CredentialSecret {
 }
 
 @Injectable()
-export class VaultService implements OnModuleDestroy {
+export class VaultService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(VaultService.name);
 
   private readonly vaultAddress: string;
@@ -125,6 +126,14 @@ export class VaultService implements OnModuleDestroy {
     } else if (this.configService.get<string>('NODE_ENV') === 'production') {
       throw new Error('VAULT_ADDR must use https:// in production');
     }
+  }
+
+  async onModuleInit(): Promise<void> {
+    // The response-wrapping token delivered by the launcher is deliberately
+    // short-lived and single-use. Exchange it during startup instead of
+    // waiting for the first user request, which may arrive after its TTL.
+    await this.getToken();
+    this.logger.log('Vault service token initialized');
   }
 
   onModuleDestroy(): void {
@@ -304,6 +313,77 @@ export class VaultService implements OnModuleDestroy {
     }
   }
 
+  async signEnrollmentStationCertificate(
+    csrPem: string,
+    stationName: string,
+    validityDays: number,
+  ): Promise<IssuedVaultClientCertificate> {
+    const mount = this.encodePath(
+      this.configService.get<string>('VAULT_PKI_MOUNT', 'pki_int'),
+    );
+    const role = this.encodePath(
+      this.configService.get<string>(
+        'VAULT_PKI_STATION_ROLE',
+        'pam-enrollment-station',
+      ),
+    );
+    const url = `${this.vaultAddress}/v1/${mount}/sign/${role}`;
+    const request = async (token: string) => {
+      const response = await firstValueFrom(
+        this.httpService.post<VaultPkiSignResponse>(
+          url,
+          {
+            csr: csrPem,
+            common_name: stationName,
+            ttl: `${validityDays * 24}h`,
+            format: 'pem',
+            exclude_cn_from_sans: true,
+          },
+          {
+            headers: { 'X-Vault-Token': token },
+            httpsAgent: this.httpsAgent,
+          },
+        ),
+      );
+      const data = response.data.data;
+      if (
+        typeof data?.certificate !== 'string' ||
+        typeof data?.issuing_ca !== 'string' ||
+        typeof data?.serial_number !== 'string' ||
+        typeof data?.expiration !== 'number'
+      ) {
+        throw new Error('Vault PKI returned an invalid station certificate');
+      }
+      return {
+        certificate: data.certificate,
+        issuingCa: data.issuing_ca,
+        caChain: Array.isArray(data.ca_chain) ? data.ca_chain : [],
+        serialNumber: data.serial_number,
+        expiresAt: new Date(data.expiration * 1000),
+      };
+    };
+
+    try {
+      const token = await this.getToken();
+      try {
+        return await request(token);
+      } catch (error: unknown) {
+        if (this.getHttpStatus(error) !== 403) throw error;
+        return await request(await this.refreshRejectedToken(token));
+      }
+    } catch (error: unknown) {
+      const status = this.getHttpStatus(error);
+      this.logger.error(
+        status === undefined
+          ? 'Vault PKI station-certificate signing failed'
+          : `Vault PKI station-certificate signing failed with HTTP ${status}`,
+      );
+      throw new ServiceUnavailableException(
+        'Vault Intermediate CA не смог выпустить сертификат Enrollment Station',
+      );
+    }
+  }
+
   private async getToken(): Promise<string> {
     if (this.cachedToken) {
       if (Date.now() < this.cachedToken.renewAt) {
@@ -311,7 +391,25 @@ export class VaultService implements OnModuleDestroy {
       }
 
       if (this.cachedToken.renewable) {
-        return this.renewToken(this.cachedToken.value);
+        const cached = this.cachedToken;
+        try {
+          return await this.renewToken(cached.value);
+        } catch (error: unknown) {
+          if (this.cachedToken === cached && Date.now() < cached.expiresAt) {
+            this.scheduleTokenRenewal(cached.value);
+            this.logger.warn(
+              `Vault service-token renewal failed${
+                this.getHttpStatus(error) === undefined
+                  ? ''
+                  : ` (HTTP ${this.getHttpStatus(error)})`
+              }; the still-valid token will be used while renewal is retried`,
+            );
+            return cached.value;
+          }
+
+          this.clearCachedToken();
+          throw error;
+        }
       }
 
       if (Date.now() < this.cachedToken.expiresAt) {

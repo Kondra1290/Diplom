@@ -9,10 +9,7 @@ import { TLSSocket } from 'node:tls';
 import { Repository } from 'typeorm';
 
 import { AuthenticatedRequest } from '../auth/client-identity.decorator';
-import {
-  CertificateRevocationService,
-  normalizeCertificateSerialNumber,
-} from '../auth/certificate-revocation.service';
+import { normalizeCertificateSerialNumber } from '../auth/certificate-serial';
 import { EnrollmentStation } from './token-enrollment.entity';
 
 export interface EnrollmentStationRequest extends AuthenticatedRequest {
@@ -24,7 +21,6 @@ export class EnrollmentStationGuard implements CanActivate {
   constructor(
     @InjectRepository(EnrollmentStation)
     private readonly stations: Repository<EnrollmentStation>,
-    private readonly certificateRevocations: CertificateRevocationService,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -42,11 +38,6 @@ export class EnrollmentStationGuard implements CanActivate {
     if (!serial) {
       throw new UnauthorizedException(
         'Сертификат Enrollment Station не содержит серийный номер',
-      );
-    }
-    if (await this.certificateRevocations.isRevoked(serial)) {
-      throw new UnauthorizedException(
-        'Сертификат Enrollment Station приостановлен или отозван',
       );
     }
     const station = await this.stations.findOneBy({

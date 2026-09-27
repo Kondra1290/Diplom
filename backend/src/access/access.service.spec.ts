@@ -16,6 +16,7 @@ import { AccessApprovalService } from './access-approval.service';
 import { PostgresJitAccountService } from './postgres-jit-account.service';
 import { VaultRotationService } from '../integrations/vault-rotation.service';
 import { DataSource } from 'typeorm';
+import { FormCookieConnectorService } from './form-cookie-connector.service';
 
 describe('AccessService', () => {
   const resourceAccessPolicy = {
@@ -91,6 +92,10 @@ describe('AccessService', () => {
     proxy: jest.fn(),
   };
   const demoResourceConnectorService = {
+    createSession: jest.fn(),
+    proxy: jest.fn(),
+  };
+  const formCookieConnectorService = {
     createSession: jest.fn(),
     proxy: jest.fn(),
   };
@@ -176,6 +181,10 @@ describe('AccessService', () => {
         {
           provide: DemoResourceConnectorService,
           useValue: demoResourceConnectorService,
+        },
+        {
+          provide: FormCookieConnectorService,
+          useValue: formCookieConnectorService,
         },
         {
           provide: PostgresResourceConnectorService,
@@ -464,7 +473,7 @@ describe('AccessService', () => {
       vaultMount: 'secret',
       vaultPath: 'postgres-demo',
       connectorType: 'postgres_broker',
-      targetUrl: 'postgresql://127.0.0.1:5432/protected_resource_demo',
+      targetUrl: 'postgresql://127.0.0.1:5433/protected_resource_demo',
       sessionTtlSeconds: 300,
     });
     ldapService.findIdentity.mockResolvedValue({
@@ -525,7 +534,7 @@ describe('AccessService', () => {
       vaultMount: 'secret',
       vaultPath: 'resources/privileged-postgres',
       connectorType: 'postgres_broker',
-      targetUrl: 'postgresql://127.0.0.1:5432/protected_resource_demo',
+      targetUrl: 'postgresql://127.0.0.1:5433/protected_resource_demo',
       sessionTtlSeconds: 300,
     });
     ldapService.findIdentity.mockResolvedValue({

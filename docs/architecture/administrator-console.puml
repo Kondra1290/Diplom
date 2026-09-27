@@ -16,11 +16,13 @@ component "OPA" as OPA
 component "Коннекторы целей" as Connectors
 
 rectangle "Операции admin1" {
-  component "Пользователи\nсоздать / изменить / удалить" as Users
+  component "Пользователи\nсоздать / изменить / удалить\nправа / завершить сессии" as Users
   component "Назначения\nаккаунт + IP + время + дни" as Rights
   component "Каталог ресурсов\nдобавить / изменить / отключить" as Catalog
   component "Сертификаты\nвыпуск / пауза / отзыв" as Certificates
+  component "Аппаратные токены\nзаявки / станции / привязка" as Tokens
   component "Управляемые аккаунты\nротация / восстановление" as Accounts
+  component "Контроли безопасности\nоповещения" as Security
   component "Аудит\nфильтр / экспорт / checkpoint" as Audit
   component "Заявки\nтолько наблюдение" as ApprovalView
 }
@@ -44,7 +46,9 @@ Backend --> Users
 Backend --> Rights
 Backend --> Catalog
 Backend --> Certificates
+Backend --> Tokens
 Backend --> Accounts
+Backend --> Security
 Backend --> Audit
 Backend --> ApprovalView
 Backend --> ApprovalQueue
@@ -56,9 +60,12 @@ Rights --> DB : назначения и личные условия
 Rights --> OPA : доверенный policy input
 Catalog --> DB : метаданные и active
 Certificates --> DB : состояние сертификата
+Tokens --> DB : станции, заявки, токены, состояния
+Tokens --> Vault : выпуск через Intermediate CA
 Accounts --> Vault : версии секретов
 Accounts --> Connectors : смена и проверка пароля
 Audit --> DB : защищённый журнал
+Security --> DB : оповещения
 ApprovalView --> DB : чтение истории
 Approve --> DB : APPROVED + срок + аудит
 Reject --> DB : REJECTED/отзыв + аудит
@@ -73,4 +80,3 @@ note bottom of Backend
   approver1 не может управлять PAM.
 end note
 @enduml
-

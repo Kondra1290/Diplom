@@ -60,6 +60,11 @@ import {
   TargetSessionState,
 } from './target-session-state';
 import { WebResourceConnectorService } from './web-resource-connector.service';
+import {
+  FormCookieConnectorService,
+  FormCookieProxyRequest,
+  FormCookieProxyResponse,
+} from './form-cookie-connector.service';
 
 export interface AccessDeniedResponse {
   allowed: false;
@@ -121,6 +126,7 @@ export class AccessService {
     private readonly webResourceConnectorService: WebResourceConnectorService,
     private readonly grafanaConnectorService: GrafanaConnectorService,
     private readonly demoResourceConnectorService: DemoResourceConnectorService,
+    private readonly formCookieConnectorService: FormCookieConnectorService,
     private readonly postgresResourceConnectorService: PostgresResourceConnectorService,
     private readonly accessApprovalService: AccessApprovalService,
     private readonly postgresJitAccountService: PostgresJitAccountService,
@@ -427,6 +433,11 @@ export class AccessService {
             resource,
             credentials!,
           );
+        } else if (resource.connectorType === 'form_cookie_proxy') {
+          targetSession = await this.formCookieConnectorService.createSession(
+            resource,
+            credentials!,
+          );
         } else {
           targetSession = await this.webResourceConnectorService.createSession(
             resource,
@@ -723,6 +734,53 @@ export class AccessService {
           session.resource,
           targetSession,
           request,
+        ),
+    );
+  }
+
+  async proxyFormCookieResource(
+    clientIdentity: string,
+    certificateSerialNumber: string,
+    sessionId: string,
+    request: FormCookieProxyRequest,
+    ipAddress?: string,
+  ): Promise<FormCookieProxyResponse> {
+    const sessionOwner = createCertificateBoundSessionOwner(
+      clientIdentity,
+      certificateSerialNumber,
+    );
+    const session = await this.accessSessionService.getOwned(
+      sessionId,
+      sessionOwner,
+    );
+    await this.requireActiveSessionAuthorization(
+      session,
+      sessionOwner,
+      clientIdentity,
+      ipAddress,
+    );
+
+    if (session.targetSession.kind !== 'form-cookie') {
+      throw new ForbiddenException(
+        'The active session is not a configurable web connector session',
+      );
+    }
+    const targetSession = session.targetSession;
+
+    return this.runResourceOperation(
+      session.correlationId,
+      session.id,
+      clientIdentity,
+      session.resource.code,
+      request.method,
+      request.path || '/',
+      ipAddress,
+      () =>
+        this.formCookieConnectorService.proxy(
+          session.resource,
+          targetSession,
+          request,
+          session.id,
         ),
     );
   }

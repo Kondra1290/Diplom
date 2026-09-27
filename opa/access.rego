@@ -75,8 +75,13 @@ policy_weekday_and_hour(policy) if {
 }
 
 resource_constraints_allowed if {
+    not system_management_user
     policy_network_allowed(user_policy)
     policy_weekday_and_hour(user_policy)
+}
+
+system_management_user if {
+    "admins" in input.user.groups
 }
 
 allow if {
@@ -87,7 +92,7 @@ allow if {
 }
 
 allow if {
-    some group in {"postgres-demo-readers", "postgres-demo-editors"}
+    some group in {"resource-postgres-demo-users", "postgres-demo-readers", "postgres-demo-editors"}
     group in input.user.groups
     input.resource == "postgres-demo"
     input.action == "open_session"

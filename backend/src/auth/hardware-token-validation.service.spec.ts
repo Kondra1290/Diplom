@@ -14,6 +14,17 @@ describe('HardwareTokenValidationService', () => {
   function createService(token: object | null) {
     const repository = {
       findOneBy: jest.fn().mockResolvedValue(token),
+      exists: jest.fn().mockResolvedValue(Boolean(token)),
+      find: jest.fn().mockResolvedValue(
+        token
+          ? [
+              {
+                certificateSerial: (token as typeof activeToken)
+                  .certificateSerial,
+              },
+            ]
+          : [],
+      ),
     };
     const managerRepository = {
       update: jest.fn().mockResolvedValue({ affected: 1 }),
@@ -42,6 +53,21 @@ describe('HardwareTokenValidationService', () => {
     await expect(
       service.validateAndActivateFirstUse('petrov', 'AA:02'),
     ).resolves.toBe(false);
+  });
+
+  it('exposes only registered hardware certificate serials for classification', async () => {
+    const { service } = createService(activeToken);
+
+    await expect(service.listRegisteredCertificateSerials()).resolves.toEqual([
+      'AA01',
+    ]);
+  });
+
+  it('detects certificate and owner bindings independently', async () => {
+    const { service } = createService(activeToken);
+
+    await expect(service.isRegisteredCertificate('AA:01')).resolves.toBe(true);
+    await expect(service.hasBoundTokenForOwner('IVANOV')).resolves.toBe(true);
   });
 
   it('accepts an active token only for its registered owner', async () => {

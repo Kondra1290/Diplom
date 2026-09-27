@@ -14,6 +14,23 @@ ALTER ROLE pm_demo_editor SET statement_timeout = '5s';
 ALTER ROLE pm_demo_reader SET statement_timeout = '5s';
 ALTER ROLE pm_demo_reader SET default_transaction_read_only = on;
 
+-- Identity-mapped PAM sessions use a PostgreSQL role with the same name as
+-- the LDAP user. These roles have no persistent password and remain unable to
+-- log in until the short-lived session activation function enables them.
+SELECT 'CREATE ROLE petrov NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE INHERIT NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 1'
+WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'petrov')
+\gexec
+
+SELECT 'CREATE ROLE ivanov NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE INHERIT NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 1'
+WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ivanov')
+\gexec
+
+ALTER ROLE petrov NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE INHERIT NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 1 PASSWORD NULL VALID UNTIL 'infinity';
+ALTER ROLE ivanov NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE INHERIT NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 1 PASSWORD NULL VALID UNTIL 'infinity';
+REVOKE pm_demo_reader, pm_demo_editor FROM petrov, ivanov;
+GRANT pm_demo_editor TO petrov;
+GRANT pm_demo_reader TO ivanov;
+
 SELECT format('CREATE DATABASE protected_resource_demo OWNER %I', current_user)
 WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = 'protected_resource_demo')
 \gexec

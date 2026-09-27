@@ -1,5 +1,5 @@
 @startuml
-title Согласование и JIT-учётная запись PostgreSQL
+title Согласование и PostgreSQL-сессия
 autonumber
 skinparam shadowing false
 
@@ -41,22 +41,21 @@ else заявка одобрена
   Backend -> DB : атомарно проверить одноразовое одобрение
   Backend -> OPA : повторная актуальная проверка
   OPA --> Backend : allow
-  Backend -> Vault : получить управляющий PostgreSQL-профиль
+  Backend -> Vault : получить ограниченный управляющий профиль
   Vault --> Backend : временные реквизиты
-  Backend -> TargetDB : создать pm_jit_* с VALID UNTIL
-  Backend -> TargetDB : назначить reader/editor
-  TargetDB --> Backend : JIT-роль готова
-  Backend -> DB : lease + session ID + CONSUMED
+  Backend -> TargetDB : активировать LOGIN роли, совпадающей с PAM uid
+  Backend -> TargetDB : открыть TLS-соединение и отключить парольный вход
+  TargetDB --> Backend : соединение в рамках реальных GRANT роли
+  Backend -> DB : session ID + CONSUMED
   Backend --> EmployeeUI : активная сессия SQL-консоли
 end
 
 ... завершение, отзыв или истечение TTL ...
-Backend -> TargetDB : удалить JIT-роль
+Backend -> TargetDB : закрыть соединение\nили удалить JIT-роль, если выбран JIT-режим
 Backend -> DB : CLOSED/EXPIRED + аудит
 
 note over Backend,DB
   Одобрение не заменяет mTLS, LDAP и OPA.
-  Секрет JIT-роли не сохраняется в PAM.
+  Временный пароль не сохраняется в PAM и браузере.
 end note
 @enduml
-

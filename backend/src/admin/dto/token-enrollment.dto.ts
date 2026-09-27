@@ -46,6 +46,9 @@ export class RegisterEnrollmentStationDto {
 
   @Matches(/^[A-Fa-f0-9: ]{8,256}$/)
   certificateSerial!: string;
+
+  @Matches(/^[a-z][a-z0-9._-]{2,63}$/)
+  administratorUsername!: string;
 }
 
 export class SubmitTokenCsrDto {

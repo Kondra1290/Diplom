@@ -64,6 +64,7 @@ if (
     'http_basic',
     'demo_cookie_proxy',
     'grafana_basic_proxy',
+    'form_cookie_proxy',
     'postgres_broker',
   ].includes(connectorType)
 ) {
@@ -169,7 +170,9 @@ try {
 
     if (configured.status !== 0) {
       if (inserted) {
-        await client.query('DELETE FROM credential_references WHERE id = $1', [id]);
+        await client.query('DELETE FROM credential_references WHERE id = $1', [
+          id,
+        ]);
       }
       throw new Error(
         configured.stderr?.trim() ||

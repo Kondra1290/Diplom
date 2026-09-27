@@ -91,6 +91,7 @@ export class PostgresJitAccountService implements OnApplicationBootstrap {
             session: await this.connector.createIdentityMappedSession(
               resource,
               identity.username,
+              identity.groups,
               manager,
             ),
             inheritedRole: targetUsername,

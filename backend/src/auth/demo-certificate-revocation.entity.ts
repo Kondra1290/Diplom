@@ -1,7 +1,7 @@
 import { Column, CreateDateColumn, Entity, PrimaryColumn } from 'typeorm';
 
-@Entity({ name: 'revoked_client_certificates' })
-export class RevokedClientCertificate {
+@Entity({ name: 'demo_client_certificate_revocations' })
+export class DemoCertificateRevocation {
   @PrimaryColumn({ name: 'serial_number', type: 'varchar', length: 128 })
   serialNumber!: string;
 

@@ -1,7 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
 
-import { CertificateRevocationService } from '../auth/certificate-revocation.service';
+import { DemoCertificateRevocationService } from '../auth/demo-certificate-revocation.service';
 import { AccessController } from './access.controller';
 import { AccessService } from './access.service';
 import { AccessApprovalService } from './access-approval.service';
@@ -18,7 +18,7 @@ describe('AccessController', () => {
           useValue: { get: jest.fn() },
         },
         {
-          provide: CertificateRevocationService,
+          provide: DemoCertificateRevocationService,
           useValue: {
             isRevoked: jest.fn().mockResolvedValue(false),
           },

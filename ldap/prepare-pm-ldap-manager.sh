@@ -114,7 +114,7 @@ dn: ${database_dn}
 changetype: modify
 add: olcAccess
 olcAccess: {0}to dn.exact="${MANAGER_DN}" attrs=userPassword by self =xw by anonymous auth by * none
-olcAccess: {1}to dn.exact="cn=admins,${GROUPS_DN}" by dn.exact="${MANAGER_DN}" read by * break
+olcAccess: {1}to dn.exact="cn=admins,${GROUPS_DN}" attrs=member,uniqueMember,memberUid by dn.exact="${MANAGER_DN}" write by * break
 olcAccess: {2}to dn.exact="${USERS_DN}" by dn.exact="${MANAGER_DN}" write by * break
 olcAccess: {3}to dn.subtree="${USERS_DN}" by dn.exact="${MANAGER_DN}" manage by * break
 olcAccess: {4}to dn.exact="${GROUPS_DN}" by dn.exact="${MANAGER_DN}" write by * break

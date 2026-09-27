@@ -12,22 +12,23 @@ import {
 import type { Response } from 'express';
 
 import { ClientCertificateGuard } from '../auth/client-certificate.guard';
+import { AdministratorStationGuard } from '../auth/administrator-station.guard';
 import {
   ClientCertificateSerialNumber,
   ClientIdentity,
 } from '../auth/client-identity.decorator';
-import { normalizeCertificateSerialNumber } from '../auth/certificate-revocation.service';
+import { normalizeCertificateSerialNumber } from '../auth/certificate-serial';
 import { LdapService, LdapUserIdentity } from '../ldap/ldap.service';
-import { CertificateAdministrationService } from './certificate-administration.service';
+import { DemoCertificateAdministrationService } from './certificate-administration.service';
 import { IssueClientCertificateDto } from './dto/issue-client-certificate.dto';
 import { RestoreClientCertificateDto } from './dto/restore-client-certificate.dto';
 import { RevokeClientCertificateDto } from './dto/revoke-client-certificate.dto';
 
-@Controller('admin/client-certificates')
-@UseGuards(ClientCertificateGuard)
+@Controller('admin/demo-client-certificates')
+@UseGuards(ClientCertificateGuard, AdministratorStationGuard)
 export class CertificateAdministrationController {
   constructor(
-    private readonly administrationService: CertificateAdministrationService,
+    private readonly administrationService: DemoCertificateAdministrationService,
     private readonly ldapService: LdapService,
   ) {}
 
@@ -35,14 +36,14 @@ export class CertificateAdministrationController {
   async list(@ClientIdentity() clientIdentity: string) {
     await this.requireAdministrator(clientIdentity);
 
-    return this.administrationService.findKnownCertificates();
+    return this.administrationService.findKnownDemoCertificates();
   }
 
   @Get()
   async listKnown(@ClientIdentity() clientIdentity: string) {
     await this.requireAdministrator(clientIdentity);
 
-    return this.administrationService.findKnownCertificates();
+    return this.administrationService.findKnownDemoCertificates();
   }
 
   @Post('revoke')
@@ -147,7 +148,7 @@ export class CertificateAdministrationController {
 
     if (!identity.canManageSystem) {
       throw new ForbiddenException(
-        'Управление сертификатами доступно только администраторам системы',
+        'Управление демонстрационными сертификатами доступно только администраторам системы',
       );
     }
 

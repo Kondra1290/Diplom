@@ -6,6 +6,7 @@ skinparam defaultFontName Arial
 
 actor "Администратор admin1" as Admin
 actor "Согласующий approver1" as Approver
+actor "Оператор Enrollment Station" as Operator
 participant "Консоль управления" as UI
 participant "PAM Backend" as Backend
 database "OpenLDAP" as LDAP
@@ -28,7 +29,7 @@ Admin -> UI : выбрать доверенную станцию
 UI -> Backend : «Начать регистрацию»
 Backend -> DB : READY_FOR_ENROLLMENT\nразрешение станции на 10 минут
 
-Admin -> Agent : вставить токен и запустить enrollment
+Operator -> Agent : вставить токен и запустить enrollment
 Agent -> Backend : mTLS сертификат станции
 Backend --> Agent : назначенная заявка
 Agent -> Provider : обнаружить устройство и возможности
@@ -53,7 +54,7 @@ Backend -> Backend : проверить открытым ключом
 alt подпись и привязка корректны
   Backend -> DB : FIRST_USE_PENDING
   Backend --> UI : токен готов к передаче
-  Admin -> User : передать токен с транспортным PIN
+  Operator -> User : передать токен по принятой процедуре
   User -> Token : задать постоянный PIN
   User -> Backend : первый mTLS-вход
   Backend -> DB : ACTIVE + аудит первого входа
@@ -68,7 +69,8 @@ note over Agent,Token
 end note
 
 note over UI,Agent
-  Консоль и Agent находятся на одном ПК.
-  Ручной одноразовый код не используется.
+  Консоль и Agent могут находиться на разных ПК.
+  Ручной код для выпуска пользовательского токена
+  не используется: разрешение станции хранит backend.
 end note
 @enduml

@@ -123,19 +123,49 @@ $editorPassword = New-RolePassword
 $readerPassword = New-RolePassword
 $jitExecutorPassword = New-RolePassword
 $settings = Read-EnvironmentSettings
-Set-LibpqTlsEnvironment -Settings $settings
+
+foreach ($requiredSetting in @(
+  'PGHOST',
+  'PGPORT',
+  'PGUSER',
+  'PGPASSWORD',
+  'PGDATABASE',
+  'POSTGRES_RESOURCE_HOST',
+  'POSTGRES_RESOURCE_PORT'
+)) {
+  if (-not $settings.ContainsKey($requiredSetting) -or -not $settings[$requiredSetting]) {
+    throw "Required setting is missing: $requiredSetting"
+  }
+}
+
+if ($settings['POSTGRES_RESOURCE_HOST'] -notmatch '^[A-Za-z0-9.-]+$') {
+  throw 'POSTGRES_RESOURCE_HOST contains unsupported characters.'
+}
+
+if ($settings['POSTGRES_RESOURCE_PORT'] -notmatch '^\d{1,5}$' -or [int]$settings['POSTGRES_RESOURCE_PORT'] -gt 65535) {
+  throw 'POSTGRES_RESOURCE_PORT must be a valid TCP port.'
+}
+
+$pamAuthority = "$($settings['PGHOST'].Trim().ToLowerInvariant()):$($settings['PGPORT'])"
+$resourceAuthority = "$($settings['POSTGRES_RESOURCE_HOST'].Trim().ToLowerInvariant()):$($settings['POSTGRES_RESOURCE_PORT'])"
+if ($pamAuthority -eq $resourceAuthority) {
+  throw 'PAM database and protected PostgreSQL resource must use different host:port endpoints.'
+}
+
+$postgresResourceTarget = "postgresql://$($settings['POSTGRES_RESOURCE_HOST']):$($settings['POSTGRES_RESOURCE_PORT'])/protected_resource_demo"
 
 New-Item -ItemType Directory -Path $temporaryDirectory | Out-Null
 
 try {
   & $migrationScript -EnvironmentPath $environmentPath
+  Set-LibpqTlsEnvironment -Settings $settings -Prefix 'POSTGRES_RESOURCE_SSL'
 
   $schema = Get-Content -LiteralPath $schemaPath -Raw
   $psqlInput = "\set editor_password $editorPassword`n\set reader_password $readerPassword`n$schema"
   $arguments = @(
     '-X', '-v', 'ON_ERROR_STOP=1',
-    '-h', $settings['PGHOST'],
-    '-p', $settings['PGPORT'],
+    '-h', $settings['POSTGRES_RESOURCE_HOST'],
+    '-p', $settings['POSTGRES_RESOURCE_PORT'],
     '-U', $superuser,
     '-d', 'postgres'
   )
@@ -176,23 +206,24 @@ try {
     Pop-Location
   }
 
-  $editorCheck = Invoke-PsqlInput -Arguments @('-X', '-h', $settings['PGHOST'], '-p', $settings['PGPORT'], '-U', 'pm_demo_editor', '-d', 'protected_resource_demo', '-tAc', 'BEGIN; INSERT INTO demo.assets(name, description, status) VALUES (''Permission check'', ''Rolled back by setup'', ''test''); ROLLBACK; SELECT current_user;') -InputText '' -Password $editorPassword
-  $editorDdlCheck = Invoke-PsqlInput -Arguments @('-X', '-v', 'ON_ERROR_STOP=1', '-h', $settings['PGHOST'], '-p', $settings['PGPORT'], '-U', 'pm_demo_editor', '-d', 'protected_resource_demo', '-tAc', 'BEGIN; CREATE TABLE demo.pm_console_permission_check(id integer); CREATE VIEW demo.pm_console_permission_check_view AS SELECT id FROM demo.pm_console_permission_check; DROP VIEW demo.pm_console_permission_check_view; DROP TABLE demo.pm_console_permission_check; ROLLBACK;') -InputText '' -Password $editorPassword
-  $readerCheck = Invoke-PsqlInput -Arguments @('-X', '-h', $settings['PGHOST'], '-p', $settings['PGPORT'], '-U', 'pm_demo_reader', '-d', 'protected_resource_demo', '-tAc', 'SELECT count(*) FROM demo.assets;') -InputText '' -Password $readerPassword
-  $readerWriteCheck = Invoke-PsqlInput -Arguments @('-X', '-v', 'ON_ERROR_STOP=1', '-h', $settings['PGHOST'], '-p', $settings['PGPORT'], '-U', 'pm_demo_reader', '-d', 'protected_resource_demo', '-c', "INSERT INTO demo.assets(name, description, status) VALUES ('Denied check', 'Must fail', 'test');") -InputText '' -Password $readerPassword -AllowFailure
-  $readerDdlCheck = Invoke-PsqlInput -Arguments @('-X', '-v', 'ON_ERROR_STOP=1', '-h', $settings['PGHOST'], '-p', $settings['PGPORT'], '-U', 'pm_demo_reader', '-d', 'protected_resource_demo', '-c', 'CREATE TABLE demo.reader_must_not_create(id integer);') -InputText '' -Password $readerPassword -AllowFailure
+  $editorCheck = Invoke-PsqlInput -Arguments @('-X', '-h', $settings['POSTGRES_RESOURCE_HOST'], '-p', $settings['POSTGRES_RESOURCE_PORT'], '-U', 'pm_demo_editor', '-d', 'protected_resource_demo', '-tAc', 'BEGIN; INSERT INTO demo.assets(name, description, status) VALUES (''Permission check'', ''Rolled back by setup'', ''test''); ROLLBACK; SELECT current_user;') -InputText '' -Password $editorPassword
+  $editorDdlCheck = Invoke-PsqlInput -Arguments @('-X', '-v', 'ON_ERROR_STOP=1', '-h', $settings['POSTGRES_RESOURCE_HOST'], '-p', $settings['POSTGRES_RESOURCE_PORT'], '-U', 'pm_demo_editor', '-d', 'protected_resource_demo', '-tAc', 'BEGIN; CREATE TABLE demo.pm_console_permission_check(id integer); CREATE VIEW demo.pm_console_permission_check_view AS SELECT id FROM demo.pm_console_permission_check; DROP VIEW demo.pm_console_permission_check_view; DROP TABLE demo.pm_console_permission_check; ROLLBACK;') -InputText '' -Password $editorPassword
+  $readerCheck = Invoke-PsqlInput -Arguments @('-X', '-h', $settings['POSTGRES_RESOURCE_HOST'], '-p', $settings['POSTGRES_RESOURCE_PORT'], '-U', 'pm_demo_reader', '-d', 'protected_resource_demo', '-tAc', 'SELECT count(*) FROM demo.assets;') -InputText '' -Password $readerPassword
+  $readerWriteCheck = Invoke-PsqlInput -Arguments @('-X', '-v', 'ON_ERROR_STOP=1', '-h', $settings['POSTGRES_RESOURCE_HOST'], '-p', $settings['POSTGRES_RESOURCE_PORT'], '-U', 'pm_demo_reader', '-d', 'protected_resource_demo', '-c', "INSERT INTO demo.assets(name, description, status) VALUES ('Denied check', 'Must fail', 'test');") -InputText '' -Password $readerPassword -AllowFailure
+  $readerDdlCheck = Invoke-PsqlInput -Arguments @('-X', '-v', 'ON_ERROR_STOP=1', '-h', $settings['POSTGRES_RESOURCE_HOST'], '-p', $settings['POSTGRES_RESOURCE_PORT'], '-U', 'pm_demo_reader', '-d', 'protected_resource_demo', '-c', 'CREATE TABLE demo.reader_must_not_create(id integer);') -InputText '' -Password $readerPassword -AllowFailure
 
   if ($editorCheck.ExitCode -ne 0 -or $editorDdlCheck.ExitCode -ne 0 -or $readerCheck.ExitCode -ne 0 -or $readerWriteCheck.ExitCode -eq 0 -or $readerDdlCheck.ExitCode -eq 0) {
     throw 'PostgreSQL role verification failed.'
   }
 
+  Set-LibpqTlsEnvironment -Settings $settings
   $activateArguments = @(
     '-X', '-v', 'ON_ERROR_STOP=1',
     '-h', $settings['PGHOST'],
     '-p', $settings['PGPORT'],
     '-U', $settings['PGUSER'],
     '-d', $settings['PGDATABASE'],
-    '-c', "UPDATE resources SET active = true, updated_at = now() WHERE code = 'postgres-demo';"
+    '-c', "UPDATE resources SET target_url = '$postgresResourceTarget', active = true, updated_at = now() WHERE code = 'postgres-demo'; UPDATE resources SET target_url = '$postgresResourceTarget', updated_at = now() WHERE code = 'postgres-superuser-test'; UPDATE credential_references SET target_url = '$postgresResourceTarget', updated_at = now() WHERE id IN (SELECT credential_reference_id FROM resources WHERE code IN ('postgres-demo', 'postgres-superuser-test'));"
   )
   [void](Invoke-PsqlInput -Arguments $activateArguments -InputText '' -Password $settings['PGPASSWORD'])
 

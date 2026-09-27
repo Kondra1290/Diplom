@@ -7,6 +7,8 @@ import { NestFactory } from '@nestjs/core';
 import { NestExpressApplication } from '@nestjs/platform-express';
 
 import { AppModule } from './app.module';
+import { startEnrollmentStationBootstrapServer } from './admin/enrollment-station-bootstrap.server';
+import { EnrollmentStationOnboardingService } from './admin/enrollment-station-onboarding.service';
 import { administratorConnectionIsolationMiddleware } from './auth/administrator-connection-isolation.middleware';
 import {
   browserOriginProtectionMiddleware,
@@ -137,6 +139,24 @@ async function bootstrap(): Promise<void> {
       callback: (error: Error | null, sessionData: Buffer | null) => void,
     ) => callback(null, null),
   );
+
+  const stationBootstrapPort = Number(
+    process.env.STATION_BOOTSTRAP_PORT ?? '0',
+  );
+  if (stationBootstrapPort > 0) {
+    if (!httpsOptions) {
+      throw new Error('Station bootstrap requires HTTPS configuration');
+    }
+    startEnrollmentStationBootstrapServer(
+      app.get(EnrollmentStationOnboardingService),
+      {
+        port: stationBootstrapPort,
+        host: process.env.STATION_BOOTSTRAP_HOST?.trim() || undefined,
+        key: httpsOptions.key,
+        cert: httpsOptions.cert,
+      },
+    );
+  }
 }
 
 void bootstrap();

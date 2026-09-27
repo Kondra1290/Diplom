@@ -253,6 +253,54 @@ describe('UserAdministrationService', () => {
     );
   });
 
+  it('terminates active sessions without changing user access', async () => {
+    client.search.mockImplementation(
+      (_dn: string, options: { filter: unknown }) => {
+        const filter = String(options.filter);
+        if (filter.includes('(uid=petrov)')) {
+          return Promise.resolve({
+            searchEntries: [
+              {
+                dn: 'uid=petrov,ou=People,dc=corp,dc=test',
+                uid: 'petrov',
+                cn: 'Petr Petrov',
+                displayName: 'Petr Petrov',
+                sn: 'Petrov',
+              },
+            ],
+          });
+        }
+        return Promise.resolve({ searchEntries: [] });
+      },
+    );
+
+    await expect(
+      service.terminateSessions('petrov', {
+        actor: {
+          username: 'admin1',
+          displayName: 'Admin User',
+          role: 'user',
+          groups: ['admins'],
+          canManageSystem: true,
+        },
+        ipAddress: '127.0.0.1',
+      }),
+    ).resolves.toEqual({ closedSessions: 2 });
+
+    expect(accessSessionService.closeUserSessions).toHaveBeenCalledWith(
+      'petrov',
+    );
+    expect(client.modify).not.toHaveBeenCalled();
+    expect(resourceService.replaceUserAccessPolicies).not.toHaveBeenCalled();
+    expect(auditService.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventTypeCode: 'LDAP_USER_SESSIONS_TERMINATED',
+        actorUsername: 'admin1',
+        objectName: 'petrov',
+      }),
+    );
+  });
+
   it('creates an additional system administrator through LDAP group membership', async () => {
     const administratorGroup = {
       dn: 'cn=admins,ou=Groups,dc=corp,dc=test',
@@ -436,7 +484,7 @@ describe('UserAdministrationService', () => {
         {
           resourceAccesses: [
             { resourceCode: 'grafana', accessLevel: 'standard' },
-            { resourceCode: 'postgres-demo', accessLevel: 'read_write' },
+            { resourceCode: 'postgres-demo', accessLevel: 'standard' },
           ],
         },
         {
@@ -466,6 +514,18 @@ describe('UserAdministrationService', () => {
     expect(client.modify).toHaveBeenCalledTimes(2);
     expect(accessSessionService.closeUserSessions).toHaveBeenCalledWith(
       'petrov',
+    );
+    expect(auditService.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventTypeCode: 'LDAP_USER_RESOURCE_ACCESS_GRANTED',
+        objectName: 'petrov:postgres-demo',
+      }),
+    );
+    expect(auditService.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventTypeCode: 'LDAP_USER_RESOURCE_ACCESS_REVOKED',
+        objectName: 'petrov:test-app',
+      }),
     );
   });
 

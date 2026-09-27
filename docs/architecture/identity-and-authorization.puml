@@ -1,0 +1,59 @@
+@startuml
+title Идентификация и авторизация запроса Lightweight PAM
+autonumber
+skinparam shadowing false
+skinparam defaultFontName Arial
+
+actor "Пользователь" as User
+participant "Браузер\nи клиентский ключ" as Browser
+participant "PAM Backend\nmTLS guard" as Backend
+database "Реестр сертификатов\nи аппаратных токенов" as CertificateRegistry
+database "OpenLDAP" as LDAP
+database "PostgreSQL PAM" as PAMDB
+participant "OPA" as OPA
+participant "Vault" as Vault
+participant "Коннектор ресурса" as Connector
+participant "Целевой ресурс" as Target
+
+User -> Browser : открыть интерфейс или запросить ресурс
+Browser -> Backend : HTTPS + клиентский сертификат
+Backend -> Backend : проверить цепочку CA, срок,\nназначение Client Authentication
+Backend -> CertificateRegistry : проверить серийный номер, тип,\nсостояние и привязку
+
+alt сертификат недействителен или реестр недоступен
+  CertificateRegistry --> Backend : отказ
+  Backend --> Browser : доступ запрещён
+else сертификат допустим
+  CertificateRegistry --> Backend : активен
+  Backend -> LDAP : найти uid по CN сертификата
+  LDAP --> Backend : атрибуты, группы и роли
+  Backend -> PAMDB : ресурс, назначение, личная политика,\nсогласование и активность
+  Backend -> OPA : uid + группы + ресурс + действие\n+ IP + UTC-время + CIDR + расписание
+
+  alt обязательное условие отсутствует или OPA недоступен
+    OPA --> Backend : deny / error
+    Backend -> PAMDB : отказ + аудит
+    Backend --> Browser : безопасный отказ
+  else OPA разрешил
+    OPA --> Backend : allow
+    Backend -> Vault : прочитать только назначенный секрет
+    Vault --> Backend : реквизиты во временном контексте
+    Backend -> Connector : создать целевую сессию
+    Connector -> Target : аутентификация от управляемой учётной записи
+    Target --> Connector : cookie / TLS-соединение
+    Connector --> Backend : непрозрачное состояние сессии
+    Backend -> PAMDB : session ID + TTL + аудит
+    Backend --> Browser : launch URL и срок, без секрета
+  end
+end
+
+note over Backend,OPA
+  Frontend не формирует доверенные uid, IP или время.
+  Полномочия повторно проверяются backend.
+end note
+
+note over Backend,Vault
+  Vault вызывается только после положительного решения.
+  Значение секрета не записывается в PAM и не возвращается браузеру.
+end note
+@enduml

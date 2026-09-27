@@ -3,7 +3,7 @@ set -euo pipefail
 
 TLS_DIR=${TLS_DIR:-/etc/ldap/tls}
 HOST_NAME=${HOST_NAME:-ldap.corp.test}
-HOST_IP=${HOST_IP:-192.168.56.12}
+HOST_IP=${HOST_IP:-192.168.56.11}
 
 if [[ ${EUID} -ne 0 ]]; then
   echo "Run this script as root." >&2

@@ -2,17 +2,14 @@ import { Injectable, ServiceUnavailableException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 
-import { RevokedClientCertificate } from './revoked-client-certificate.entity';
-
-export function normalizeCertificateSerialNumber(serialNumber: string): string {
-  return serialNumber.replaceAll(':', '').trim().toUpperCase();
-}
+import { normalizeCertificateSerialNumber } from './certificate-serial';
+import { DemoCertificateRevocation } from './demo-certificate-revocation.entity';
 
 @Injectable()
-export class CertificateRevocationService {
+export class DemoCertificateRevocationService {
   constructor(
-    @InjectRepository(RevokedClientCertificate)
-    private readonly repository: Repository<RevokedClientCertificate>,
+    @InjectRepository(DemoCertificateRevocation)
+    private readonly repository: Repository<DemoCertificateRevocation>,
   ) {}
 
   async isRevoked(serialNumber: string): Promise<boolean> {
@@ -32,7 +29,7 @@ export class CertificateRevocationService {
       });
     } catch {
       throw new ServiceUnavailableException(
-        'Проверка статуса клиентского сертификата временно недоступна',
+        'Проверка локального статуса демонстрационного сертификата временно недоступна',
       );
     }
   }

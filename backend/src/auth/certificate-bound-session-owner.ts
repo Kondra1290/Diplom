@@ -1,6 +1,6 @@
 import { UnauthorizedException } from '@nestjs/common';
 
-import { normalizeCertificateSerialNumber } from './certificate-revocation.service';
+import { normalizeCertificateSerialNumber } from './certificate-serial';
 
 export function createCertificateBoundSessionOwner(
   clientIdentity: string,

@@ -13,6 +13,7 @@ import {
 } from '@nestjs/common';
 
 import { ClientCertificateGuard } from '../auth/client-certificate.guard';
+import { AdministratorStationGuard } from '../auth/administrator-station.guard';
 import { ClientIdentity } from '../auth/client-identity.decorator';
 import { LdapService, LdapUserIdentity } from '../ldap/ldap.service';
 import { CreateLdapUserDto } from './dto/create-ldap-user.dto';
@@ -20,7 +21,7 @@ import { UpdateLdapUserAccessDto } from './dto/update-ldap-user-access.dto';
 import { UserAdministrationService } from './user-administration.service';
 
 @Controller('admin/users')
-@UseGuards(ClientCertificateGuard)
+@UseGuards(ClientCertificateGuard, AdministratorStationGuard)
 export class UserAdministrationController {
   constructor(
     private readonly administrationService: UserAdministrationService,
@@ -83,6 +84,24 @@ export class UserAdministrationController {
     const actor = await this.requireAdministrator(clientIdentity);
 
     return this.administrationService.updateAccess(username, input, {
+      actor,
+      ipAddress,
+    });
+  }
+
+  @Post(':username/sessions/terminate')
+  async terminateSessions(
+    @ClientIdentity() clientIdentity: string,
+    @Ip() ipAddress: string,
+    @Param('username') username: string,
+  ): Promise<{ closedSessions: number }> {
+    if (!/^[a-z][a-z0-9._-]{2,63}$/.test(username)) {
+      throw new BadRequestException('Некорректное имя пользователя');
+    }
+
+    const actor = await this.requireAdministrator(clientIdentity);
+
+    return this.administrationService.terminateSessions(username, {
       actor,
       ipAddress,
     });

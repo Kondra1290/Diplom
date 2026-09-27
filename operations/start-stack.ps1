@@ -16,6 +16,7 @@ Repair-DuplicatePathEnvironmentVariable
 $backendRoot = Join-Path $script:ProjectRoot 'backend'
 $frontendRoot = Join-Path $script:ProjectRoot 'frontend'
 $databaseSettings = Get-PostgresRuntimeSettings
+$resourceDatabaseSettings = Get-PostgresResourceRuntimeSettings
 
 if ($Production) {
   Push-Location $backendRoot
@@ -111,7 +112,8 @@ if ($databaseIsLocal) {
   }
 }
 
-Wait-TcpPort -HostName $databaseSettings.Host -Port $databaseSettings.Port -ServiceName 'PostgreSQL'
+Wait-TcpPort -HostName $databaseSettings.Host -Port $databaseSettings.Port -ServiceName 'PostgreSQL PAM'
+Wait-TcpPort -HostName $resourceDatabaseSettings.Host -Port $resourceDatabaseSettings.Port -ServiceName 'PostgreSQL protected resource'
 
 $ldapSettings = Get-LdapRuntimeSettings
 
@@ -233,6 +235,20 @@ if (-not (Test-TcpPort -HostName 'localhost' -Port 3000)) {
       -WorkingDirectory $backendRoot `
       -ExpectedProcessName 'cmd'
     Wait-TcpPort -HostName 'localhost' -Port 3000 -ServiceName 'Backend' -TimeoutSeconds 45
+
+    $backendSettings = Import-EnvironmentSettings -Path (Join-Path $backendRoot '.env')
+    $bootstrapPort = 0
+    if (
+      $backendSettings.ContainsKey('STATION_BOOTSTRAP_PORT') -and
+      [int]::TryParse($backendSettings.STATION_BOOTSTRAP_PORT, [ref]$bootstrapPort) -and
+      $bootstrapPort -gt 0
+    ) {
+      Wait-TcpPort `
+        -HostName 'localhost' `
+        -Port $bootstrapPort `
+        -ServiceName 'Station bootstrap' `
+        -TimeoutSeconds 45
+    }
   } finally {
     Remove-Item Env:VAULT_WRAPPED_SECRET_ID -ErrorAction SilentlyContinue
     Remove-Item Env:VAULT_ROTATION_WRAPPED_SECRET_ID -ErrorAction SilentlyContinue

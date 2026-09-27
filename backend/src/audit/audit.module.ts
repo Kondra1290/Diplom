@@ -3,6 +3,7 @@ import { HttpModule } from '@nestjs/axios';
 import { TypeOrmModule } from '@nestjs/typeorm';
 
 import { AuthModule } from '../auth/auth.module';
+import { AdministratorStationModule } from '../auth/administrator-station.module';
 import { IntegrationsModule } from '../integrations/integrations.module';
 import { LdapModule } from '../ldap/ldap.module';
 import { AuditLog } from './audit-log.entity';
@@ -40,6 +41,7 @@ export const AUDIT_ENTITIES = [
   imports: [
     TypeOrmModule.forFeature(AUDIT_ENTITIES),
     forwardRef(() => AuthModule),
+    AdministratorStationModule,
     LdapModule,
     IntegrationsModule,
     HttpModule.register({ timeout: 5000, maxRedirects: 0 }),

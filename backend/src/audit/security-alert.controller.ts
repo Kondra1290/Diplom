@@ -9,12 +9,13 @@ import {
 } from '@nestjs/common';
 
 import { ClientCertificateGuard } from '../auth/client-certificate.guard';
+import { AdministratorStationGuard } from '../auth/administrator-station.guard';
 import { ClientIdentity } from '../auth/client-identity.decorator';
 import { LdapService } from '../ldap/ldap.service';
 import { SecurityAlertService } from './security-alert.service';
 
 @Controller('admin/security-alerts')
-@UseGuards(ClientCertificateGuard)
+@UseGuards(ClientCertificateGuard, AdministratorStationGuard)
 export class SecurityAlertController {
   constructor(
     private readonly alerts: SecurityAlertService,

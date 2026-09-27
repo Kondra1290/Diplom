@@ -1,39 +1,37 @@
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { Test } from '@nestjs/testing';
 
-import {
-  CertificateRevocationService,
-  normalizeCertificateSerialNumber,
-} from './certificate-revocation.service';
-import { RevokedClientCertificate } from './revoked-client-certificate.entity';
+import { normalizeCertificateSerialNumber } from './certificate-serial';
+import { DemoCertificateRevocation } from './demo-certificate-revocation.entity';
+import { DemoCertificateRevocationService } from './demo-certificate-revocation.service';
 
-describe('CertificateRevocationService', () => {
+describe('DemoCertificateRevocationService', () => {
   const repository = {
     exists: jest.fn(),
   };
-  let service: CertificateRevocationService;
+  let service: DemoCertificateRevocationService;
 
   beforeEach(async () => {
     jest.clearAllMocks();
 
     const module = await Test.createTestingModule({
       providers: [
-        CertificateRevocationService,
+        DemoCertificateRevocationService,
         {
-          provide: getRepositoryToken(RevokedClientCertificate),
+          provide: getRepositoryToken(DemoCertificateRevocation),
           useValue: repository,
         },
       ],
     }).compile();
 
-    service = module.get(CertificateRevocationService);
+    service = module.get(DemoCertificateRevocationService);
   });
 
   it('normalizes a TLS certificate serial number', () => {
     expect(normalizeCertificateSerialNumber('01:ab:CD')).toBe('01ABCD');
   });
 
-  it('checks only active revocation records', async () => {
+  it('checks only active local demonstration revocations', async () => {
     repository.exists.mockResolvedValue(true);
 
     await expect(service.isRevoked('01:ab:CD')).resolves.toBe(true);

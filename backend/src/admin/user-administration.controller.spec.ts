@@ -1,9 +1,10 @@
 import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 
-import { CertificateRevocationService } from '../auth/certificate-revocation.service';
+import { DemoCertificateRevocationService } from '../auth/demo-certificate-revocation.service';
 import { LdapService } from '../ldap/ldap.service';
 import { UserAdministrationController } from './user-administration.controller';
+import { AdministratorStationGuard } from '../auth/administrator-station.guard';
 import { UserAdministrationService } from './user-administration.service';
 
 describe('UserAdministrationController', () => {
@@ -11,6 +12,7 @@ describe('UserAdministrationController', () => {
     list: jest.fn(),
     create: jest.fn(),
     updateAccess: jest.fn(),
+    terminateSessions: jest.fn(),
     remove: jest.fn(),
   };
   const ldapService = {
@@ -33,13 +35,16 @@ describe('UserAdministrationController', () => {
           useValue: ldapService,
         },
         {
-          provide: CertificateRevocationService,
+          provide: DemoCertificateRevocationService,
           useValue: {
             isRevoked: jest.fn().mockResolvedValue(false),
           },
         },
       ],
-    }).compile();
+    })
+      .overrideGuard(AdministratorStationGuard)
+      .useValue({ canActivate: jest.fn().mockReturnValue(true) })
+      .compile();
 
     controller = module.get(UserAdministrationController);
   });
@@ -129,6 +134,27 @@ describe('UserAdministrationController', () => {
     expect(administrationService.updateAccess).toHaveBeenCalledWith(
       'petrov',
       input,
+      { actor, ipAddress: '127.0.0.1' },
+    );
+  });
+
+  it('allows a system administrator to terminate user sessions', async () => {
+    const actor = {
+      username: 'admin1',
+      role: 'user' as const,
+      groups: ['admins'],
+      canManageSystem: true,
+    };
+    ldapService.findIdentity.mockResolvedValue(actor);
+    administrationService.terminateSessions.mockResolvedValue({
+      closedSessions: 2,
+    });
+
+    await expect(
+      controller.terminateSessions('admin1', '127.0.0.1', 'petrov'),
+    ).resolves.toEqual({ closedSessions: 2 });
+    expect(administrationService.terminateSessions).toHaveBeenCalledWith(
+      'petrov',
       { actor, ipAddress: '127.0.0.1' },
     );
   });

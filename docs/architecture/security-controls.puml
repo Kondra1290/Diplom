@@ -9,6 +9,7 @@ rectangle "1. Идентификация" {
   component "OpenLDAP CN -> uid" as Identity
   component "Пауза / окончательный отзыв" as CertState
   component "Рутокен + continuous presence\nдля admin1" as Hardware
+  component "Enrollment Station + PoP\nVault Intermediate CA" as Enrollment
 }
 
 rectangle "2. Авторизация" {
@@ -45,6 +46,8 @@ MTLS --> Identity
 Identity --> CertState
 CertState --> Hardware
 Hardware --> Groups
+Hardware --> Enrollment
+Enrollment --> Groups
 Groups --> Policy
 Context --> Policy
 SoD --> Policy
@@ -73,4 +76,3 @@ note right of KV
   и не записываются в аудит.
 end note
 @enduml
-

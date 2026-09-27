@@ -256,6 +256,23 @@ test_admin_without_grafana_group_is_denied if {
     }
 }
 
+test_system_management_user_cannot_open_assigned_resource if {
+    not allow with input as {
+        "user": {
+            "username": "admin1",
+            "role": "user",
+            "groups": ["admins", "employees", "grafana-users"],
+        },
+        "resource": "grafana",
+        "action": "open_session",
+        "request": {
+            "ip_address": "127.0.0.1",
+            "requested_at": "2026-07-31T09:00:00Z",
+        },
+        "policy": business_hours_policy,
+    }
+}
+
 test_postgres_editor_can_open_postgres_demo_during_allowed_time if {
     allow with input as {
         "user": {"username": "petrov", "role": "user", "groups": ["postgres-demo-editors"]},

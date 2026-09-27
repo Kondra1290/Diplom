@@ -2,7 +2,7 @@
 set -euo pipefail
 
 SCRIPT_DIRECTORY=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-LDAP_IP=${LDAP_IP:-192.168.56.12}
+LDAP_IP=${LDAP_IP:-192.168.56.11}
 
 if [[ ${EUID} -ne 0 ]]; then
   echo 'Run this script with sudo on the LDAP server.' >&2

@@ -6,6 +6,7 @@ import {
   IsIn,
   IsInt,
   IsOptional,
+  IsObject,
   IsString,
   Matches,
   MaxLength,
@@ -42,13 +43,25 @@ export class UpdateResourceDto {
     'http_basic',
     'demo_cookie_proxy',
     'grafana_basic_proxy',
+    'form_cookie_proxy',
     'postgres_broker',
   ])
   connectorType?:
     | 'http_basic'
     | 'demo_cookie_proxy'
     | 'grafana_basic_proxy'
+    | 'form_cookie_proxy'
     | 'postgres_broker';
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  @Matches(/^[a-z0-9][a-z0-9.-]*$/)
+  connectorProfileCode?: string;
+
+  @IsOptional()
+  @IsObject()
+  connectorConfig?: Record<string, unknown>;
 
   @IsOptional()
   @IsString()

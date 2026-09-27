@@ -1,6 +1,8 @@
 param(
   [string]$HostAddress = '192.168.56.11',
-  [int]$Port = 5432,
+  [Alias('Port')]
+  [int]$PamPort = 5432,
+  [int]$ResourcePort = 5433,
   [string]$ServerName = 'postgres.corp.test',
   [string[]]$RequiredExistingEndpoints = @('192.168.56.11:8443')
 )
@@ -13,6 +15,14 @@ $environmentPath = Join-Path $backendRoot '.env'
 
 if (-not (Test-Path -LiteralPath $environmentPath -PathType Leaf)) {
   throw "Backend environment file was not found: $environmentPath"
+}
+
+if ($HostAddress -notmatch '^[A-Za-z0-9.-]+$') {
+  throw 'HostAddress contains unsupported characters.'
+}
+
+if ($PamPort -eq $ResourcePort) {
+  throw 'PamPort and ResourcePort must be different.'
 }
 
 $timestamp = Get-Date -Format 'yyyyMMdd-HHmmss'
@@ -41,12 +51,14 @@ function Set-EnvironmentValue {
 
 $settings = @{
   PGHOST = $HostAddress
-  PGPORT = [string]$Port
+  PGPORT = [string]$PamPort
   PGSSL_MODE = 'verify-full'
   PGSSL_CA_PATH = 'certs/postgres-ca-cert.pem'
   PGSSL_CERT_PATH = 'certs/postgres-client-cert.pem'
   PGSSL_KEY_PATH = 'certs/postgres-client-key.pem'
   PGSSL_SERVER_NAME = $ServerName
+  POSTGRES_RESOURCE_HOST = $HostAddress
+  POSTGRES_RESOURCE_PORT = [string]$ResourcePort
   POSTGRES_RESOURCE_SSL_MODE = 'verify-full'
   POSTGRES_RESOURCE_SSL_CA_PATH = 'certs/postgres-ca-cert.pem'
   POSTGRES_RESOURCE_SSL_CERT_PATH = 'certs/postgres-client-cert.pem'
@@ -79,14 +91,20 @@ if ($allowlistLine) {
     } |
     ForEach-Object { [void]$allowlist.Add($_) }
 }
+$pamDatabaseEndpoint = "${HostAddress}:$PamPort"
+$resourceDatabaseEndpoint = "${HostAddress}:$ResourcePort"
 $RequiredExistingEndpoints | Where-Object { $_ } | ForEach-Object {
   if (-not $allowlist.Contains($_)) {
     [void]$allowlist.Add($_)
   }
 }
-$databaseEndpoint = "${HostAddress}:$Port"
-if (-not $allowlist.Contains($databaseEndpoint)) {
-  [void]$allowlist.Add($databaseEndpoint)
+for ($index = $allowlist.Count - 1; $index -ge 0; $index--) {
+  if ($allowlist[$index].Equals($pamDatabaseEndpoint, [StringComparison]::OrdinalIgnoreCase)) {
+    $allowlist.RemoveAt($index)
+  }
+}
+if (-not $allowlist.Contains($resourceDatabaseEndpoint)) {
+  [void]$allowlist.Add($resourceDatabaseEndpoint)
 }
 Set-EnvironmentValue -Name 'ACCESS_TARGET_ALLOWLIST' -Value (($allowlist | Select-Object -Unique) -join ',')
 
@@ -98,7 +116,11 @@ Set-EnvironmentValue -Name 'ACCESS_TARGET_ALLOWLIST' -Value (($allowlist | Selec
 
 Write-Output "Environment backup created: $backupPath"
 Write-Output "PGHOST=$HostAddress"
+Write-Output "PGPORT=$PamPort"
+Write-Output "POSTGRES_RESOURCE_HOST=$HostAddress"
+Write-Output "POSTGRES_RESOURCE_PORT=$ResourcePort"
 Write-Output 'PGSSL_MODE=verify-full'
 Write-Output 'POSTGRES_RESOURCE_SSL_MODE=verify-full'
-Write-Output "PostgreSQL target allowlisted: $databaseEndpoint"
+Write-Output "PAM database is not a permitted target: $pamDatabaseEndpoint"
+Write-Output "PostgreSQL target allowlisted: $resourceDatabaseEndpoint"
 Write-Output 'Passwords and private key values were not printed or changed.'

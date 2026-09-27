@@ -99,6 +99,7 @@ function configure(token) {
       'token_type=service',
       'token_ttl=5m',
       'token_max_ttl=0',
+      'token_explicit_max_ttl=0',
       'token_period=5m',
       'token_no_default_policy=true',
       'secret_id_ttl=10m',

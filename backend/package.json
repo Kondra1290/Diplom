@@ -51,10 +51,10 @@
     "resource:active": "node ./scripts/set-resource-active.mjs",
     "resource:recover-postgres": "node ./scripts/recover-postgres-resources.mjs",
     "resource:restore-postgres-access": "node ./scripts/restore-postgres-demo-user-access.mjs",
-    "cert:revoke": "node ./scripts/manage-client-certificate.mjs revoke",
-    "cert:suspend": "node ./scripts/manage-client-certificate.mjs suspend",
-    "cert:restore": "node ./scripts/manage-client-certificate.mjs restore",
-    "cert:status": "node ./scripts/manage-client-certificate.mjs status"
+    "demo-cert:revoke": "node ./scripts/manage-client-certificate.mjs revoke",
+    "demo-cert:suspend": "node ./scripts/manage-client-certificate.mjs suspend",
+    "demo-cert:restore": "node ./scripts/manage-client-certificate.mjs restore",
+    "demo-cert:status": "node ./scripts/manage-client-certificate.mjs status"
   },
   "dependencies": {
     "@nestjs/axios": "^4.0.1",

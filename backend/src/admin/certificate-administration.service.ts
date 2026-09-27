@@ -3,7 +3,6 @@ import {
   copyFileSync,
   existsSync,
   mkdtempSync,
-  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -21,13 +20,20 @@ import {
 import { DataSource } from 'typeorm';
 
 import { AuditService } from '../audit/audit.service';
-import { normalizeCertificateSerialNumber } from '../auth/certificate-revocation.service';
-import { RevokedClientCertificate } from '../auth/revoked-client-certificate.entity';
+import { normalizeCertificateSerialNumber } from '../auth/certificate-serial';
+import {
+  DemoCertificateRegistryService,
+  KnownDemoCertificate,
+} from '../auth/demo-certificate-registry.service';
+import { DemoCertificateRevocation } from '../auth/demo-certificate-revocation.entity';
+import { HardwareTokenValidationService } from '../auth/hardware-token-validation.service';
 import { LdapUserIdentity } from '../ldap/ldap.service';
 
-export interface CertificateRevocationSummary {
+export interface DemoCertificateRevocationSummary {
   serialNumber: string;
   commonName: string | null;
+  certificateKind: 'SOFTWARE_DEMO';
+  revocationScope: 'LOCAL_PROJECT_ONLY';
   status: 'ACTIVE' | 'SUSPENDED' | 'REVOKED' | 'EXPIRED' | 'NOT_YET_VALID';
   validFrom: Date;
   validTo: Date;
@@ -44,31 +50,26 @@ export interface IssuedClientCertificate {
   pfx: Buffer;
 }
 
-interface KnownCertificate {
-  serialNumber: string;
-  commonName: string | null;
-  validFrom: Date;
-  validTo: Date;
-}
-
 interface AdministrationContext {
   actor: LdapUserIdentity;
   ipAddress?: string;
 }
 
 @Injectable()
-export class CertificateAdministrationService {
+export class DemoCertificateAdministrationService {
   constructor(
     private readonly dataSource: DataSource,
     private readonly auditService: AuditService,
+    private readonly hardwareTokens: HardwareTokenValidationService,
+    private readonly demoCertificates: DemoCertificateRegistryService,
   ) {}
 
-  async findKnownCertificates(): Promise<CertificateRevocationSummary[]> {
-    const certificates = this.readKnownCertificates().filter((certificate) =>
-      this.isUserCertificate(certificate),
-    );
+  async findKnownDemoCertificates(): Promise<
+    DemoCertificateRevocationSummary[]
+  > {
+    const certificates = await this.readKnownDemoCertificates();
     const records = await this.dataSource
-      .getRepository(RevokedClientCertificate)
+      .getRepository(DemoCertificateRevocation)
       .find();
     const recordsBySerialNumber = new Map(
       records.map((record) => [record.serialNumber, record]),
@@ -88,31 +89,45 @@ export class CertificateAdministrationService {
       );
   }
 
-  private isUserCertificate(certificate: KnownCertificate): boolean {
-    const commonName = certificate.commonName?.toLowerCase() ?? '';
+  private async readKnownDemoCertificates(): Promise<KnownDemoCertificate[]> {
+    const hardwareSerials = new Set(
+      (await this.hardwareTokens.listRegisteredCertificateSerials()).map(
+        normalizeCertificateSerialNumber,
+      ),
+    );
 
-    return (
-      !commonName.startsWith('password-manager-backend-') &&
-      !commonName.startsWith('pam-enrollment-station-')
+    return this.demoCertificates
+      .listKnownCertificates()
+      .filter((certificate) => !hardwareSerials.has(certificate.serialNumber));
+  }
+
+  private async findKnownDemoCertificate(
+    serialNumber: string,
+  ): Promise<KnownDemoCertificate | undefined> {
+    const normalized = normalizeCertificateSerialNumber(serialNumber);
+    return (await this.readKnownDemoCertificates()).find(
+      (candidate) => candidate.serialNumber === normalized,
     );
   }
 
   async revoke(
     serialNumber: string,
     context: AdministrationContext,
-  ): Promise<CertificateRevocationSummary> {
+  ): Promise<DemoCertificateRevocationSummary> {
     const normalizedSerialNumber =
       normalizeCertificateSerialNumber(serialNumber);
-    const certificate = this.readKnownCertificates().find(
-      (candidate) => candidate.serialNumber === normalizedSerialNumber,
+    const certificate = await this.findKnownDemoCertificate(
+      normalizedSerialNumber,
     );
 
     if (!certificate) {
-      throw new NotFoundException('Клиентский сертификат не найден');
+      throw new NotFoundException(
+        'Демонстрационный программный сертификат не найден',
+      );
     }
 
     return this.dataSource.transaction(async (entityManager) => {
-      const repository = entityManager.getRepository(RevokedClientCertificate);
+      const repository = entityManager.getRepository(DemoCertificateRevocation);
       const existing = await repository.findOneBy({
         serialNumber: certificate.serialNumber,
       });
@@ -160,19 +175,21 @@ export class CertificateAdministrationService {
   async suspend(
     serialNumber: string,
     context: AdministrationContext,
-  ): Promise<CertificateRevocationSummary> {
+  ): Promise<DemoCertificateRevocationSummary> {
     const normalizedSerialNumber =
       normalizeCertificateSerialNumber(serialNumber);
-    const certificate = this.readKnownCertificates().find(
-      (candidate) => candidate.serialNumber === normalizedSerialNumber,
+    const certificate = await this.findKnownDemoCertificate(
+      normalizedSerialNumber,
     );
 
     if (!certificate) {
-      throw new NotFoundException('Клиентский сертификат не найден');
+      throw new NotFoundException(
+        'Демонстрационный программный сертификат не найден',
+      );
     }
 
     return this.dataSource.transaction(async (entityManager) => {
-      const repository = entityManager.getRepository(RevokedClientCertificate);
+      const repository = entityManager.getRepository(DemoCertificateRevocation);
       const existing = await repository.findOneBy({
         serialNumber: certificate.serialNumber,
       });
@@ -224,12 +241,21 @@ export class CertificateAdministrationService {
   async restore(
     serialNumber: string,
     context: AdministrationContext,
-  ): Promise<CertificateRevocationSummary> {
+  ): Promise<DemoCertificateRevocationSummary> {
     const normalizedSerialNumber =
       normalizeCertificateSerialNumber(serialNumber);
+    const certificate = await this.findKnownDemoCertificate(
+      normalizedSerialNumber,
+    );
+
+    if (!certificate) {
+      throw new NotFoundException(
+        'Демонстрационный программный сертификат не найден',
+      );
+    }
 
     return this.dataSource.transaction(async (entityManager) => {
-      const repository = entityManager.getRepository(RevokedClientCertificate);
+      const repository = entityManager.getRepository(DemoCertificateRevocation);
       const record = await repository.findOneBy({
         serialNumber: normalizedSerialNumber,
       });
@@ -248,14 +274,6 @@ export class CertificateAdministrationService {
 
       if (record.lifecycleStatus !== 'SUSPENDED' || !record.active) {
         throw new ConflictException('Сертификат не приостановлен');
-      }
-
-      const certificate = this.readKnownCertificates().find(
-        (candidate) => candidate.serialNumber === normalizedSerialNumber,
-      );
-
-      if (!certificate) {
-        throw new NotFoundException('Клиентский сертификат не найден');
       }
 
       record.active = false;
@@ -292,6 +310,13 @@ export class CertificateAdministrationService {
     context: AdministrationContext,
   ): Promise<IssuedClientCertificate> {
     const commonName = username.trim().toLowerCase();
+
+    if (await this.hardwareTokens.hasBoundTokenForOwner(commonName)) {
+      throw new ConflictException(
+        'Для пользователя зарегистрирован аппаратный токен; выпуск демонстрационного программного сертификата запрещён',
+      );
+    }
+
     const certificateDirectory = resolve(process.cwd(), 'certs');
     const caCertificatePath = resolve(certificateDirectory, 'ca-cert.pem');
     const caKeyPath = resolve(certificateDirectory, 'ca-key.pem');
@@ -437,58 +462,10 @@ export class CertificateAdministrationService {
     }
   }
 
-  private readKnownCertificates(): KnownCertificate[] {
-    const certificateDirectory = resolve(process.cwd(), 'certs');
-
-    try {
-      return readdirSync(certificateDirectory, { withFileTypes: true })
-        .filter(
-          (entry) =>
-            entry.isFile() &&
-            entry.name.endsWith('-cert.pem') &&
-            entry.name !== 'resource-gateway-client-cert.pem',
-        )
-        .map((entry) => {
-          const certificate = new X509Certificate(
-            readFileSync(resolve(certificateDirectory, entry.name)),
-          );
-
-          if (!certificate.keyUsage?.includes('1.3.6.1.5.5.7.3.2')) {
-            return undefined;
-          }
-
-          const serialNumber = normalizeCertificateSerialNumber(
-            certificate.serialNumber,
-          );
-          const commonName =
-            certificate.subject
-              .split(/\r?\n/)
-              .find((part) => part.startsWith('CN='))
-              ?.slice(3)
-              .trim() ?? null;
-
-          return {
-            serialNumber,
-            commonName,
-            validFrom: new Date(certificate.validFrom),
-            validTo: new Date(certificate.validTo),
-          } satisfies KnownCertificate;
-        })
-        .filter(
-          (certificate): certificate is KnownCertificate =>
-            certificate !== undefined,
-        );
-    } catch {
-      throw new ServiceUnavailableException(
-        'Не удалось получить реестр клиентских сертификатов',
-      );
-    }
-  }
-
   private toSummary(
-    certificate: KnownCertificate,
-    record?: RevokedClientCertificate,
-  ): CertificateRevocationSummary {
+    certificate: KnownDemoCertificate,
+    record?: DemoCertificateRevocation,
+  ): DemoCertificateRevocationSummary {
     const now = new Date();
     const status = record?.active
       ? record.lifecycleStatus === 'SUSPENDED'
@@ -503,6 +480,8 @@ export class CertificateAdministrationService {
     return {
       serialNumber: certificate.serialNumber,
       commonName: certificate.commonName,
+      certificateKind: 'SOFTWARE_DEMO',
+      revocationScope: 'LOCAL_PROJECT_ONLY',
       status,
       validFrom: certificate.validFrom,
       validTo: certificate.validTo,

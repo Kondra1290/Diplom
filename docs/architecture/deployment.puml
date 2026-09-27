@@ -4,52 +4,80 @@ left to right direction
 skinparam componentStyle rectangle
 skinparam shadowing false
 
-node "Рабочая станция Windows" as Workstation {
+node "Windows-хост PAM и рабочее место admin1" as Workstation {
   component "Браузер" as Browser
-  artifact "Клиентские сертификаты" as ClientCerts
-  device "Рутокен Lite\nadmin1" as Token
+  component "Клиентские сертификаты" as ClientCertificateStore
+  component "Рутокен Lite\nadmin1" as Token
+  component "Локальная тестовая\nEnrollment Station / Agent" as Enrollment
   component "Frontend\nHTTPS :5173" as Frontend
   component "Backend\nmTLS 1.2 :3000" as Backend
   component "OPA\nHTTPS/mTLS :8181" as OPA
-  component "Vault\nHTTPS TLS 1.3 :8300" as Vault
 }
 
-node "Ubuntu Server\n192.168.56.12" as DirectoryVM {
+node "Удалённая Enrollment Station" as RemoteStation {
+  component "Enrollment Agent" as RemoteAgent
+  component "CSP / KSP / PKCS#11" as RemoteProvider
+  component "Аппаратный токен" as RemoteToken
+}
+
+node "Ubuntu resource server\n192.168.56.11" as ResourceVM {
   database "OpenLDAP\nLDAPS :636" as LDAP
-}
-
-node "Ubuntu Desktop\n192.168.56.11" as ResourceVM {
   component "Nginx gateway\nmTLS :8443" as Gateway
   component "Grafana\nloopback :3000" as Grafana
   component "Демо-ресурс\nloopback :8080" as Demo
-  database "PostgreSQL TLS :5432\npassword_manager\nprotected_resource_demo" as PostgreSQL
+  database "PostgreSQL PAM TLS :5432\n16/main\npassword_manager" as PamPostgreSQL
+  database "PostgreSQL target TLS :5433\n16/target\nprotected_resource_demo" as TargetPostgreSQL
+}
+
+node "Ubuntu Server\n192.168.56.13" as VaultVM {
+  component "Vault HTTPS :8300\nKV v2 / AppRole / PKI / Transit" as Vault
+  database "Vault encrypted storage\nfile + syslog audit" as VaultStorage
 }
 
 node "Независимый аудиторский узел\nопционально" as AuditVM {
   database "Append-only checkpoint receiver\nmTLS :9443" as Receiver
 }
 
-ClientCerts -- Browser
+ClientCertificateStore -- Browser
 Token -- Browser : CSP/KSP подпись
+Enrollment -- Token : CSP/KSP/PKCS#11
 Browser --> Frontend : HTTPS
 Browser --> Backend : mTLS
 Backend --> LDAP : LDAPS\nпроверка CA и имени
 Backend --> OPA : HTTPS/mTLS
 Backend --> Vault : HTTPS + AppRole
-Backend --> PostgreSQL : TLS verify-full\n+ клиентский сертификат
+Enrollment --> Backend : mTLS станции\nCSR + proof-of-possession
+RemoteAgent --> Backend : первичная регистрация\nHTTPS bootstrap :3443
+RemoteAgent --> Backend : после активации\nmTLS станции :3000
+RemoteAgent --> RemoteProvider
+RemoteProvider --> RemoteToken : ключ и подпись
+Backend --> Vault : PKI issue / Transit sign
+Vault -- VaultStorage
+Backend --> PamPostgreSQL : TLS verify-full\nсостояние и аудит
+Backend --> TargetPostgreSQL : TLS verify-full\nброкерская сессия
 Backend --> Gateway : HTTPS/mTLS
 Gateway --> Grafana : loopback HTTP
 Gateway --> Demo : loopback HTTP
 Backend ..> Receiver : HTTPS/mTLS\nподписанный checkpoint
 
-note right of PostgreSQL
-  password_manager — состояние PAM и аудит.
-  protected_resource_demo — целевой ресурс.
+note right of PamPostgreSQL
+  Endpoint PAM-БД запрещён
+  в allowlist целевых ресурсов.
+end note
+
+note right of TargetPostgreSQL
+  Отдельный процесс, порт
+  и каталог данных.
 end note
 
 note bottom of Gateway
   Grafana и демо-ресурс не публикуются
   как доверенный прямой путь для backend.
 end note
-@enduml
 
+note bottom of RemoteStation
+  При bootstrap передаются одноразовый код,
+  CSR и proof-of-possession. После выпуска
+  сертификата станция использует mTLS.
+end note
+@enduml

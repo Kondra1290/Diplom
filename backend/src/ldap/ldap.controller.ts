@@ -9,6 +9,7 @@ import type { Response } from 'express';
 import { resolve } from 'node:path';
 
 import { ClientCertificateGuard } from '../auth/client-certificate.guard';
+import { AdministratorStationGuard } from '../auth/administrator-station.guard';
 import { ClientIdentity } from '../auth/client-identity.decorator';
 import { LdapService } from './ldap.service';
 
@@ -30,7 +31,7 @@ export class LdapController {
   }
 
   @Get('admin-login')
-  @UseGuards(ClientCertificateGuard)
+  @UseGuards(ClientCertificateGuard, AdministratorStationGuard)
   async completeAdministratorLogin(
     @ClientIdentity() clientIdentity: string,
     @Res() response: Response,
@@ -61,7 +62,7 @@ export class LdapController {
   }
 
   @Get('admin-console')
-  @UseGuards(ClientCertificateGuard)
+  @UseGuards(ClientCertificateGuard, AdministratorStationGuard)
   async renderAdministratorConsole(
     @ClientIdentity() clientIdentity: string,
     @Res() response: Response,
@@ -71,7 +72,7 @@ export class LdapController {
   }
 
   @Get('admin-presence')
-  @UseGuards(ClientCertificateGuard)
+  @UseGuards(ClientCertificateGuard, AdministratorStationGuard)
   async verifyAdministratorPresence(
     @ClientIdentity() clientIdentity: string,
   ): Promise<{ present: true }> {

@@ -1,9 +1,10 @@
 import { ForbiddenException } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 
-import { CertificateRevocationService } from '../auth/certificate-revocation.service';
+import { DemoCertificateRevocationService } from '../auth/demo-certificate-revocation.service';
 import { LdapService } from '../ldap/ldap.service';
 import { ResourceAdministrationController } from './resource-administration.controller';
+import { AdministratorStationGuard } from '../auth/administrator-station.guard';
 import { ResourceAdministrationService } from './resource-administration.service';
 import { CredentialRotationService } from './credential-rotation.service';
 
@@ -43,13 +44,16 @@ describe('ResourceAdministrationController', () => {
           useValue: ldapService,
         },
         {
-          provide: CertificateRevocationService,
+          provide: DemoCertificateRevocationService,
           useValue: {
             isRevoked: jest.fn().mockResolvedValue(false),
           },
         },
       ],
-    }).compile();
+    })
+      .overrideGuard(AdministratorStationGuard)
+      .useValue({ canActivate: jest.fn().mockReturnValue(true) })
+      .compile();
 
     controller = module.get(ResourceAdministrationController);
   });

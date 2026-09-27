@@ -152,6 +152,10 @@ function verifyRole(
     `${roleName}: periodic token has an unexpected maximum TTL`,
   );
   requireCondition(
+    Number(role.token_explicit_max_ttl ?? 0) === 0,
+    `${roleName}: periodic token has an unexpected explicit maximum TTL`,
+  );
+  requireCondition(
     Number(role.secret_id_num_uses) > 0 &&
       Number(role.secret_id_num_uses) <= maximumSecretIdUses,
     `${roleName}: SecretID usage limit is missing or too high`,
@@ -177,6 +181,10 @@ function verifyRole(
     role: roleName,
     tokenType: role.token_type,
     tokenTtlSeconds: Number(role.token_ttl),
+    tokenPeriodSeconds: Number(role.token_period),
+    tokenExplicitMaximumTtlSeconds: Number(
+      role.token_explicit_max_ttl ?? 0,
+    ),
     secretIdMaximumUses: Number(role.secret_id_num_uses),
     secretIdTtlSeconds: Number(role.secret_id_ttl),
     activeSecretIds: accessors.length,

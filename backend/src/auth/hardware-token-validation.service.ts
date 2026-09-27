@@ -1,10 +1,10 @@
 import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, Repository } from 'typeorm';
+import { DataSource, In, Repository } from 'typeorm';
 import { randomUUID } from 'node:crypto';
 
 import { AuditService } from '../audit/audit.service';
-import { normalizeCertificateSerialNumber } from './certificate-revocation.service';
+import { normalizeCertificateSerialNumber } from './certificate-serial';
 import { HardwareToken } from './hardware-token.entity';
 
 @Injectable()
@@ -16,6 +16,30 @@ export class HardwareTokenValidationService {
     private readonly auditService: AuditService,
   ) {}
 
+  async listRegisteredCertificateSerials(): Promise<string[]> {
+    const tokens = await this.repository.find({
+      select: { certificateSerial: true },
+    });
+    return tokens.map((token) => token.certificateSerial);
+  }
+
+  async isRegisteredCertificate(serialNumber: string): Promise<boolean> {
+    return this.repository.exists({
+      where: {
+        certificateSerial: normalizeCertificateSerialNumber(serialNumber),
+      },
+    });
+  }
+
+  async hasBoundTokenForOwner(identity: string): Promise<boolean> {
+    return this.repository.exists({
+      where: {
+        ownerUsername: identity.trim().toLowerCase(),
+        status: In(['FIRST_USE_PENDING', 'ACTIVE', 'SUSPENDED']),
+      },
+    });
+  }
+
   async validateAndActivateFirstUse(
     identity: string,
     serialNumber: string,
@@ -26,8 +50,8 @@ export class HardwareTokenValidationService {
       certificateSerial: normalized,
     });
 
-    // Software certificates remain available for the explicit diploma/demo
-    // mode. Hardware-only enforcement is configured separately per user.
+    // An absent registration classifies the certificate as software/demo.
+    // Its local revocation state is evaluated separately by the mTLS guard.
     if (!token) return false;
 
     if (token.ownerUsername !== identity) {

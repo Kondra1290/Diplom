@@ -61,7 +61,7 @@ await database.connect();
 try {
   const existing = await database.query(
     `SELECT active, lifecycle_status
-       FROM revoked_client_certificates
+       FROM demo_client_certificate_revocations
       WHERE serial_number = $1`,
     [serialNumber],
   );
@@ -73,7 +73,7 @@ try {
   }
 
   await database.query(
-    `INSERT INTO revoked_client_certificates (
+    `INSERT INTO demo_client_certificate_revocations (
        serial_number,
        common_name,
        reason,
@@ -102,7 +102,7 @@ try {
   }
 
   await database.query(
-    `UPDATE revoked_client_certificates
+    `UPDATE demo_client_certificate_revocations
         SET active = false,
             lifecycle_status = 'RESTORED',
             restored_at = now()
@@ -135,7 +135,7 @@ try {
   );
 } finally {
   await database.query(
-    `UPDATE revoked_client_certificates
+    `UPDATE demo_client_certificate_revocations
         SET active = false,
             lifecycle_status = 'RESTORED',
             restored_at = COALESCE(restored_at, now())

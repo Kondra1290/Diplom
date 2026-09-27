@@ -276,7 +276,7 @@ try {
     'audit_severity_levels',
     'audit_actions',
     'audit_object_types',
-    'revoked_client_certificates',
+    'demo_client_certificate_revocations',
     'credential_references',
     'credential_rotation_jobs',
     'user_resource_access_policies',

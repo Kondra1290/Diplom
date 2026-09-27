@@ -8,16 +8,22 @@ skinparam defaultFontName Arial
 actor "Системный администратор admin1" as Admin
 actor "Согласующий approver1" as Approver
 actor "Сотрудник" as User
+actor "Оператор станции" as Operator
 
-node "Рабочее место admin1 и Enrollment Station" as Workstation {
+node "Рабочее место admin1" as AdminWorkstation {
   component "Консоль управления\nв браузере" as AdminUI
+  component "Рутокен admin1" as AdminToken
+}
+
+node "Локальная или удалённая Enrollment Station" as Station {
   component "Enrollment Agent" as Agent
-  component "Адаптер провайдера\nCSP / KSP / PKCS#11" as Adapter
-  device "USB-токен\nзакрытый ключ" as Token
+  component "Адаптер провайдера\nCSP / KSP / PKCS#11" as ProviderAdapter
+  component "USB-токен\nзакрытый ключ" as Token
 }
 
 cloud "Lightweight PAM" as PAM {
   component "Backend\nEnrollment API и mTLS" as Backend
+  component "Bootstrap endpoint\nHTTPS :3443" as Bootstrap
   database "PostgreSQL\nреестр и аудит" as DB
   component "OpenLDAP\nпользователи и группы" as LDAP
   component "OPA\nполитики" as OPA
@@ -26,15 +32,20 @@ cloud "Lightweight PAM" as PAM {
 component "Центр сертификации\nVault Intermediate CA" as CA
 
 Admin --> AdminUI : создаёт заявку
+AdminToken -- AdminUI : аппаратная mTLS-подпись
 AdminUI --> Backend : mTLS + запрос enrollment
 Approver --> Backend : mTLS + одобрить/отклонить
 Backend --> LDAP : проверка пользователя и роли
 Backend --> OPA : проверка полномочий
 Backend --> DB : заявка и аудит
+AdminUI --> Backend : получить одноразовый\nbootstrap-код станции
+Operator --> Agent : запустить первичную регистрацию
+Agent --> Bootstrap : код + CSR станции\n+ proof-of-possession
+Bootstrap --> Backend : активировать согласованную станцию
 AdminUI --> Backend : назначить станцию\nи начать регистрацию
 Agent --> Backend : mTLS станции, CSR,\nподпись challenge
-Agent --> Adapter : стандартный интерфейс
-Adapter --> Token : создание ключа, подпись
+Agent --> ProviderAdapter : стандартный интерфейс
+ProviderAdapter --> Token : создание ключа, подпись
 Backend --> CA : подписать CSR
 CA --> Backend : публичный сертификат
 Backend --> Agent : сертификат и challenge
@@ -53,8 +64,10 @@ note bottom of DB
 end note
 
 note bottom of Agent
-  Ручного одноразового кода нет.
-  Backend выдаёт станции внутреннее
+  Bootstrap-код используется только один раз
+  при добавлении самой станции. Для выпуска
+  пользовательского токена ручного кода нет:
+  backend выдаёт активной станции внутреннее
   разрешение на 10 минут.
 end note
 @enduml

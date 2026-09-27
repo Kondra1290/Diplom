@@ -71,7 +71,7 @@ const administratorSerialNumber = new X509Certificate(certificates.admin1.cert)
 let petrovWasSuspended = false;
 
 try {
-  const userList = await request('petrov', '/admin/client-certificates');
+  const userList = await request('petrov', '/admin/demo-client-certificates');
   assert(
     userList.status === 403,
     `Ordinary user received HTTP ${userList.status} instead of 403`,
@@ -79,7 +79,7 @@ try {
 
   const selfRevoke = await request(
     'admin1',
-    '/admin/client-certificates/revoke',
+    '/admin/demo-client-certificates/revoke',
     'POST',
     {
       serialNumber: administratorSerialNumber,
@@ -92,7 +92,7 @@ try {
 
   const suspend = await request(
     'admin1',
-    '/admin/client-certificates/suspend',
+    '/admin/demo-client-certificates/suspend',
     'POST',
     {
       serialNumber: petrovSerialNumber,
@@ -110,7 +110,7 @@ try {
 
   const restore = await request(
     'admin1',
-    '/admin/client-certificates/restore',
+    '/admin/demo-client-certificates/restore',
     'POST',
     {
       serialNumber: suspend.data.serialNumber,
@@ -163,7 +163,7 @@ try {
   if (petrovWasSuspended) {
     const revocations = await request(
       'admin1',
-      '/admin/client-certificates',
+      '/admin/demo-client-certificates',
     ).catch(() => null);
     const petrov = revocations?.data?.find(
       (record) =>
@@ -171,7 +171,7 @@ try {
     );
 
     if (petrov) {
-      await request('admin1', '/admin/client-certificates/restore', 'POST', {
+      await request('admin1', '/admin/demo-client-certificates/restore', 'POST', {
         serialNumber: petrov.serialNumber,
       }).catch(() => undefined);
     }

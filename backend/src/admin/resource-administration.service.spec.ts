@@ -11,6 +11,7 @@ import { CredentialReference } from '../resources/credential-reference.entity';
 import { ManagedAccountDependency } from '../resources/managed-account-dependency.entity';
 import { ResourceAdministrationService } from './resource-administration.service';
 import { CredentialRotationJob } from './credential-rotation.entity';
+import { ConnectorProfileRegistryService } from '../access/connector-profile-registry.service';
 
 describe('ResourceAdministrationService', () => {
   const credentialReferenceId = '11111111-1111-4111-8111-111111111111';
@@ -105,6 +106,7 @@ describe('ResourceAdministrationService', () => {
     const module = await Test.createTestingModule({
       providers: [
         ResourceAdministrationService,
+        ConnectorProfileRegistryService,
         {
           provide: DataSource,
           useValue: dataSource,
@@ -128,9 +130,14 @@ describe('ResourceAdministrationService', () => {
         {
           provide: ConfigService,
           useValue: {
-            get: jest
-              .fn()
-              .mockReturnValue('192.168.56.11:8443,192.168.56.11:5432'),
+            get: jest.fn((name: string) => {
+              if (name === 'ACCESS_TARGET_ALLOWLIST') {
+                return '192.168.56.11:8443,192.168.56.11:5432,192.168.56.11:5433';
+              }
+              if (name === 'PGHOST') return '192.168.56.11';
+              if (name === 'PGPORT') return '5432';
+              return undefined;
+            }),
           },
         },
       ],
@@ -239,6 +246,48 @@ describe('ResourceAdministrationService', () => {
     });
   });
 
+  it('rejects JIT for a privileged PostgreSQL credential', async () => {
+    const postgresReference = {
+      id: credentialReferenceId,
+      label: 'PostgreSQL superuser',
+      vaultMount: 'secret',
+      vaultPath: 'postgres-superuser-test',
+      connectorType: 'postgres_broker',
+      targetUrl: 'postgresql://192.168.56.11:5433/protected_resource_demo',
+      active: true,
+      accountType: 'EMERGENCY',
+    };
+    repository.findOneBy.mockResolvedValue(null);
+    credentialRepository.findOneBy.mockResolvedValue(postgresReference);
+    credentialRepository.find.mockResolvedValue([postgresReference]);
+
+    await expect(
+      service.create(
+        {
+          code: 'postgres-superuser-test',
+          name: 'PostgreSQL superuser',
+          credentialReferenceId,
+          connectorType: 'postgres_broker',
+          connectorProfileCode: 'postgres-v1',
+          targetUrl: 'postgresql://192.168.56.11:5433/protected_resource_demo',
+          dynamicAccounts: true,
+        },
+        {
+          actor: {
+            username: 'admin1',
+            displayName: 'Admin User',
+            role: 'user',
+            groups: ['admins'],
+            canManageSystem: true,
+          },
+        },
+      ),
+    ).rejects.toThrow(
+      'JIT нельзя включать для критического ресурса с привилегированной учётной записью',
+    );
+    expect(repository.save).not.toHaveBeenCalled();
+  });
+
   it('lists only opaque credential identifiers and labels', async () => {
     credentialRepository.find.mockResolvedValue([
       {
@@ -288,13 +337,23 @@ describe('ResourceAdministrationService', () => {
   it('accepts an allowlisted remote credential-free PostgreSQL target', async () => {
     await expect(
       service.analyzeTarget(
-        'postgresql://192.168.56.11:5432/protected_resource_demo/',
+        'postgresql://192.168.56.11:5433/protected_resource_demo/',
       ),
     ).resolves.toMatchObject({
       connectorType: 'postgres_broker',
       suggestedConnectorType: 'postgres_broker',
       credentialReferences: [],
     });
+  });
+
+  it('rejects the PAM database endpoint even if it is accidentally allowlisted', async () => {
+    await expect(
+      service.analyzeTarget(
+        'postgresql://192.168.56.11:5432/protected_resource_demo/',
+      ),
+    ).rejects.toThrow(
+      'PostgreSQL broker target must be the credential-free demonstration database from ACCESS_TARGET_ALLOWLIST',
+    );
   });
 
   it('rejects a remote PostgreSQL target absent from the allowlist', async () => {
@@ -352,6 +411,77 @@ describe('ResourceAdministrationService', () => {
     ).rejects.toBeInstanceOf(ConflictException);
     expect(repository.save).not.toHaveBeenCalled();
     expect(auditService.record).not.toHaveBeenCalled();
+  });
+
+  it('preserves an approved disabled policy while editing a protected admin resource', async () => {
+    repository.findOneBy.mockResolvedValue({
+      code: 'grafana-admin-test',
+      name: 'Grafana admin',
+      description: null,
+      vaultMount: 'secret',
+      vaultPath: 'grafana-admin-test',
+      credentialReferenceId,
+      allowedAction: 'open_session',
+      connectorType: 'grafana_basic_proxy',
+      connectorProfileCode: 'grafana-v1',
+      connectorConfig: {},
+      targetUrl: 'https://192.168.56.11:8443/grafana/',
+      sessionTtlSeconds: 300,
+      approvalRequired: false,
+      criticalResource: true,
+      approvalPolicyLocked: true,
+      approvalTtlSeconds: 900,
+      dynamicAccounts: false,
+      active: true,
+      accessAllowedCidrs: ['0.0.0.0/0', '::/0'],
+      accessTimezone: 'Europe/Moscow',
+      accessStartHour: 0,
+      accessEndHour: 24,
+      accessAllowedWeekdays: [
+        'Monday',
+        'Tuesday',
+        'Wednesday',
+        'Thursday',
+        'Friday',
+        'Saturday',
+        'Sunday',
+      ],
+      createdAt: new Date('2026-08-01T12:00:00Z'),
+      updatedAt: new Date('2026-08-01T12:00:00Z'),
+    });
+    credentialRepository.findOneBy.mockResolvedValue({
+      id: credentialReferenceId,
+      label: 'Grafana administrator',
+      vaultMount: 'secret',
+      vaultPath: 'grafana-admin-test',
+      connectorType: 'grafana_basic_proxy',
+      targetUrl: 'https://192.168.56.11:8443/grafana/',
+      active: true,
+      accountType: 'INTERACTIVE_ADMIN',
+    });
+    repository.save.mockImplementation((value: Record<string, unknown>) =>
+      Promise.resolve(value),
+    );
+
+    await expect(
+      service.update(
+        'grafana-admin-test',
+        { name: 'Grafana admin updated', approvalRequired: false },
+        {
+          actor: {
+            username: 'admin1',
+            displayName: 'Admin User',
+            role: 'user',
+            groups: ['admins'],
+            canManageSystem: true,
+          },
+        },
+      ),
+    ).resolves.toMatchObject({
+      name: 'Grafana admin updated',
+      approvalRequired: false,
+      approvalPolicyLocked: true,
+    });
   });
 
   it('closes every active session when a resource is disabled', async () => {

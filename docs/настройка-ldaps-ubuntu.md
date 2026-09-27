@@ -1,7 +1,7 @@
 # Настройка LDAPS на Ubuntu VM
 
 Цель: backend подключается к OpenLDAP только через
-`ldaps://ldap.corp.test:636` (`192.168.56.12`), проверяет сертификат сервера и получает
+`ldaps://ldap.corp.test:636` (`192.168.56.11`), проверяет сертификат сервера и получает
 пользователя по `uid` из CN клиентского сертификата.
 
 ## 1. Проверка Ubuntu VM
@@ -15,7 +15,7 @@ sudo systemctl status slapd --no-pager
 sudo ss -lntp | grep -E ':(389|636)\b' || true
 ```
 
-У интерфейса Ubuntu Server должен быть адрес `192.168.56.12/24`.
+У интерфейса Ubuntu resource server должен быть адрес `192.168.56.11/24`.
 
 Установите необходимые утилиты:
 
@@ -64,7 +64,7 @@ sudo bash /root/configure-ldaps.sh
 Скрипт:
 
 1. создаст локальный LDAP CA;
-2. выпустит серверный сертификат для `ldap.corp.test` и `192.168.56.12`;
+2. выпустит серверный сертификат для `ldap.corp.test` и `192.168.56.11`;
 3. сохранит ключи в `/etc/ldap/tls`;
 4. установит владельца `openldap`;
 5. добавит TLS-пути в `cn=config`;
@@ -99,7 +99,7 @@ sudo ufw allow from 192.168.56.0/24 to any port 636 proto tcp
 sudo install -d -m 0755 /tmp/ldap-ca-export
 sudo install -m 0644 /etc/ldap/tls/ca.crt /tmp/ldap-ca-export/ca.crt
 cd /tmp/ldap-ca-export
-python3 -m http.server 8001 --bind 192.168.56.12
+python3 -m http.server 8001 --bind 192.168.56.11
 ```
 
 На Windows в новом PowerShell:
@@ -107,7 +107,7 @@ python3 -m http.server 8001 --bind 192.168.56.12
 ```powershell
 $caDownload = Join-Path $env:TEMP 'ldap-ca-cert.pem'
 Invoke-WebRequest `
-  -Uri http://192.168.56.12:8001/ca.crt `
+  -Uri http://192.168.56.11:8001/ca.crt `
   -OutFile $caDownload
 
 Set-Location C:\Users\X\Diplom
@@ -145,7 +145,7 @@ npm.cmd run start:dev
 Проверьте порт:
 
 ```powershell
-Test-NetConnection 192.168.56.12 -Port 636
+Test-NetConnection 192.168.56.11 -Port 636
 ```
 
 После запроса через frontend в PostgreSQL должны появиться события:

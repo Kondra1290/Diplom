@@ -7,13 +7,14 @@ import {
 } from '@nestjs/common';
 
 import { ClientCertificateGuard } from '../auth/client-certificate.guard';
+import { AdministratorStationGuard } from '../auth/administrator-station.guard';
 import { ClientIdentity } from '../auth/client-identity.decorator';
 import { LdapService, LdapUserIdentity } from '../ldap/ldap.service';
 import type { AccessApprovalStatus } from './access-approval.entity';
 import { AccessApprovalService } from './access-approval.service';
 
 @Controller('admin/access-approvals')
-@UseGuards(ClientCertificateGuard)
+@UseGuards(ClientCertificateGuard, AdministratorStationGuard)
 export class AccessApprovalAdminController {
   constructor(
     private readonly approvals: AccessApprovalService,
