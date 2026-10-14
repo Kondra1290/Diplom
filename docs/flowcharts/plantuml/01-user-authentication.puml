@@ -1,0 +1,110 @@
+@startuml
+title Аутентификация пользователя по клиентскому сертификату
+top to bottom direction
+skinparam linetype ortho
+skinparam shadowing false
+skinparam backgroundColor white
+skinparam defaultFontName Arial
+skinparam defaultFontSize 12
+skinparam ArrowColor black
+skinparam ArrowThickness 1.2
+skinparam activityBackgroundColor white
+skinparam activityBorderColor black
+skinparam activityDiamondBackgroundColor white
+skinparam activityDiamondBorderColor black
+skinparam activityStartColor black
+skinparam activityEndColor black
+skinparam conditionStyle diamond
+skinparam ConditionEndStyle hline
+skinparam nodesep 35
+skinparam ranksep 45
+
+label node_start
+:**Начало
+Открытие защищённого интерфейса**; <<task>>
+goto node_certificate
+
+label node_certificate
+:Браузер предъявляет
+клиентский сертификат; <<input>>
+goto node_validate
+
+label node_validate
+:Проверить, что сертификат выдан доверенным центром,
+не просрочен и разрешён для входа в PAM;
+goto node_cert_ok
+
+label node_cert_ok
+if (Сертификат
+действителен?) then (Да)
+  goto node_registry
+else (Нет)
+  goto node_deny
+endif
+
+label node_registry
+:Проверить состояние и привязку сертификата
+в реестре токенов и сертификатов;
+goto node_registry_ok
+
+label node_registry_ok
+if (Сертификат активен
+и привязан?) then (Да)
+  goto node_ldap
+else (Нет)
+  goto node_deny
+endif
+
+label node_ldap
+:Найти пользователя в OpenLDAP
+по идентификатору сертификата;
+goto node_ldap_ok
+
+label node_ldap_ok
+if (Запись пользователя
+найдена?) then (Да)
+  goto node_attrs
+else (Нет)
+  goto node_deny
+endif
+
+label node_attrs
+:Получить группы и атрибуты
+пользователя; <<input>>
+goto node_role
+
+label node_role
+:Проверить право доступа
+к выбранному интерфейсу;
+goto node_role_ok
+
+label node_role_ok
+if (Право подтверждено?) then (Да)
+  goto node_allow
+else (Нет)
+  goto node_deny
+endif
+
+label node_allow
+:Открыть интерфейс
+с актуальной ролью; <<input>>
+goto node_stop_ok
+
+label node_deny
+:Зафиксировать отказ
+в журнале аудита;
+goto node_stop_deny
+
+label node_stop_ok
+:Доступ разрешён;
+goto node_stop
+
+label node_stop_deny
+:Доступ запрещён;
+goto node_stop
+
+label node_stop
+:**Конец**; <<task>>
+stop
+
+@enduml

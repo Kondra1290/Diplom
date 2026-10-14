@@ -7,8 +7,7 @@ import { NestFactory } from '@nestjs/core';
 import { NestExpressApplication } from '@nestjs/platform-express';
 
 import { AppModule } from './app.module';
-import { startEnrollmentStationBootstrapServer } from './admin/enrollment-station-bootstrap.server';
-import { EnrollmentStationOnboardingService } from './admin/enrollment-station-onboarding.service';
+import { EnrollmentAgentLifecycleService } from './admin/enrollment-agent-lifecycle.service';
 import { administratorConnectionIsolationMiddleware } from './auth/administrator-connection-isolation.middleware';
 import {
   browserOriginProtectionMiddleware,
@@ -132,6 +131,12 @@ async function bootstrap(): Promise<void> {
   );
 
   const server = await app.listen(port);
+  server.on('tlsClientError', (error, socket) => {
+    Logger.warn(
+      `TLS client handshake failed from ${socket.remoteAddress ?? 'unknown'}: ${error.message}`,
+      'Bootstrap',
+    );
+  });
   server.on(
     'resumeSession',
     (
@@ -140,22 +145,26 @@ async function bootstrap(): Promise<void> {
     ) => callback(null, null),
   );
 
-  const stationBootstrapPort = Number(
-    process.env.STATION_BOOTSTRAP_PORT ?? '0',
+  const enrollmentAgentPort = Number(
+    process.env.ENROLLMENT_AGENT_PORT ??
+      process.env.STATION_BOOTSTRAP_PORT ??
+      '0',
   );
-  if (stationBootstrapPort > 0) {
+  if (enrollmentAgentPort > 0) {
     if (!httpsOptions) {
-      throw new Error('Station bootstrap requires HTTPS configuration');
+      throw new Error(
+        'Для интерфейса службы регистрации аппаратных токенов требуется настройка HTTPS',
+      );
     }
-    startEnrollmentStationBootstrapServer(
-      app.get(EnrollmentStationOnboardingService),
-      {
-        port: stationBootstrapPort,
-        host: process.env.STATION_BOOTSTRAP_HOST?.trim() || undefined,
-        key: httpsOptions.key,
-        cert: httpsOptions.cert,
-      },
-    );
+    app.get(EnrollmentAgentLifecycleService).start({
+      port: enrollmentAgentPort,
+      host:
+        process.env.ENROLLMENT_AGENT_HOST?.trim() ||
+        process.env.STATION_BOOTSTRAP_HOST?.trim() ||
+        undefined,
+      key: httpsOptions.key,
+      cert: httpsOptions.cert,
+    });
   }
 }
 

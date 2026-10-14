@@ -12,7 +12,6 @@ import {
 } from '@nestjs/common';
 
 import { ClientCertificateGuard } from '../auth/client-certificate.guard';
-import { AdministratorStationGuard } from '../auth/administrator-station.guard';
 import { ClientIdentity } from '../auth/client-identity.decorator';
 import { LdapService, LdapUserIdentity } from '../ldap/ldap.service';
 import {
@@ -23,7 +22,7 @@ import type { ResourcePolicyChangeStatus } from './resource-policy-change.entity
 import { ResourcePolicyChangeService } from './resource-policy-change.service';
 
 @Controller('admin/resource-policy-changes')
-@UseGuards(ClientCertificateGuard, AdministratorStationGuard)
+@UseGuards(ClientCertificateGuard)
 export class ResourcePolicyChangeAdminController {
   constructor(
     private readonly changes: ResourcePolicyChangeService,
@@ -53,6 +52,16 @@ export class ResourcePolicyChangeAdminController {
       input.justification,
       { actor, ipAddress },
     );
+  }
+
+  @Post(':id/cancel')
+  async cancel(
+    @ClientIdentity() clientIdentity: string,
+    @Ip() ipAddress: string,
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+  ) {
+    const actor = await this.requireAdministrator(clientIdentity);
+    return this.changes.cancel(id, { actor, ipAddress });
   }
 
   private async requireAdministrator(

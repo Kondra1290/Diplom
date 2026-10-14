@@ -15,7 +15,7 @@ node "Windows-хост PAM и рабочее место admin1" as Workstation {
 }
 
 node "Удалённая Enrollment Station" as RemoteStation {
-  component "Enrollment Agent" as RemoteAgent
+  component "Служба регистрации\nаппаратных токенов" as RemoteAgent
   component "CSP / KSP / PKCS#11" as RemoteProvider
   component "Аппаратный токен" as RemoteToken
 }

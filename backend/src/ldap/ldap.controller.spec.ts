@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/unbound-method */
-import { ForbiddenException } from '@nestjs/common';
+import { ForbiddenException, UnauthorizedException } from '@nestjs/common';
 import type { Response } from 'express';
 
 import { LdapController } from './ldap.controller';
@@ -14,6 +14,54 @@ describe('LdapController administrator login', () => {
     } else {
       process.env.FRONTEND_ORIGINS = originalFrontendOrigins;
     }
+  });
+
+  it('records a successful system login', async () => {
+    const identity: LdapUserIdentity = {
+      username: 'petrov',
+      displayName: 'Petr Petrov',
+      groups: ['employees'],
+      role: 'user',
+      canManageSystem: false,
+      canApproveAccess: false,
+    };
+    const ldapService = {
+      findIdentity: jest.fn().mockResolvedValue(identity),
+    } as unknown as LdapService;
+    const auditService = { record: jest.fn().mockResolvedValue(undefined) };
+    const controller = new LdapController(ldapService, auditService as never);
+
+    await expect(
+      controller.getCurrentIdentity('petrov', '127.0.0.1'),
+    ).resolves.toEqual(identity);
+    expect(auditService.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventTypeCode: 'USER_LOGIN_SUCCEEDED',
+        actorUsername: 'petrov',
+        resultCode: 'SUCCESS',
+      }),
+    );
+  });
+
+  it('records a failed login when the certificate owner is absent from LDAP', async () => {
+    const ldapService = {
+      findIdentity: jest
+        .fn()
+        .mockRejectedValue(new UnauthorizedException('Пользователь не найден')),
+    } as unknown as LdapService;
+    const auditService = { record: jest.fn().mockResolvedValue(undefined) };
+    const controller = new LdapController(ldapService, auditService as never);
+
+    await expect(
+      controller.getCurrentIdentity('unknown-user', '127.0.0.1'),
+    ).rejects.toBeInstanceOf(UnauthorizedException);
+    expect(auditService.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventTypeCode: 'USER_LOGIN_FAILED',
+        actorUsername: 'unknown-user',
+        resultCode: 'DENY',
+      }),
+    );
   });
 
   it('redirects a validated system administrator to the admin console', async () => {

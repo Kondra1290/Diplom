@@ -35,14 +35,12 @@ describe('AccessService', () => {
     ],
   };
   const opaResourcePolicy = {
-    allowed_cidrs: resourceAccessPolicy.accessAllowedCidrs,
     timezone: resourceAccessPolicy.accessTimezone,
     start_hour: resourceAccessPolicy.accessStartHour,
     end_hour: resourceAccessPolicy.accessEndHour,
     allowed_weekdays: resourceAccessPolicy.accessAllowedWeekdays,
   };
   const opaUserPolicy = {
-    allowed_cidrs: ['127.0.0.0/8', '::1/128', '192.168.56.0/24'],
     timezone: 'Europe/Moscow',
     start_hour: 8,
     end_hour: 23,
@@ -256,7 +254,6 @@ describe('AccessService', () => {
       resource: 'test-app',
       action: 'open_session',
       request: {
-        ip_address: 'unknown',
         requested_at: expect.any(String) as string,
       },
       policy: opaResourcePolicy,
@@ -422,7 +419,6 @@ describe('AccessService', () => {
       resource: 'grafana',
       action: 'open_session',
       request: {
-        ip_address: '192.168.56.1',
         requested_at: expect.any(String) as string,
       },
       policy: opaResourcePolicy,
@@ -482,16 +478,26 @@ describe('AccessService', () => {
       groups: ['employees', 'postgres-demo-editors'],
       role: 'user',
     });
+    resourceService.findUserCredentialReference.mockResolvedValue({
+      id: 'b651f73b-f371-440a-bd14-87f51a0bfaf6',
+      label: 'PostgreSQL — учётная запись petrov',
+      vaultMount: 'secret',
+      vaultPath: 'postgres-demo/petrov',
+      ownerUsername: 'petrov',
+      connectorType: 'postgres_broker',
+      targetUrl: 'postgresql://127.0.0.1:5433/protected_resource_demo',
+      active: true,
+    });
     opaService.isAllowed.mockResolvedValue(true);
     vaultService.readSecret.mockResolvedValue({
-      username: 'pm_demo_editor',
+      username: 'petrov',
       password: 'secret-value',
     });
     postgresResourceConnectorService.createSession.mockResolvedValue({
       kind: 'postgres-client',
       client: {},
-      databaseRole: 'pm_demo_editor',
-      accessMode: 'read_write',
+      databaseRole: 'petrov',
+      accessMode: 'read_only',
     });
     accessSessionService.create.mockReturnValue({
       sessionId: '59e66f5d-e101-4d35-b80f-3a5357f9bed3',
@@ -628,7 +634,6 @@ describe('AccessService', () => {
       },
       expiresAt: new Date('2026-08-14T20:00:00Z'),
       authorizationValidUntil: 0,
-      authorizationIp: null,
     };
     accessSessionService.getOwnedForConnector.mockResolvedValue(session);
     resourceService.findActiveByCode.mockResolvedValue({
@@ -671,7 +676,6 @@ describe('AccessService', () => {
       resource: 'grafana',
       action: 'open_session',
       request: {
-        ip_address: '192.168.56.1',
         requested_at: expect.any(String) as string,
       },
       policy: opaResourcePolicy,
@@ -693,8 +697,8 @@ describe('AccessService', () => {
       targetSession: {
         kind: 'postgres-client',
         client: {},
-        databaseRole: 'pm_demo_editor',
-        accessMode: 'read_write',
+        databaseRole: 'petrov',
+        accessMode: 'read_only',
       },
       expiresAt: new Date('2026-08-11T21:00:00Z'),
     };

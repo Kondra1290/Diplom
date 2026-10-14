@@ -1,4 +1,4 @@
-Set-StrictMode -Version Latest
+﻿Set-StrictMode -Version Latest
 
 $script:ProjectRoot = Split-Path -Parent $PSScriptRoot
 $script:RuntimeDirectory = Join-Path $script:ProjectRoot 'backend\.temp\stack'
@@ -135,6 +135,22 @@ function Get-VaultRuntimeSettings {
   }
 }
 
+function Get-TargetRuntimeSettings {
+  $environmentPath = Join-Path $script:ProjectRoot 'backend\.env'
+  $settings = Import-EnvironmentSettings -Path $environmentPath
+  $demoHealthUrl = if ($settings.ContainsKey('DEMO_RESOURCE_HEALTH_URL')) {
+    $settings.DEMO_RESOURCE_HEALTH_URL.Trim()
+  } else { 'https://192.168.56.11:8443/health/demo' }
+  $grafanaHealthUrl = if ($settings.ContainsKey('GRAFANA_RESOURCE_HEALTH_URL')) {
+    $settings.GRAFANA_RESOURCE_HEALTH_URL.Trim()
+  } else { 'https://192.168.56.11:8443/health/grafana' }
+
+  return [pscustomobject]@{
+    DemoHealthUrl = $demoHealthUrl
+    GrafanaHealthUrl = $grafanaHealthUrl
+  }
+}
+
 function Test-LdapsEndpoint {
   param(
     [Parameter(Mandatory)]
@@ -230,6 +246,7 @@ function Test-TargetMtlsEndpoint {
 }
 
 function Get-StackServiceStatus {
+  $targetSettings = Get-TargetRuntimeSettings
   try {
     $postgresSettings = Get-PostgresRuntimeSettings
     $postgresEndpoint = "$($postgresSettings.Host):$($postgresSettings.Port)"
@@ -288,13 +305,13 @@ function Get-StackServiceStatus {
     },
     [pscustomobject]@{
       Service = 'Demo resource'
-      Endpoint = '192.168.56.11:8443/test-app'
-      Available = Test-TargetMtlsEndpoint -Uri 'https://192.168.56.11:8443/health/demo'
+      Endpoint = $targetSettings.DemoHealthUrl
+      Available = Test-TargetMtlsEndpoint -Uri $targetSettings.DemoHealthUrl
     },
     [pscustomobject]@{
       Service = 'Grafana'
-      Endpoint = '192.168.56.11:8443/grafana'
-      Available = Test-TargetMtlsEndpoint -Uri 'https://192.168.56.11:8443/health/grafana'
+      Endpoint = $targetSettings.GrafanaHealthUrl
+      Available = Test-TargetMtlsEndpoint -Uri $targetSettings.GrafanaHealthUrl
     },
     [pscustomobject]@{
       Service = 'OPA'
@@ -321,22 +338,27 @@ function Get-StackServiceStatus {
   try {
     $backendEnvironmentPath = Join-Path $script:ProjectRoot 'backend\.env'
     $backendSettings = Import-EnvironmentSettings -Path $backendEnvironmentPath
-    $bootstrapPort = 0
+    $agentPort = 0
+
+    $configuredAgentPort = if ($backendSettings.ContainsKey('ENROLLMENT_AGENT_PORT')) {
+      $backendSettings.ENROLLMENT_AGENT_PORT
+    } else {
+      $backendSettings.STATION_BOOTSTRAP_PORT
+    }
 
     if (
-      $backendSettings.ContainsKey('STATION_BOOTSTRAP_PORT') -and
-      [int]::TryParse($backendSettings.STATION_BOOTSTRAP_PORT, [ref]$bootstrapPort) -and
-      $bootstrapPort -gt 0
+      [int]::TryParse($configuredAgentPort, [ref]$agentPort) -and
+      $agentPort -gt 0
     ) {
       $services += [pscustomobject]@{
-        Service = 'Station bootstrap'
-        Endpoint = "localhost:$bootstrapPort"
-        Available = Test-TcpPort -HostName 'localhost' -Port $bootstrapPort
+        Service = 'Служба регистрации аппаратных токенов'
+        Endpoint = "localhost:$agentPort"
+        Available = Test-TcpPort -HostName 'localhost' -Port $agentPort
       }
     }
   } catch {
     $services += [pscustomobject]@{
-      Service = 'Station bootstrap'
+      Service = 'Служба регистрации аппаратных токенов'
       Endpoint = 'not configured'
       Available = $false
     }

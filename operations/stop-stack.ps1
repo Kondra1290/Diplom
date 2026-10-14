@@ -204,7 +204,21 @@ if ($IncludeUntracked) {
   Start-Sleep -Milliseconds 500
   Stop-UntrackedProjectService -ServiceName 'frontend' -Port 5173
   Stop-UntrackedProjectService -ServiceName 'backend' -Port 3000
-  Stop-UntrackedProjectService -ServiceName 'vault' -Port 8300
+
+  try {
+    $vaultSettings = Get-VaultRuntimeSettings
+
+    if ($vaultSettings.IsLocal) {
+      Stop-UntrackedProjectService `
+        -ServiceName 'vault' `
+        -Port ([int]$vaultSettings.Port)
+    } else {
+      Write-Output "External Vault at $($vaultSettings.Host):$($vaultSettings.Port) is not managed by this workstation."
+    }
+  } catch {
+    Write-Warning "Vault endpoint could not be verified and no Vault process was stopped: $($_.Exception.Message)"
+  }
+
   Stop-UntrackedProjectService -ServiceName 'opa' -Port 8181
 }
 

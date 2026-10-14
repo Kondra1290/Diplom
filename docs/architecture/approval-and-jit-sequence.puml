@@ -41,21 +41,21 @@ else заявка одобрена
   Backend -> DB : атомарно проверить одноразовое одобрение
   Backend -> OPA : повторная актуальная проверка
   OPA --> Backend : allow
-  Backend -> Vault : получить ограниченный управляющий профиль
-  Vault --> Backend : временные реквизиты
-  Backend -> TargetDB : активировать LOGIN роли, совпадающей с PAM uid
-  Backend -> TargetDB : открыть TLS-соединение и отключить парольный вход
-  TargetDB --> Backend : соединение в рамках реальных GRANT роли
+  Backend -> DB : определить назначенную учётную запись
+  Backend -> Vault : получить её логин и пароль
+  Vault --> Backend : реквизиты назначенной учётной записи
+  Backend -> TargetDB : открыть TLS-соединение
+  TargetDB --> Backend : current_user и соединение в рамках GRANT роли
   Backend -> DB : session ID + CONSUMED
   Backend --> EmployeeUI : активная сессия SQL-консоли
 end
 
 ... завершение, отзыв или истечение TTL ...
-Backend -> TargetDB : закрыть соединение\nили удалить JIT-роль, если выбран JIT-режим
+Backend -> TargetDB : закрыть серверное соединение
 Backend -> DB : CLOSED/EXPIRED + аудит
 
 note over Backend,DB
   Одобрение не заменяет mTLS, LDAP и OPA.
-  Временный пароль не сохраняется в PAM и браузере.
+  Логин и пароль не передаются в браузер.
 end note
 @enduml

@@ -1,0 +1,100 @@
+@startuml
+title Повторная проверка и прекращение сессии
+top to bottom direction
+skinparam linetype ortho
+skinparam shadowing false
+skinparam backgroundColor white
+skinparam defaultFontName Arial
+skinparam defaultFontSize 12
+skinparam ArrowColor black
+skinparam ArrowThickness 1.2
+skinparam activityBackgroundColor white
+skinparam activityBorderColor black
+skinparam activityDiamondBackgroundColor white
+skinparam activityDiamondBorderColor black
+skinparam activityStartColor black
+skinparam activityEndColor black
+skinparam conditionStyle diamond
+skinparam ConditionEndStyle hline
+skinparam nodesep 35
+skinparam ranksep 45
+
+label node_start
+:**Начало
+Открытие сессии или окончание периода кэша**; <<task>>
+goto node_load
+
+label node_load
+:Загрузить сессию по непрозрачному
+идентификатору;
+goto node_exists
+
+label node_exists
+if (Сессия существует
+и принадлежит сертификату?) then (Да)
+  goto node_checks
+else (Нет)
+  goto node_absent
+endif
+
+label node_checks
+:Проверить токен, сертификат, OpenLDAP,
+назначение, ресурс, время и OPA;
+goto node_ttl
+
+label node_ttl
+if (TTL не истёк
+и все проверки успешны?) then (Да)
+  goto node_continue_session
+else (Нет)
+  goto node_reason
+endif
+
+label node_continue_session
+:Разрешить продолжение
+и назначить следующую проверку; <<input>>
+goto node_stop_continue
+
+label node_reason
+:Определить причину завершения:
+TTL, отзыв, запрет или отключение;
+goto node_close
+
+label node_close
+:Закрыть соединение коннектора
+с целевым ресурсом;
+goto node_credentials
+
+label node_credentials
+:Отозвать или удалить временные
+реквизиты доступа;
+goto node_status
+
+label node_status
+:Установить CLOSED или EXPIRED
+и сделать launch URL недействительным;
+goto node_audit
+
+label node_audit
+:Записать причину завершения
+в журнал аудита;
+goto node_stop_close
+
+label node_absent
+:Завершить запрос
+без изменения состояния;
+goto node_stop_close
+
+label node_stop_continue
+:Работа продолжается;
+goto node_stop
+
+label node_stop_close
+:Сессия прекращена;
+goto node_stop
+
+label node_stop
+:**Конец**; <<task>>
+stop
+
+@enduml

@@ -8,7 +8,10 @@ import { In, Repository } from 'typeorm';
 
 import { normalizeCertificateSerialNumber } from './certificate-serial';
 import { DemoCertificateRevocation } from './demo-certificate-revocation.entity';
-import { isConfiguredHardwareAdminCertificate } from './hardware-admin-certificate-policy';
+import {
+  isConfiguredHardwareAdminCertificate,
+  isTestAdminDemoCertificateAllowed,
+} from './hardware-admin-certificate-policy';
 
 export interface KnownDemoCertificate {
   sourceFilename: string;
@@ -29,7 +32,9 @@ export class DemoCertificateRegistryService {
     const certificateDirectory = resolve(process.cwd(), 'certs');
 
     try {
-      return readdirSync(certificateDirectory, { withFileTypes: true })
+      const certificates = readdirSync(certificateDirectory, {
+        withFileTypes: true,
+      })
         .filter(
           (entry) =>
             entry.isFile() &&
@@ -55,6 +60,12 @@ export class DemoCertificateRegistryService {
             certificate.serialNumber,
           );
           const normalizedCommonName = commonName?.toLowerCase() ?? '';
+          const protectedUsername =
+            process.env.ADMIN_HARDWARE_USERNAME?.trim().toLowerCase() ||
+            'admin1';
+          const hardwareCertificateRequired =
+            process.env.ADMIN_HARDWARE_CERTIFICATE_REQUIRED?.trim().toLowerCase() ===
+            'true';
 
           if (
             normalizedCommonName.startsWith('password-manager-backend-') ||
@@ -63,7 +74,13 @@ export class DemoCertificateRegistryService {
             isConfiguredHardwareAdminCertificate(
               normalizedCommonName,
               serialNumber,
-            )
+            ) ||
+            (hardwareCertificateRequired &&
+              normalizedCommonName === protectedUsername &&
+              !isTestAdminDemoCertificateAllowed(
+                normalizedCommonName,
+                serialNumber,
+              ))
           ) {
             return undefined;
           }
@@ -80,6 +97,17 @@ export class DemoCertificateRegistryService {
           (certificate): certificate is KnownDemoCertificate =>
             certificate !== undefined,
         );
+
+      // A legacy alias can point to the same public certificate. The registry
+      // represents certificates, not filenames, so expose each serial once.
+      return [
+        ...new Map(
+          certificates.map((certificate) => [
+            certificate.serialNumber,
+            certificate,
+          ]),
+        ).values(),
+      ];
     } catch {
       throw new ServiceUnavailableException(
         'Не удалось получить реестр демонстрационных программных сертификатов',

@@ -1,0 +1,34 @@
+@startuml
+!include _sequence-style.puml
+title Выполнение административного действия
+autonumber
+
+participant "React и Vite" as Frontend
+boundary "Клиентские сертификаты\nи mTLS" as Mtls
+participant "NestJS backend" as Backend
+database "PostgreSQL\nслужебная база PAM\npassword_manager" as PamDB
+database "OpenLDAP" as LDAP
+participant "OPA" as OPA
+collections "HashiCorp Vault" as Vault
+
+Frontend -> Mtls : Направить административный запрос
+Mtls -> Backend : Передать подтверждённый запрос
+Backend -> LDAP : Получить роль и группы администратора
+LDAP --> Backend : Вернуть сведения администратора
+Backend -> OPA : Проверить право на действие
+OPA --> Backend : Разрешить действие
+alt Изменяются пользователи или группы
+  Backend -> LDAP : Применить изменение
+  LDAP --> Backend : Подтвердить изменение
+else Изменяются секреты или сертификаты
+  Backend -> Vault : Применить изменение
+  Vault --> Backend : Подтвердить изменение
+else Изменяются ресурсы, назначения или условия доступа
+  Backend -> PamDB : Сохранить рабочие настройки
+  PamDB --> Backend : Подтвердить изменение
+end
+Backend -> PamDB : Сохранить результат действия
+PamDB --> Backend : Подтвердить сохранение
+Backend --> Mtls : Вернуть результат действия
+Mtls --> Frontend : Обновить данные на экране
+@enduml

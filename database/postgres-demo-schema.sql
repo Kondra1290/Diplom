@@ -1,35 +1,33 @@
 \set ON_ERROR_STOP on
 
-SELECT 'CREATE ROLE pm_demo_editor LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION CONNECTION LIMIT 5'
+SELECT 'CREATE ROLE pm_demo_editor NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION'
 WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'pm_demo_editor')
 \gexec
 
-SELECT 'CREATE ROLE pm_demo_reader LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION CONNECTION LIMIT 5'
+SELECT 'CREATE ROLE pm_demo_reader NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION'
 WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'pm_demo_reader')
 \gexec
 
-ALTER ROLE pm_demo_editor PASSWORD :'editor_password';
-ALTER ROLE pm_demo_reader PASSWORD :'reader_password';
-ALTER ROLE pm_demo_editor SET statement_timeout = '5s';
-ALTER ROLE pm_demo_reader SET statement_timeout = '5s';
-ALTER ROLE pm_demo_reader SET default_transaction_read_only = on;
+ALTER ROLE pm_demo_editor NOLOGIN PASSWORD NULL;
+ALTER ROLE pm_demo_reader NOLOGIN PASSWORD NULL;
 
--- Identity-mapped PAM sessions use a PostgreSQL role with the same name as
--- the LDAP user. These roles have no persistent password and remain unable to
--- log in until the short-lived session activation function enables them.
-SELECT 'CREATE ROLE petrov NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE INHERIT NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 1'
+-- Every PAM identity uses an individual PostgreSQL login with the same name.
+-- These roles can connect only; they receive no schema or data privileges.
+SELECT 'CREATE ROLE petrov LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 1'
 WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'petrov')
 \gexec
 
-SELECT 'CREATE ROLE ivanov NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE INHERIT NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 1'
+SELECT 'CREATE ROLE ivanov LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 1'
 WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ivanov')
 \gexec
 
-ALTER ROLE petrov NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE INHERIT NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 1 PASSWORD NULL VALID UNTIL 'infinity';
-ALTER ROLE ivanov NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE INHERIT NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 1 PASSWORD NULL VALID UNTIL 'infinity';
 REVOKE pm_demo_reader, pm_demo_editor FROM petrov, ivanov;
-GRANT pm_demo_editor TO petrov;
-GRANT pm_demo_reader TO ivanov;
+ALTER ROLE petrov LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 1 PASSWORD :'petrov_password' VALID UNTIL 'infinity';
+ALTER ROLE ivanov LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 1 PASSWORD :'ivanov_password' VALID UNTIL 'infinity';
+ALTER ROLE petrov SET statement_timeout = '5s';
+ALTER ROLE ivanov SET statement_timeout = '5s';
+ALTER ROLE petrov SET default_transaction_read_only = on;
+ALTER ROLE ivanov SET default_transaction_read_only = on;
 
 SELECT format('CREATE DATABASE protected_resource_demo OWNER %I', current_user)
 WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = 'protected_resource_demo')
@@ -37,6 +35,8 @@ WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = 'protected_resource_
 
 REVOKE ALL ON DATABASE protected_resource_demo FROM PUBLIC;
 GRANT CONNECT ON DATABASE protected_resource_demo TO pm_demo_editor, pm_demo_reader;
+REVOKE ALL ON DATABASE protected_resource_demo FROM petrov, ivanov;
+GRANT CONNECT ON DATABASE protected_resource_demo TO petrov, ivanov;
 
 \connect protected_resource_demo
 
@@ -73,6 +73,9 @@ ON CONFLICT (name) DO NOTHING;
 REVOKE ALL ON SCHEMA demo FROM PUBLIC;
 REVOKE ALL ON ALL TABLES IN SCHEMA demo FROM PUBLIC;
 REVOKE ALL ON ALL SEQUENCES IN SCHEMA demo FROM PUBLIC;
+REVOKE ALL ON SCHEMA demo FROM petrov, ivanov;
+REVOKE ALL ON ALL TABLES IN SCHEMA demo FROM petrov, ivanov;
+REVOKE ALL ON ALL SEQUENCES IN SCHEMA demo FROM petrov, ivanov;
 GRANT USAGE ON SCHEMA demo TO pm_demo_editor, pm_demo_reader;
 GRANT CREATE ON SCHEMA demo TO pm_demo_editor;
 GRANT SELECT ON ALL TABLES IN SCHEMA demo TO pm_demo_reader;

@@ -262,7 +262,7 @@ export class VaultService implements OnModuleInit, OnModuleDestroy {
           url,
           {
             csr: csrPem,
-            common_name: 'pam-hardware-client.corp.test',
+            common_name: `${username}.pam-token.corp.test`,
             uri_sans: `urn:pam:user:${username}`,
             ttl: `${validityDays * 24}h`,
             format: 'pem',
@@ -313,19 +313,16 @@ export class VaultService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  async signEnrollmentStationCertificate(
+  async signDeviceCertificate(
     csrPem: string,
-    stationName: string,
+    deviceId: string,
     validityDays: number,
   ): Promise<IssuedVaultClientCertificate> {
     const mount = this.encodePath(
       this.configService.get<string>('VAULT_PKI_MOUNT', 'pki_int'),
     );
     const role = this.encodePath(
-      this.configService.get<string>(
-        'VAULT_PKI_STATION_ROLE',
-        'pam-enrollment-station',
-      ),
+      this.configService.get<string>('VAULT_PKI_DEVICE_ROLE', 'pam-device'),
     );
     const url = `${this.vaultAddress}/v1/${mount}/sign/${role}`;
     const request = async (token: string) => {
@@ -334,7 +331,8 @@ export class VaultService implements OnModuleInit, OnModuleDestroy {
           url,
           {
             csr: csrPem,
-            common_name: stationName,
+            common_name: `${deviceId}.pam-device.corp.test`,
+            uri_sans: `urn:pam:device:${deviceId}`,
             ttl: `${validityDays * 24}h`,
             format: 'pem',
             exclude_cn_from_sans: true,
@@ -352,7 +350,7 @@ export class VaultService implements OnModuleInit, OnModuleDestroy {
         typeof data?.serial_number !== 'string' ||
         typeof data?.expiration !== 'number'
       ) {
-        throw new Error('Vault PKI returned an invalid station certificate');
+        throw new Error('Vault PKI returned an invalid device certificate');
       }
       return {
         certificate: data.certificate,
@@ -375,11 +373,11 @@ export class VaultService implements OnModuleInit, OnModuleDestroy {
       const status = this.getHttpStatus(error);
       this.logger.error(
         status === undefined
-          ? 'Vault PKI station-certificate signing failed'
-          : `Vault PKI station-certificate signing failed with HTTP ${status}`,
+          ? 'Vault PKI device-certificate signing failed'
+          : `Vault PKI device-certificate signing failed with HTTP ${status}`,
       );
       throw new ServiceUnavailableException(
-        'Vault Intermediate CA не смог выпустить сертификат Enrollment Station',
+        'Vault Intermediate CA не смог выпустить сертификат устройства',
       );
     }
   }

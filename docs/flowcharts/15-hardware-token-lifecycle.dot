@@ -1,0 +1,84 @@
+digraph G {
+  graph [
+    label="Управление жизненным циклом аппаратного токена",
+    labelloc="t",
+    labeljust="c",
+    fontname="Arial",
+    fontsize=18,
+    rankdir=TB,
+    splines=ortho,
+    ordering=out,
+    nodesep=0.62,
+    ranksep=0.72,
+    pad=0.28,
+    margin=0.08,
+    bgcolor="white",
+    outputorder="edgesfirst",
+    forcelabels=true
+  ];
+  node [
+    shape=box,
+    fontname="Arial",
+    fontsize=12,
+    color="black",
+    fontcolor="black",
+    penwidth=1.35,
+    width=3.25,
+    height=0.72,
+    margin="0.16,0.10"
+  ];
+  edge [
+    fontname="Arial",
+    fontsize=11,
+    color="black",
+    fontcolor="black",
+    penwidth=1.25,
+    arrowsize=0.78,
+    labelfloat=true
+  ];
+
+
+  start [shape=box, style="rounded", label="Начало\nАдминистратор выбирает токен и операцию"];
+  reenrollment [shape=diamond, label="Повторная регистрация\nили замена?"];
+  enroll [shape=record, label=" |Выполнить регистрацию или замену\nпо схеме 09| "];
+  enroll_result [shape=diamond, label="Как завершилась\nрегистрация?"];
+  replacement_result [label="Прежние токены при наличии заменены;\nновый токен действует"];
+  pending_result [label="Прежние токены при наличии заменены;\nновый токен ожидает первого входа"];
+  load [label="Найти токен и определить\nего состояние"];
+  found [shape=diamond, label="Токен найден?"];
+  allowed [shape=diamond, label="Операция допустима\nдля состояния токена?"];
+  operation [shape=diamond, label="Какая операция\nвыбрана?"];
+  suspend [label="Закрыть сеансы владельца, приостановить токен\nи записать событие в журнал"];
+  restore [label="Закрыть сеансы владельца, восстановить токен\nи записать событие в журнал"];
+  revoke [label="Закрыть сеансы владельца, отозвать токен\nи записать событие в журнал"];
+  updated [shape=diamond, label="Изменение состояния\nсохранено?"];
+  reject [label="Отклонить операцию\nбез изменения состояния токена"];
+  failed [label="Сохранить прежнее состояние токена;\nранее закрытые сеансы не восстанавливать"];
+  stop [shape=box, style="rounded", label="Конец"];
+
+  start -> reenrollment:n;
+  reenrollment:s -> enroll:n [xlabel="Да"];
+  reenrollment:e -> load:n [xlabel="Нет"];
+  enroll -> enroll_result:n;
+  enroll_result:w -> replacement_result:n [xlabel="Действует"];
+  enroll_result:s -> pending_result:n [xlabel="Ожидает входа"];
+  enroll_result:e -> failed:n [xlabel="Не завершена"];
+  replacement_result -> stop;
+  pending_result -> stop;
+  load -> found:n;
+  found:s -> allowed:n [xlabel="Да"];
+  found:e -> reject:n [xlabel="Нет"];
+  allowed:s -> operation:n [xlabel="Да"];
+  allowed:e -> reject:n [xlabel="Нет"];
+  operation:w -> suspend:n [xlabel="Приостановить"];
+  operation:s -> restore:n [xlabel="Восстановить"];
+  operation:e -> revoke:n [xlabel="Отозвать"];
+  suspend -> updated:n;
+  restore -> updated:n;
+  revoke -> updated:n;
+  updated:s -> stop:n [xlabel="Да"];
+  updated:e -> failed:n [xlabel="Нет"];
+  reject -> stop;
+  failed -> stop;
+
+}

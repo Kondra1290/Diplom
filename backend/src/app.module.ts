@@ -11,6 +11,8 @@ import { IntegrationsModule } from './integrations/integrations.module';
 import { LdapModule } from './ldap/ldap.module';
 import { ResourceModule } from './resources/resource.module';
 import { createPostgresTlsOptions } from './config/postgres-tls';
+import { HealthController } from './health.controller';
+import { RuntimeModule } from './runtime.module';
 
 @Module({
   imports: [
@@ -34,7 +36,7 @@ import { createPostgresTlsOptions } from './config/postgres-tls';
           autoLoadEntities: true,
           synchronize:
             configService.get<string>('NODE_ENV') !== 'production' &&
-            configService.get<string>('DB_SYNCHRONIZE', 'true') === 'true',
+            configService.get<string>('DB_SYNCHRONIZE', 'false') === 'true',
           logging: false,
           retryAttempts: 3,
           ssl: createPostgresTlsOptions(configService, host, {
@@ -47,6 +49,7 @@ import { createPostgresTlsOptions } from './config/postgres-tls';
         };
       },
     }),
+    RuntimeModule,
     IntegrationsModule,
     AdminModule,
     AccessModule,
@@ -54,7 +57,7 @@ import { createPostgresTlsOptions } from './config/postgres-tls';
     LdapModule,
     ResourceModule,
   ],
-  controllers: [AppController],
+  controllers: [AppController, HealthController],
   providers: [AppService],
 })
 export class AppModule {}

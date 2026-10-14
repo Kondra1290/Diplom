@@ -46,7 +46,6 @@ describe('AccessSessionService', () => {
     expect(active).not.toHaveProperty('credentials');
     expect(active).not.toHaveProperty('password');
     expect(active.authorizationValidUntil).toBe(0);
-    expect(active.authorizationIp).toBeNull();
 
     await service.closeOwned(summary.sessionId, 'petrov:serial-a1');
 
@@ -135,8 +134,8 @@ describe('AccessSessionService', () => {
           connectionParameters: { password: null },
           end,
         } as never,
-        databaseRole: 'pm_demo_editor',
-        accessMode: 'read_write',
+        databaseRole: 'petrov',
+        accessMode: 'read_only',
       },
     );
 

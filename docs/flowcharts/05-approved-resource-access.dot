@@ -1,0 +1,78 @@
+digraph G {
+  graph [
+    label="Получение доступа с обязательным согласованием",
+    labelloc="t",
+    labeljust="c",
+    fontname="Arial",
+    fontsize=18,
+    rankdir=TB,
+    splines=ortho,
+    ordering=out,
+    nodesep=0.62,
+    ranksep=0.72,
+    pad=0.28,
+    margin=0.08,
+    bgcolor="white",
+    outputorder="edgesfirst",
+    forcelabels=true
+  ];
+  node [
+    shape=box,
+    fontname="Arial",
+    fontsize=12,
+    color="black",
+    fontcolor="black",
+    penwidth=1.35,
+    width=3.25,
+    height=0.72,
+    margin="0.16,0.10"
+  ];
+  edge [
+    fontname="Arial",
+    fontsize=11,
+    color="black",
+    fontcolor="black",
+    penwidth=1.25,
+    arrowsize=0.78,
+    labelfloat=true
+  ];
+
+
+  start [shape=box, style="rounded", label="Начало\nПользователь выбирает защищённый ресурс"];
+  reason [shape=parallelogram, label="Ввести рабочее обоснование"];
+  precheck [label="Проверить сертификат, OpenLDAP, назначение,\nресурс, сеть, время и OPA"];
+  precheck_ok [shape=diamond, label="Предварительные проверки\nпройдены?"];
+  create [label="Создать заявку PENDING\nбез обращения к Vault"];
+  decision [shape=record, label=" |Согласование заявки\n(схема 06)| "];
+  approved [shape=diamond, label="Заявка одобрена\nи не просрочена?"];
+  activate [shape=parallelogram, label="Пользователь нажимает\n«Получить доступ»"];
+  recheck [label="Повторить все проверки\nв актуальном контексте"];
+  recheck_ok [shape=diamond, label="Условия по-прежнему\nвыполнены?"];
+  consume [label="Атомарно перевести разрешение\nAPPROVED → CONSUMED"];
+  consume_ok [shape=diamond, label="Разрешение использовано\nпервый раз?"];
+  create_session [shape=record, label=" |Создать целевую сессию\nпо схеме 04| "];
+  audit_ok [label="Записать использование разрешения\nи создание сессии в аудит"];
+  audit_no [label="Записать отказ, отзыв или истечение\nв журнал аудита"];
+  deny [label="Отклонить создание доступа\nили использование разрешения"];
+  stop_ok [shape=box, label="Сессия создана"];
+  stop_no [shape=box, label="Доступ не создан"];
+
+  start -> reason -> precheck -> precheck_ok:n;
+  precheck_ok:s -> create:n [xlabel="Да"];
+  precheck_ok:e -> deny:n [xlabel="Нет"];
+  create -> decision -> approved:n;
+  approved:s -> activate:n [xlabel="Да"];
+  approved:e -> deny:n [xlabel="Нет"];
+  activate -> recheck -> recheck_ok:n;
+  recheck_ok:s -> consume:n [xlabel="Да"];
+  recheck_ok:e -> deny:n [xlabel="Нет"];
+  consume -> consume_ok:n;
+  consume_ok:s -> create_session:n [xlabel="Да"];
+  consume_ok:e -> deny:n [xlabel="Нет"];
+  create_session -> audit_ok -> stop_ok;
+  deny -> audit_no -> stop_no;
+  stop [shape=box, style="rounded", label="Конец"];
+  stop_ok -> stop;
+  stop_no -> stop;
+
+}

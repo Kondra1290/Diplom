@@ -1,7 +1,6 @@
 package access
 
 unrestricted_policy := {
-    "allowed_cidrs": ["0.0.0.0/0", "::/0"],
     "timezone": "Europe/Moscow",
     "start_hour": 0,
     "end_hour": 24,
@@ -9,7 +8,6 @@ unrestricted_policy := {
 }
 
 business_hours_policy := {
-    "allowed_cidrs": ["127.0.0.0/8", "::1/128", "192.168.56.0/24"],
     "timezone": "Europe/Moscow",
     "start_hour": 8,
     "end_hour": 23,
@@ -17,7 +15,6 @@ business_hours_policy := {
 }
 
 ivanov_grafana_policy := {
-    "allowed_cidrs": ["192.168.56.1/32"],
     "timezone": "Europe/Moscow",
     "start_hour": 8,
     "end_hour": 20,
@@ -25,7 +22,6 @@ ivanov_grafana_policy := {
 }
 
 petrov_grafana_policy := {
-    "allowed_cidrs": ["192.168.56.1/32"],
     "timezone": "Europe/Moscow",
     "start_hour": 8,
     "end_hour": 16,
@@ -65,8 +61,8 @@ test_petrov_cannot_use_grafana_after_individual_end_hour if {
     }
 }
 
-test_single_host_cidr_does_not_allow_adjacent_ip if {
-    not allow with input as {
+test_ip_address_does_not_restrict_individual_policy if {
+    allow with input as {
         "user": {"username": "ivanov", "role": "user", "groups": ["grafana-users"]},
         "resource": "grafana",
         "action": "open_session",
@@ -171,7 +167,7 @@ test_user_without_employee_group_cannot_open_test_app_session if {
     }
 }
 
-test_grafana_user_allowed_from_trusted_network_during_business_hours if {
+test_grafana_user_allowed_during_business_hours if {
     allow with input as {
         "user": {
             "username": "petrov",
@@ -188,8 +184,8 @@ test_grafana_user_allowed_from_trusted_network_during_business_hours if {
     }
 }
 
-test_grafana_user_denied_from_untrusted_network if {
-    not allow with input as {
+test_grafana_user_allowed_regardless_of_client_network if {
+    allow with input as {
         "user": {
             "username": "petrov",
             "role": "user",

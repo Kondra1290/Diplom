@@ -1,0 +1,75 @@
+digraph G {
+  graph [
+    label="Создание пользователя и назначение ресурсов",
+    labelloc="t",
+    labeljust="c",
+    fontname="Arial",
+    fontsize=18,
+    rankdir=TB,
+    splines=ortho,
+    ordering=out,
+    nodesep=0.62,
+    ranksep=0.72,
+    pad=0.28,
+    margin=0.08,
+    bgcolor="white",
+    outputorder="edgesfirst",
+    forcelabels=true
+  ];
+  node [
+    shape=box,
+    fontname="Arial",
+    fontsize=12,
+    color="black",
+    fontcolor="black",
+    penwidth=1.35,
+    width=3.25,
+    height=0.72,
+    margin="0.16,0.10"
+  ];
+  edge [
+    fontname="Arial",
+    fontsize=11,
+    color="black",
+    fontcolor="black",
+    penwidth=1.25,
+    arrowsize=0.78,
+    labelfloat=true
+  ];
+
+
+  start [shape=box, style="rounded", label="Начало\nАдминистратор открыл форму"];
+  input [shape=parallelogram, label="Ввести идентификатор, Ф. И. О.\nи роль пользователя"];
+  validate [label="Проверить формат и уникальность\nидентификатора"];
+  valid [shape=diamond, label="Данные корректны?"];
+  admin_role [shape=diamond, label="Выбрана роль\nсистемного администратора?"];
+  resources [shape=parallelogram, label="Выбрать ресурсы\nи временные условия"];
+  no_resources [label="Запретить назначение защищённых ресурсов\nадминистративной записи"];
+  save_ldap [label="Создать запись пользователя\nи членство в группах OpenLDAP"];
+  save_assignments [label="Сохранить назначения и условия\nв PostgreSQL"];
+  saved [shape=diamond, label="Все изменения\nсохранены?"];
+  rollback [label="Отменить неполное изменение\nи зафиксировать ошибку"];
+  audit [label="Записать административное действие\nв журнал аудита"];
+  token [label="Установить пользователю состояние\nожидания регистрации токена"];
+  error [label="Отклонить создание\nбез изменения данных"];
+  stop_ok [shape=box, label="Пользователь создан"];
+  stop_error [shape=box, label="Создание отклонено"];
+
+  start -> input -> validate -> valid:n;
+  valid:s -> admin_role:n [xlabel="Да"];
+  valid:e -> error:n [xlabel="Нет"];
+  admin_role:s -> no_resources:n [xlabel="Да"];
+  admin_role:e -> resources:n [xlabel="Нет"];
+  no_resources -> save_ldap;
+  resources -> save_ldap;
+  save_ldap -> save_assignments -> saved:n;
+  saved:s -> audit:n [xlabel="Да"];
+  saved:e -> rollback:n [xlabel="Нет"];
+  rollback -> error;
+  audit -> token -> stop_ok;
+  error -> stop_error;
+  stop [shape=box, style="rounded", label="Конец"];
+  stop_ok -> stop;
+  stop_error -> stop;
+
+}

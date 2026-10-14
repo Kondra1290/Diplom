@@ -1,0 +1,34 @@
+@startuml
+!include _sequence-style.puml
+title Повторная проверка действующего доступа
+autonumber
+
+participant "React и Vite" as Frontend
+boundary "Клиентские сертификаты\nи mTLS" as Mtls
+participant "NestJS backend" as Backend
+database "PostgreSQL\nслужебная база PAM\npassword_manager" as PamDB
+database "OpenLDAP" as LDAP
+participant "OPA" as OPA
+
+Frontend -> Mtls : Выполнить действие в открытом доступе
+Mtls -> Mtls : Повторно проверить защищённый канал
+Mtls -> Backend : Передать подтверждённый запрос
+Backend -> PamDB : Проверить состояние открытого доступа
+PamDB --> Backend : Вернуть действующие ограничения
+Backend -> LDAP : Получить актуальное состояние пользователя
+LDAP --> Backend : Вернуть группы и атрибуты
+Backend -> OPA : Повторно проверить право действия
+alt Доступ по-прежнему разрешён
+  OPA --> Backend : Продолжить доступ
+  Backend -> PamDB : Обновить состояние доступа
+  PamDB --> Backend : Подтвердить обновление
+  Backend --> Mtls : Вернуть результат действия
+  Mtls --> Frontend : Показать результат
+else Условия доступа изменились
+  OPA --> Backend : Запретить действие
+  Backend -> PamDB : Закрыть доступ
+  PamDB --> Backend : Подтвердить закрытие
+  Backend --> Mtls : Закрыть доступ
+  Mtls --> Frontend : Показать отказ
+end
+@enduml

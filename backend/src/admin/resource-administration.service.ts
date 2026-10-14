@@ -47,7 +47,8 @@ const ACCESS_WEEKDAYS = [
   'Sunday',
 ] as const;
 
-const DEFAULT_ACCESS_CIDRS = ['127.0.0.0/8', '::1/128', '192.168.56.0/24'];
+// Kept only for backward-compatible persistence. IP ranges are not evaluated.
+const DEFAULT_ACCESS_CIDRS = ['0.0.0.0/0', '::/0'];
 
 const DEFAULT_ACCESS_WEEKDAYS = ACCESS_WEEKDAYS.slice(0, 5);
 
@@ -58,10 +59,12 @@ export interface ResourceAdministrationSummary {
   credentialReference: {
     id: string;
     label: string;
+    ownerUsername: string | null;
   };
   credentialReferences: Array<{
     id: string;
     label: string;
+    ownerUsername: string | null;
   }>;
   allowedAction: string;
   connectorType: string;
@@ -87,6 +90,7 @@ export interface ResourceAdministrationSummary {
 export interface CredentialReferenceSummary {
   id: string;
   label: string;
+  ownerUsername?: string | null;
   accountType?: string;
   dependencyMode?: string;
   rotationEnabled?: boolean;
@@ -173,12 +177,17 @@ export class ResourceAdministrationService {
 
     return references.map((reference) => {
       if (reference.accountType === undefined) {
-        return { id: reference.id, label: reference.label };
+        return {
+          id: reference.id,
+          label: reference.label,
+          ownerUsername: reference.ownerUsername ?? null,
+        };
       }
 
       return {
         id: reference.id,
         label: reference.label,
+        ownerUsername: reference.ownerUsername ?? null,
         accountType: reference.accountType,
         dependencyMode: reference.dependencyMode,
         rotationEnabled: reference.rotationEnabled,
@@ -437,10 +446,6 @@ export class ResourceAdministrationService {
     const sessionTtlSeconds = this.normalizeSessionTtlSeconds(
       input.sessionTtlSeconds ?? 300,
     );
-    this.requireCompatibleSessionLifetime(
-      sessionTtlSeconds,
-      input.dynamicAccounts ?? false,
-    );
     const profile = this.connectorProfileRegistry.normalize(
       input.connectorProfileCode,
       input.connectorType,
@@ -486,11 +491,6 @@ export class ResourceAdministrationService {
         input.criticalResource === true ||
         credentialReference.accountType === 'INTERACTIVE_ADMIN' ||
         credentialReference.accountType === 'EMERGENCY';
-      if (criticalResource && input.dynamicAccounts === true) {
-        throw new BadRequestException(
-          'JIT нельзя включать для критического ресурса с привилегированной учётной записью',
-        );
-      }
       const resource = repository.create({
         code: input.code,
         name: input.name.trim(),
@@ -510,7 +510,7 @@ export class ResourceAdministrationService {
         criticalResource,
         approvalPolicyLocked: criticalResource,
         approvalTtlSeconds: input.approvalTtlSeconds ?? 900,
-        dynamicAccounts: input.dynamicAccounts ?? false,
+        dynamicAccounts: false,
         active: input.active ?? true,
         accessAllowedCidrs: this.normalizeAllowedCidrs(
           input.accessAllowedCidrs ?? DEFAULT_ACCESS_CIDRS,
@@ -615,8 +615,7 @@ export class ResourceAdministrationService {
       input.accessTimezone !== undefined ||
       input.accessStartHour !== undefined ||
       input.accessEndHour !== undefined ||
-      input.accessAllowedWeekdays !== undefined ||
-      input.dynamicAccounts !== undefined;
+      input.accessAllowedWeekdays !== undefined;
 
     if (
       input.targetUrl !== undefined ||
@@ -749,27 +748,7 @@ export class ResourceAdministrationService {
         resource.approvalTtlSeconds = input.approvalTtlSeconds;
       }
 
-      if (input.dynamicAccounts !== undefined) {
-        if (
-          input.dynamicAccounts &&
-          resource.connectorType !== 'postgres_broker'
-        ) {
-          throw new BadRequestException(
-            'Динамические учётные записи пока поддерживаются только для PostgreSQL',
-          );
-        }
-        if (input.dynamicAccounts && resource.criticalResource) {
-          throw new BadRequestException(
-            'JIT нельзя включать для критического ресурса с привилегированной учётной записью',
-          );
-        }
-        resource.dynamicAccounts = input.dynamicAccounts;
-      }
-
-      this.requireCompatibleSessionLifetime(
-        resource.sessionTtlSeconds,
-        resource.dynamicAccounts,
-      );
+      resource.dynamicAccounts = false;
 
       if (input.active !== undefined) {
         resource.active = input.active;
@@ -854,9 +833,14 @@ export class ResourceAdministrationService {
       credentialReference: {
         id: credentialReference.id,
         label: credentialReference.label,
+        ownerUsername: credentialReference.ownerUsername ?? null,
       },
       credentialReferences: compatibleReferences
-        .map((reference) => ({ id: reference.id, label: reference.label }))
+        .map((reference) => ({
+          id: reference.id,
+          label: reference.label,
+          ownerUsername: reference.ownerUsername ?? null,
+        }))
         .sort((left, right) => left.label.localeCompare(right.label, 'ru')),
       allowedAction: resource.allowedAction,
       connectorType: resource.connectorType,
@@ -962,17 +946,6 @@ export class ResourceAdministrationService {
     }
 
     return value;
-  }
-
-  private requireCompatibleSessionLifetime(
-    sessionTtlSeconds: number,
-    dynamicAccounts: boolean,
-  ): void {
-    if (dynamicAccounts && sessionTtlSeconds === 0) {
-      throw new BadRequestException(
-        'Бессрочная сессия несовместима с временной динамической учётной записью PostgreSQL',
-      );
-    }
   }
 
   private normalizeTimezone(value: string): string {

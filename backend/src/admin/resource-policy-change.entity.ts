@@ -6,7 +6,8 @@ import {
   PrimaryGeneratedColumn,
 } from 'typeorm';
 
-export type ResourcePolicyChangeStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
+export type ResourcePolicyChangeStatus =
+  'PENDING' | 'APPROVED' | 'REJECTED' | 'CANCELLED';
 
 @Entity({ name: 'resource_approval_policy_changes' })
 @Index('uq_resource_policy_change_pending', ['resourceCode'], {

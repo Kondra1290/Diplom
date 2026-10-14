@@ -4,7 +4,6 @@ import { ForbiddenException } from '@nestjs/common';
 import { DemoCertificateRevocationService } from '../auth/demo-certificate-revocation.service';
 import { LdapService } from '../ldap/ldap.service';
 import { AuditController } from './audit.controller';
-import { AdministratorStationGuard } from '../auth/administrator-station.guard';
 import { AuditService } from './audit.service';
 import { AuditCheckpointService } from './audit-checkpoint.service';
 import { AuditQueryDto } from './dto/audit-query.dto';
@@ -13,7 +12,6 @@ describe('AuditController', () => {
   let controller: AuditController;
   const auditService = {
     findRecent: jest.fn(),
-    exportCsv: jest.fn(),
   };
   const checkpointService = {
     status: jest.fn(),
@@ -48,10 +46,7 @@ describe('AuditController', () => {
           useValue: ldapService,
         },
       ],
-    })
-      .overrideGuard(AdministratorStationGuard)
-      .useValue({ canActivate: jest.fn().mockReturnValue(true) })
-      .compile();
+    }).compile();
 
     controller = module.get<AuditController>(AuditController);
   });

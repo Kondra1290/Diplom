@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
 import { getVaultRuntimeConfiguration } from "./runtime-config.mjs";
 
-const allowedPaths = new Set(["ldap-service-account"]);
+const allowedPaths = new Set(["ldap-service-account", "grafana"]);
 const requestedPath = process.argv[2] ?? "";
 
 if (!allowedPaths.has(requestedPath)) {

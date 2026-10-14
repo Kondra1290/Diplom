@@ -80,7 +80,7 @@ describe('HardwareTokenValidationService', () => {
     ).rejects.toBeInstanceOf(UnauthorizedException);
   });
 
-  it.each(['SUSPENDED', 'REVOKED', 'REPLACED'])(
+  it.each(['SUSPENDED', 'UNBOUND', 'REVOKED', 'REPLACED'])(
     'fails closed for a token in %s state',
     async (status) => {
       const { service } = createService({ ...activeToken, status });

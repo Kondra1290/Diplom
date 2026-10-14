@@ -4,12 +4,13 @@ import { Test } from '@nestjs/testing';
 import { DemoCertificateRevocationService } from '../auth/demo-certificate-revocation.service';
 import { LdapService } from '../ldap/ldap.service';
 import { CertificateAdministrationController } from './certificate-administration.controller';
-import { AdministratorStationGuard } from '../auth/administrator-station.guard';
 import { DemoCertificateAdministrationService } from './certificate-administration.service';
 
 describe('CertificateAdministrationController', () => {
   const administrationService = {
     findKnownDemoCertificates: jest.fn(),
+    findAuthenticationBindings: jest.fn(),
+    findCurrentAuthenticationBindings: jest.fn(),
     revoke: jest.fn(),
     suspend: jest.fn(),
     restore: jest.fn(),
@@ -41,10 +42,7 @@ describe('CertificateAdministrationController', () => {
           },
         },
       ],
-    })
-      .overrideGuard(AdministratorStationGuard)
-      .useValue({ canActivate: jest.fn().mockReturnValue(true) })
-      .compile();
+    }).compile();
 
     controller = module.get(CertificateAdministrationController);
   });
@@ -76,6 +74,40 @@ describe('CertificateAdministrationController', () => {
     await expect(controller.list('petrov')).rejects.toBeInstanceOf(
       ForbiddenException,
     );
+  });
+
+  it('returns authentication bindings to a system administrator', async () => {
+    ldapService.findIdentity.mockResolvedValue({
+      username: 'admin1',
+      role: 'user',
+      groups: ['admins'],
+      canManageSystem: true,
+    });
+    administrationService.findAuthenticationBindings.mockResolvedValue([
+      { id: 'certificate:CERT01', kind: 'CERTIFICATE' },
+      { id: 'token:TOKEN01', kind: 'TOKEN' },
+    ]);
+
+    await expect(controller.listBindings('admin1')).resolves.toEqual([
+      { id: 'certificate:CERT01', kind: 'CERTIFICATE' },
+      { id: 'token:TOKEN01', kind: 'TOKEN' },
+    ]);
+  });
+
+  it('returns one current authentication binding per user', async () => {
+    ldapService.findIdentity.mockResolvedValue({
+      username: 'admin1',
+      role: 'user',
+      groups: ['admins'],
+      canManageSystem: true,
+    });
+    administrationService.findCurrentAuthenticationBindings.mockResolvedValue([
+      { id: 'token:TOKEN01', kind: 'TOKEN', username: 'admin1' },
+    ]);
+
+    await expect(controller.listCurrentBindings('admin1')).resolves.toEqual([
+      { id: 'token:TOKEN01', kind: 'TOKEN', username: 'admin1' },
+    ]);
   });
 
   it('prevents revocation of the current session certificate', async () => {

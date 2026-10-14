@@ -1,8 +1,11 @@
 import { ConfigService } from '@nestjs/config';
 import { Test } from '@nestjs/testing';
+import { ConflictException } from '@nestjs/common';
 
 import { AccessSessionService } from '../access/access-session.service';
 import { AuditService } from '../audit/audit.service';
+import { DemoCertificateRegistryService } from '../auth/demo-certificate-registry.service';
+import { HardwareTokenValidationService } from '../auth/hardware-token-validation.service';
 import { ResourceService } from '../resources/resource.service';
 import { LdapManagementCredentialService } from './ldap-management-credential.service';
 import { UserAdministrationService } from './user-administration.service';
@@ -41,6 +44,12 @@ describe('UserAdministrationService', () => {
     listUserResourceAssignments: jest.fn(),
     replaceUserAccessPolicies: jest.fn(),
     deleteUserAccessPolicies: jest.fn(),
+  };
+  const hardwareTokens = {
+    hasBoundTokenForOwner: jest.fn(),
+  };
+  const demoCertificates = {
+    hasBoundCertificateForUser: jest.fn(),
   };
   let service: UserAdministrationService;
 
@@ -98,6 +107,8 @@ describe('UserAdministrationService', () => {
     resourceService.listUserResourceAssignments.mockResolvedValue(new Map());
     resourceService.replaceUserAccessPolicies.mockResolvedValue(new Map());
     resourceService.deleteUserAccessPolicies.mockResolvedValue(undefined);
+    hardwareTokens.hasBoundTokenForOwner.mockResolvedValue(false);
+    demoCertificates.hasBoundCertificateForUser.mockResolvedValue(false);
 
     const module = await Test.createTestingModule({
       providers: [
@@ -118,6 +129,14 @@ describe('UserAdministrationService', () => {
         { provide: AuditService, useValue: auditService },
         { provide: AccessSessionService, useValue: accessSessionService },
         { provide: ResourceService, useValue: resourceService },
+        {
+          provide: HardwareTokenValidationService,
+          useValue: hardwareTokens,
+        },
+        {
+          provide: DemoCertificateRegistryService,
+          useValue: demoCertificates,
+        },
       ],
     }).compile();
 
@@ -251,6 +270,25 @@ describe('UserAdministrationService', () => {
         objectName: 'petrov',
       }),
     );
+  });
+
+  it('rejects deletion while an authentication method is bound', async () => {
+    hardwareTokens.hasBoundTokenForOwner.mockResolvedValueOnce(true);
+
+    await expect(
+      service.remove('petrov', {
+        actor: {
+          username: 'ivanov',
+          displayName: 'Ivan Ivanov',
+          role: 'admin',
+          groups: ['privileged-resource-users'],
+          canManageSystem: false,
+        },
+        ipAddress: '127.0.0.1',
+      }),
+    ).rejects.toBeInstanceOf(ConflictException);
+
+    expect(client.del).not.toHaveBeenCalled();
   });
 
   it('terminates active sessions without changing user access', async () => {
@@ -446,6 +484,31 @@ describe('UserAdministrationService', () => {
   });
 
   it('changes resource groups and assigns the generic PostgreSQL resource group', async () => {
+    resourceService.listUserResourceAssignments.mockResolvedValue(
+      new Map([
+        [
+          'postgres-demo',
+          {
+            credentialReferenceId: 'petrov-reference',
+            accessPolicy: {
+              allowedCidrs: ['127.0.0.1/32'],
+              timezone: 'Europe/Moscow',
+              startHour: 0,
+              endHour: 24,
+              allowedWeekdays: [
+                'Monday',
+                'Tuesday',
+                'Wednesday',
+                'Thursday',
+                'Friday',
+                'Saturday',
+                'Sunday',
+              ],
+            },
+          },
+        ],
+      ]),
+    );
     client.search.mockImplementation(
       (_dn: string, options: { filter: unknown }) => {
         const filter = String(options.filter);

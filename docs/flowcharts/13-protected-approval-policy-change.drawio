@@ -1,0 +1,249 @@
+<?xml version='1.0' encoding='utf-8'?>
+<mxfile host="Visual Studio Code" modified="2026-10-04T12:50:09Z" agent="Codex; diagrams.net compatible" version="26.0.16" type="device" compressed="false">
+  <diagram id="13-protected-approval-policy-change" name="Страница 1">
+    <mxGraphModel dx="1200" dy="800" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1117" pageHeight="1524" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="title" value="Изменение защищённой политики согласования" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontFamily=Arial;fontSize=17;fontStyle=1;fontColor=#000000;" vertex="1" parent="1">
+          <mxGeometry x="50.00" y="16.00" width="1016.80" height="42.00" as="geometry" />
+        </mxCell>
+        <mxCell id="node-start" value="Начало&lt;br&gt;Администратор меняет требование согласования" style="whiteSpace=wrap;html=1;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=11;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;shadow=0;glass=0;rounded=1;arcSize=50;" vertex="1" parent="1">
+          <mxGeometry x="119.59" y="115.05" width="341.43" height="59.04" as="geometry" />
+        </mxCell>
+        <mxCell id="node-protected" value="Политика защищена&lt;br&gt;независимым решением?" style="whiteSpace=wrap;html=1;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=11;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;shadow=0;glass=0;rhombus;perimeter=rhombusPerimeter;rounded=0;" vertex="1" parent="1">
+          <mxGeometry x="98.36" y="233.30" width="383.90" height="97.72" as="geometry" />
+        </mxCell>
+        <mxCell id="node-direct" value="Сохранить новое значение&lt;br&gt;для последующих запросов" style="whiteSpace=wrap;html=1;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=11;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;shadow=0;glass=0;rounded=0;" vertex="1" parent="1">
+          <mxGeometry x="50.00" y="409.59" width="266.50" height="59.04" as="geometry" />
+        </mxCell>
+        <mxCell id="node-reason" value="Указать требуемое состояние&lt;br&gt;и обоснование изменения" style="whiteSpace=wrap;html=1;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=11;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;shadow=0;glass=0;shape=parallelogram;perimeter=parallelogramPerimeter;fixedSize=1;" vertex="1" parent="1">
+          <mxGeometry x="368.06" y="390.25" width="445.83" height="97.72" as="geometry" />
+        </mxCell>
+        <mxCell id="node-request" value="Создать отдельную заявку PENDING&lt;br&gt;на изменение политики" style="whiteSpace=wrap;html=1;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=11;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;shadow=0;glass=0;rounded=0;" vertex="1" parent="1">
+          <mxGeometry x="456.58" y="547.19" width="266.50" height="59.04" as="geometry" />
+        </mxCell>
+        <mxCell id="node-cancelled" value="Инициатор отзывает&lt;br&gt;заявку?" style="whiteSpace=wrap;html=1;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=11;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;shadow=0;glass=0;rhombus;perimeter=rhombusPerimeter;rounded=0;" vertex="1" parent="1">
+          <mxGeometry x="429.49" y="665.43" width="313.86" height="97.72" as="geometry" />
+        </mxCell>
+        <mxCell id="node-cancel" value="Установить статус CANCELLED&lt;br&gt;и сохранить прежнюю политику" style="whiteSpace=wrap;html=1;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=11;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;shadow=0;glass=0;rounded=0;" vertex="1" parent="1">
+          <mxGeometry x="286.89" y="822.94" width="266.50" height="59.04" as="geometry" />
+        </mxCell>
+        <mxCell id="node-approval" value="Согласовать заявку&lt;br&gt;по схеме 06" style="whiteSpace=wrap;html=1;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=11;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;shadow=0;glass=0;shape=process;rounded=0;" vertex="1" parent="1">
+          <mxGeometry x="611.47" y="822.37" width="266.50" height="60.18" as="geometry" />
+        </mxCell>
+        <mxCell id="node-approved" value="Изменение одобрено?" style="whiteSpace=wrap;html=1;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=11;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;shadow=0;glass=0;rhombus;perimeter=rhombusPerimeter;rounded=0;" vertex="1" parent="1">
+          <mxGeometry x="599.98" y="926.30" width="289.48" height="90.00" as="geometry" />
+        </mxCell>
+        <mxCell id="node-apply" value="Атомарно применить новое значение,&lt;br&gt;закрыть старые сессии и записать аудит" style="whiteSpace=wrap;html=1;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=11;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;shadow=0;glass=0;rounded=0;" vertex="1" parent="1">
+          <mxGeometry x="455.42" y="1060.04" width="282.49" height="59.04" as="geometry" />
+        </mxCell>
+        <mxCell id="node-unchanged" value="Сохранить прежнее значение политики" style="whiteSpace=wrap;html=1;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=11;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;shadow=0;glass=0;rounded=0;" vertex="1" parent="1">
+          <mxGeometry x="789.37" y="1060.04" width="277.37" height="59.04" as="geometry" />
+        </mxCell>
+        <mxCell id="node-audit_direct" value="Записать инициатора и новое значение&lt;br&gt;политики в журнал аудита" style="whiteSpace=wrap;html=1;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=11;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;shadow=0;glass=0;rounded=0;" vertex="1" parent="1">
+          <mxGeometry x="50.97" y="547.19" width="278.22" height="59.04" as="geometry" />
+        </mxCell>
+        <mxCell id="node-audit_unchanged" value="Записать отклонение изменения&lt;br&gt;в журнал аудита" style="whiteSpace=wrap;html=1;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=11;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;shadow=0;glass=0;rounded=0;" vertex="1" parent="1">
+          <mxGeometry x="785.70" y="1178.31" width="266.50" height="59.04" as="geometry" />
+        </mxCell>
+        <mxCell id="node-audit_cancel" value="Записать отзыв заявки&lt;br&gt;в журнал аудита" style="whiteSpace=wrap;html=1;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=11;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;shadow=0;glass=0;rounded=0;" vertex="1" parent="1">
+          <mxGeometry x="281.19" y="941.78" width="266.50" height="59.04" as="geometry" />
+        </mxCell>
+        <mxCell id="node-stop_direct" value="Политика изменена" style="whiteSpace=wrap;html=1;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=11;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;shadow=0;glass=0;rounded=0;" vertex="1" parent="1">
+          <mxGeometry x="137.69" y="1296.57" width="266.50" height="59.04" as="geometry" />
+        </mxCell>
+        <mxCell id="node-stop_apply" value="Политика изменена" style="whiteSpace=wrap;html=1;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=11;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;shadow=0;glass=0;rounded=0;" vertex="1" parent="1">
+          <mxGeometry x="458.86" y="1178.31" width="266.50" height="59.04" as="geometry" />
+        </mxCell>
+        <mxCell id="node-stop_no" value="Политика не изменена" style="whiteSpace=wrap;html=1;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=11;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;shadow=0;glass=0;rounded=0;" vertex="1" parent="1">
+          <mxGeometry x="596.67" y="1296.57" width="266.50" height="59.04" as="geometry" />
+        </mxCell>
+        <mxCell id="node-stop" value="Конец" style="whiteSpace=wrap;html=1;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=11;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;shadow=0;glass=0;rounded=1;arcSize=50;" vertex="1" parent="1">
+          <mxGeometry x="385.97" y="1414.83" width="266.50" height="59.04" as="geometry" />
+        </mxCell>
+        <mxCell id="branch-label-002" value="Нет" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontFamily=Arial;fontSize=10;fontColor=#000000;" vertex="1" parent="1">
+          <mxGeometry x="486.26" y="285.16" width="36.00" height="20.00" as="geometry" />
+        </mxCell>
+        <mxCell id="branch-label-003" value="Да" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontFamily=Arial;fontSize=10;fontColor=#000000;" vertex="1" parent="1">
+          <mxGeometry x="249.31" y="333.02" width="36.00" height="20.00" as="geometry" />
+        </mxCell>
+        <mxCell id="branch-label-008" value="Да" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontFamily=Arial;fontSize=10;fontColor=#000000;" vertex="1" parent="1">
+          <mxGeometry x="545.42" y="765.15" width="36.00" height="20.00" as="geometry" />
+        </mxCell>
+        <mxCell id="branch-label-009" value="Нет" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontFamily=Arial;fontSize=10;fontColor=#000000;" vertex="1" parent="1">
+          <mxGeometry x="747.35" y="717.29" width="36.00" height="20.00" as="geometry" />
+        </mxCell>
+        <mxCell id="branch-label-013" value="Да" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontFamily=Arial;fontSize=10;fontColor=#000000;" vertex="1" parent="1">
+          <mxGeometry x="703.72" y="1018.30" width="36.00" height="20.00" as="geometry" />
+        </mxCell>
+        <mxCell id="branch-label-014" value="Нет" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontFamily=Arial;fontSize=10;fontColor=#000000;" vertex="1" parent="1">
+          <mxGeometry x="893.46" y="974.30" width="36.00" height="20.00" as="geometry" />
+        </mxCell>
+        <mxCell id="edge-001" value="" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;strokeColor=#000000;strokeWidth=1.25;endArrow=block;endFill=1;endSize=7;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="node-start" target="node-protected">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="290.31" y="174.41" />
+              <mxPoint x="290.31" y="221.65" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="edge-002" value="" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;strokeColor=#000000;strokeWidth=1.25;endArrow=block;endFill=1;endSize=7;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="node-protected" target="node-direct">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="207.43" y="282.16" />
+              <mxPoint x="207.43" y="398.52" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="edge-003" value="" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;strokeColor=#000000;strokeWidth=1.25;endArrow=block;endFill=1;endSize=7;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="node-protected" target="node-reason">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="425.16" y="331.61" />
+              <mxPoint x="425.16" y="378.51" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="edge-004" value="" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;strokeColor=#000000;strokeWidth=1.25;endArrow=block;endFill=1;endSize=7;" edge="1" parent="1" source="node-direct" target="node-audit_direct">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="183.73" y="469.29" />
+              <mxPoint x="183.73" y="535.54" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="edge-005" value="" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;strokeColor=#000000;strokeWidth=1.25;endArrow=block;endFill=1;endSize=7;" edge="1" parent="1" source="node-audit_direct" target="node-stop_direct">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="209.44" y="606.55" />
+              <mxPoint x="209.44" y="1285.12" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="edge-006" value="" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;strokeColor=#000000;strokeWidth=1.25;endArrow=block;endFill=1;endSize=7;" edge="1" parent="1" source="node-reason" target="node-request">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="589.83" y="488.39" />
+              <mxPoint x="589.83" y="535.54" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="edge-007" value="" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;strokeColor=#000000;strokeWidth=1.25;endArrow=block;endFill=1;endSize=7;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="node-request" target="node-cancelled">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="589.83" y="606.64" />
+              <mxPoint x="589.83" y="654.01" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="edge-008" value="" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;strokeColor=#000000;strokeWidth=1.25;endArrow=block;endFill=1;endSize=7;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="node-cancelled" target="node-cancel">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="491.44" y="763.55" />
+              <mxPoint x="491.44" y="811.91" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="edge-009" value="" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;strokeColor=#000000;strokeWidth=1.25;endArrow=block;endFill=1;endSize=7;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="node-cancelled" target="node-approval">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="677.41" y="714.29" />
+              <mxPoint x="677.41" y="811.91" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="edge-010" value="" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;strokeColor=#000000;strokeWidth=1.25;endArrow=block;endFill=1;endSize=7;" edge="1" parent="1" source="node-cancel" target="node-audit_cancel">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="417.29" y="882.45" />
+              <mxPoint x="417.29" y="930.28" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="edge-011" value="" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;strokeColor=#000000;strokeWidth=1.25;endArrow=block;endFill=1;endSize=7;" edge="1" parent="1" source="node-audit_cancel" target="node-stop_no">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="429.81" y="1087.25" />
+              <mxPoint x="429.81" y="1325.81" />
+              <mxPoint x="429.81" y="1325.81" />
+              <mxPoint x="429.81" y="1325.81" />
+              <mxPoint x="585.06" y="1325.81" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="edge-012" value="" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;strokeColor=#000000;strokeWidth=1.25;endArrow=block;endFill=1;endSize=7;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="node-approval" target="node-approved">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="744.72" y="882.57" />
+              <mxPoint x="744.72" y="930.36" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="edge-013" value="" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;strokeColor=#000000;strokeWidth=1.25;endArrow=block;endFill=1;endSize=7;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="node-approved" target="node-apply">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="668.94" y="1001.20" />
+              <mxPoint x="668.94" y="1049.00" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="edge-014" value="" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;strokeColor=#000000;strokeWidth=1.25;endArrow=block;endFill=1;endSize=7;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="node-approved" target="node-unchanged">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="839.43" y="971.30" />
+              <mxPoint x="839.43" y="1049.00" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="edge-015" value="" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;strokeColor=#000000;strokeWidth=1.25;endArrow=block;endFill=1;endSize=7;" edge="1" parent="1" source="node-apply" target="node-stop_apply">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="592.11" y="1119.71" />
+              <mxPoint x="592.11" y="1166.70" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="edge-016" value="" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;strokeColor=#000000;strokeWidth=1.25;endArrow=block;endFill=1;endSize=7;" edge="1" parent="1" source="node-unchanged" target="node-audit_unchanged">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="920.84" y="1119.71" />
+              <mxPoint x="920.84" y="1166.70" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="edge-017" value="" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;strokeColor=#000000;strokeWidth=1.25;endArrow=block;endFill=1;endSize=7;" edge="1" parent="1" source="node-audit_unchanged" target="node-stop_no">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="824.44" y="1237.97" />
+              <mxPoint x="824.44" y="1284.96" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="edge-018" value="" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;strokeColor=#000000;strokeWidth=1.25;endArrow=block;endFill=1;endSize=7;" edge="1" parent="1" source="node-stop_direct" target="node-stop">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="395.08" y="1356.23" />
+              <mxPoint x="395.08" y="1403.22" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="edge-019" value="" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;strokeColor=#000000;strokeWidth=1.25;endArrow=block;endFill=1;endSize=7;" edge="1" parent="1" source="node-stop_apply" target="node-stop">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="527.76" y="1237.78" />
+              <mxPoint x="527.76" y="1403.22" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="edge-020" value="" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;strokeColor=#000000;strokeWidth=1.25;endArrow=block;endFill=1;endSize=7;" edge="1" parent="1" source="node-stop_no" target="node-stop">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="624.57" y="1356.23" />
+              <mxPoint x="624.57" y="1403.22" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

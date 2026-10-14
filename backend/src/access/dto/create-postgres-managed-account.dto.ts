@@ -10,6 +10,7 @@ export class CreatePostgresManagedAccountDto {
   })
   username!: string;
 
-  @IsIn(['query_only', 'developer', 'delegated_admin'])
-  privilegeProfile!: 'query_only' | 'developer' | 'delegated_admin';
+  @IsIn(['connect_only', 'query_only', 'developer', 'delegated_admin'])
+  privilegeProfile!:
+    'connect_only' | 'query_only' | 'developer' | 'delegated_admin';
 }

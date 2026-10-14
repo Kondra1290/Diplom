@@ -1,0 +1,216 @@
+<?xml version='1.0' encoding='utf-8'?>
+<mxfile host="Visual Studio Code" modified="2026-10-04T12:50:09Z" agent="Codex; diagrams.net compatible" version="26.0.16" type="device" compressed="false">
+  <diagram id="14-token-setup-new-computer" name="Страница 1">
+    <mxGraphModel dx="1200" dy="800" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="840" pageHeight="1837" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="title" value="Настройка аппаратного токена на новом компьютере" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontFamily=Arial;fontSize=17;fontStyle=1;fontColor=#000000;" vertex="1" parent="1">
+          <mxGeometry x="50.00" y="16.00" width="739.75" height="42.00" as="geometry" />
+        </mxCell>
+        <mxCell id="node-start" value="Начало&lt;br&gt;К компьютеру подключён аппаратный токен пользователя" style="whiteSpace=wrap;html=1;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=11;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;shadow=0;glass=0;rounded=1;arcSize=50;" vertex="1" parent="1">
+          <mxGeometry x="333.61" y="115.05" width="395.24" height="59.04" as="geometry" />
+        </mxCell>
+        <mxCell id="node-select" value="Выбрать токен, который требуется&lt;br&gt;настроить на этом компьютере" style="whiteSpace=wrap;html=1;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=11;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;shadow=0;glass=0;shape=parallelogram;perimeter=parallelogramPerimeter;fixedSize=1;" vertex="1" parent="1">
+          <mxGeometry x="275.55" y="233.30" width="511.36" height="97.72" as="geometry" />
+        </mxCell>
+        <mxCell id="node-identify" value="Передать серверу сведения,&lt;br&gt;позволяющие распознать токен" style="whiteSpace=wrap;html=1;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=11;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;shadow=0;glass=0;rounded=0;" vertex="1" parent="1">
+          <mxGeometry x="397.98" y="390.24" width="266.50" height="59.04" as="geometry" />
+        </mxCell>
+        <mxCell id="node-registered" value="Токен зарегистрирован в системе&lt;br&gt;и разрешён к использованию?" style="whiteSpace=wrap;html=1;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=11;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;shadow=0;glass=0;rhombus;perimeter=rhombusPerimeter;rounded=0;" vertex="1" parent="1">
+          <mxGeometry x="290.59" y="508.49" width="481.27" height="97.72" as="geometry" />
+        </mxCell>
+        <mxCell id="node-prove" value="Подтвердить использование токена;&lt;br&gt;при необходимости ввести ПИН-код" style="whiteSpace=wrap;html=1;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=11;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;shadow=0;glass=0;rounded=0;" vertex="1" parent="1">
+          <mxGeometry x="386.59" y="665.43" width="266.50" height="59.04" as="geometry" />
+        </mxCell>
+        <mxCell id="node-authentic" value="Сервер подтвердил&lt;br&gt;подлинность токена?" style="whiteSpace=wrap;html=1;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=11;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;shadow=0;glass=0;rhombus;perimeter=rhombusPerimeter;rounded=0;" vertex="1" parent="1">
+          <mxGeometry x="352.94" y="783.69" width="322.40" height="97.72" as="geometry" />
+        </mxCell>
+        <mxCell id="node-receive" value="Получить с сервера сертификат,&lt;br&gt;выданный этому токену" style="whiteSpace=wrap;html=1;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=11;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;shadow=0;glass=0;rounded=0;" vertex="1" parent="1">
+          <mxGeometry x="265.87" y="940.65" width="266.50" height="59.04" as="geometry" />
+        </mxCell>
+        <mxCell id="node-certificate_ok" value="Сертификат принадлежит&lt;br&gt;подключённому токену?" style="whiteSpace=wrap;html=1;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=11;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;shadow=0;glass=0;rhombus;perimeter=rhombusPerimeter;rounded=0;" vertex="1" parent="1">
+          <mxGeometry x="139.97" y="1058.91" width="383.90" height="97.72" as="geometry" />
+        </mxCell>
+        <mxCell id="node-install" value="Установить сертификат для текущего пользователя&lt;br&gt;и связать его с аппаратным токеном" style="whiteSpace=wrap;html=1;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=11;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;shadow=0;glass=0;rounded=0;" vertex="1" parent="1">
+          <mxGeometry x="83.91" y="1215.85" width="352.53" height="59.04" as="geometry" />
+        </mxCell>
+        <mxCell id="node-ready" value="Токен и сертификат готовы&lt;br&gt;для входа в систему?" style="whiteSpace=wrap;html=1;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=11;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;shadow=0;glass=0;rhombus;perimeter=rhombusPerimeter;rounded=0;" vertex="1" parent="1">
+          <mxGeometry x="50.00" y="1334.11" width="397.56" height="97.72" as="geometry" />
+        </mxCell>
+        <mxCell id="node-rollback" value="Удалить вспомогательные сертификаты,&lt;br&gt;добавленные при неудачной настройке" style="whiteSpace=wrap;html=1;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=11;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;shadow=0;glass=0;rounded=0;" vertex="1" parent="1">
+          <mxGeometry x="316.66" y="1491.06" width="283.34" height="59.04" as="geometry" />
+        </mxCell>
+        <mxCell id="node-stop_ok" value="Токен готов к использованию на этом компьютере" style="whiteSpace=wrap;html=1;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=11;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;shadow=0;glass=0;rounded=0;" vertex="1" parent="1">
+          <mxGeometry x="107.97" y="1609.32" width="343.14" height="59.04" as="geometry" />
+        </mxCell>
+        <mxCell id="node-stop_no" value="Настройка не завершена" style="whiteSpace=wrap;html=1;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=11;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;shadow=0;glass=0;rounded=0;" vertex="1" parent="1">
+          <mxGeometry x="523.25" y="1609.32" width="266.50" height="59.04" as="geometry" />
+        </mxCell>
+        <mxCell id="node-stop" value="Конец" style="whiteSpace=wrap;html=1;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=11;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;shadow=0;glass=0;rounded=1;arcSize=50;" vertex="1" parent="1">
+          <mxGeometry x="323.95" y="1727.58" width="266.50" height="59.04" as="geometry" />
+        </mxCell>
+        <mxCell id="branch-label-004" value="Да" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontFamily=Arial;fontSize=10;fontColor=#000000;" vertex="1" parent="1">
+          <mxGeometry x="490.23" y="608.21" width="36.00" height="20.00" as="geometry" />
+        </mxCell>
+        <mxCell id="branch-label-005" value="Нет" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontFamily=Arial;fontSize=10;fontColor=#000000;" vertex="1" parent="1">
+          <mxGeometry x="775.86" y="560.35" width="36.00" height="20.00" as="geometry" />
+        </mxCell>
+        <mxCell id="branch-label-007" value="Да" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontFamily=Arial;fontSize=10;fontColor=#000000;" vertex="1" parent="1">
+          <mxGeometry x="473.14" y="883.41" width="36.00" height="20.00" as="geometry" />
+        </mxCell>
+        <mxCell id="branch-label-008" value="Нет" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontFamily=Arial;fontSize=10;fontColor=#000000;" vertex="1" parent="1">
+          <mxGeometry x="679.34" y="835.55" width="36.00" height="20.00" as="geometry" />
+        </mxCell>
+        <mxCell id="branch-label-010" value="Да" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontFamily=Arial;fontSize=10;fontColor=#000000;" vertex="1" parent="1">
+          <mxGeometry x="290.92" y="1158.63" width="36.00" height="20.00" as="geometry" />
+        </mxCell>
+        <mxCell id="branch-label-011" value="Нет" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontFamily=Arial;fontSize=10;fontColor=#000000;" vertex="1" parent="1">
+          <mxGeometry x="527.87" y="1110.77" width="36.00" height="20.00" as="geometry" />
+        </mxCell>
+        <mxCell id="branch-label-013" value="Да" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontFamily=Arial;fontSize=10;fontColor=#000000;" vertex="1" parent="1">
+          <mxGeometry x="207.78" y="1433.83" width="36.00" height="20.00" as="geometry" />
+        </mxCell>
+        <mxCell id="branch-label-014" value="Нет" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontFamily=Arial;fontSize=10;fontColor=#000000;" vertex="1" parent="1">
+          <mxGeometry x="451.56" y="1385.97" width="36.00" height="20.00" as="geometry" />
+        </mxCell>
+        <mxCell id="edge-001" value="" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;strokeColor=#000000;strokeWidth=1.25;endArrow=block;endFill=1;endSize=7;" edge="1" parent="1" source="node-start" target="node-select">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="531.23" y="174.74" />
+              <mxPoint x="531.23" y="221.56" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="edge-002" value="" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;strokeColor=#000000;strokeWidth=1.25;endArrow=block;endFill=1;endSize=7;" edge="1" parent="1" source="node-select" target="node-identify">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="531.23" y="331.44" />
+              <mxPoint x="531.23" y="378.59" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="edge-003" value="" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;strokeColor=#000000;strokeWidth=1.25;endArrow=block;endFill=1;endSize=7;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="node-identify" target="node-registered">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="531.23" y="449.61" />
+              <mxPoint x="531.23" y="496.92" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="edge-004" value="" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;strokeColor=#000000;strokeWidth=1.25;endArrow=block;endFill=1;endSize=7;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="node-registered" target="node-prove">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="519.84" y="606.72" />
+              <mxPoint x="519.84" y="654.44" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="edge-005" value="" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;strokeColor=#000000;strokeWidth=1.25;endArrow=block;endFill=1;endSize=7;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="node-registered" target="node-stop_no">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="723.61" y="557.35" />
+              <mxPoint x="723.61" y="1598.28" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="edge-006" value="" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;strokeColor=#000000;strokeWidth=1.25;endArrow=block;endFill=1;endSize=7;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="node-prove" target="node-authentic">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="519.84" y="724.80" />
+              <mxPoint x="519.84" y="772.03" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="edge-007" value="" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;strokeColor=#000000;strokeWidth=1.25;endArrow=block;endFill=1;endSize=7;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="node-authentic" target="node-receive">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="442.66" y="882.07" />
+              <mxPoint x="442.66" y="929.63" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="edge-008" value="" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;strokeColor=#000000;strokeWidth=1.25;endArrow=block;endFill=1;endSize=7;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="node-authentic" target="node-stop_no">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="637.68" y="832.55" />
+              <mxPoint x="637.68" y="1598.28" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="edge-009" value="" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;strokeColor=#000000;strokeWidth=1.25;endArrow=block;endFill=1;endSize=7;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="node-receive" target="node-certificate_ok">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="394.87" y="1000.00" />
+              <mxPoint x="394.87" y="1047.24" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="edge-010" value="" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;strokeColor=#000000;strokeWidth=1.25;endArrow=block;endFill=1;endSize=7;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="node-certificate_ok" target="node-install">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="288.20" y="1157.26" />
+              <mxPoint x="288.20" y="1204.81" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="edge-011" value="" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;strokeColor=#000000;strokeWidth=1.25;endArrow=block;endFill=1;endSize=7;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="node-certificate_ok" target="node-rollback">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="485.72" y="1107.77" />
+              <mxPoint x="485.72" y="1480.01" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="edge-012" value="" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;strokeColor=#000000;strokeWidth=1.25;endArrow=block;endFill=1;endSize=7;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="node-install" target="node-ready">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="260.17" y="1275.21" />
+              <mxPoint x="260.17" y="1322.50" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="edge-013" value="" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;strokeColor=#000000;strokeWidth=1.25;endArrow=block;endFill=1;endSize=7;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="node-ready" target="node-stop_ok">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="212.31" y="1432.41" />
+              <mxPoint x="212.31" y="1598.28" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="edge-014" value="" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;strokeColor=#000000;strokeWidth=1.25;endArrow=block;endFill=1;endSize=7;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="node-ready" target="node-rollback">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="382.12" y="1382.97" />
+              <mxPoint x="382.12" y="1480.01" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="edge-015" value="" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;strokeColor=#000000;strokeWidth=1.25;endArrow=block;endFill=1;endSize=7;" edge="1" parent="1" source="node-rollback" target="node-stop_no">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="561.63" y="1550.72" />
+              <mxPoint x="561.63" y="1597.70" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="edge-016" value="" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;strokeColor=#000000;strokeWidth=1.25;endArrow=block;endFill=1;endSize=7;" edge="1" parent="1" source="node-stop_ok" target="node-stop">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="387.52" y="1668.98" />
+              <mxPoint x="387.52" y="1715.96" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="edge-017" value="" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;strokeColor=#000000;strokeWidth=1.25;endArrow=block;endFill=1;endSize=7;" edge="1" parent="1" source="node-stop_no" target="node-stop">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="556.85" y="1668.98" />
+              <mxPoint x="556.85" y="1715.96" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

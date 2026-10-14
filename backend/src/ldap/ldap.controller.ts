@@ -2,20 +2,26 @@ import {
   Controller,
   ForbiddenException,
   Get,
+  Ip,
+  Optional,
   Res,
   UseGuards,
 } from '@nestjs/common';
 import type { Response } from 'express';
+import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
 
+import { AuditService } from '../audit/audit.service';
 import { ClientCertificateGuard } from '../auth/client-certificate.guard';
-import { AdministratorStationGuard } from '../auth/administrator-station.guard';
 import { ClientIdentity } from '../auth/client-identity.decorator';
-import { LdapService } from './ldap.service';
+import { LdapService, LdapUserIdentity } from './ldap.service';
 
 @Controller('ldap')
 export class LdapController {
-  constructor(private readonly ldapService: LdapService) {}
+  constructor(
+    private readonly ldapService: LdapService,
+    @Optional() private readonly auditService?: AuditService,
+  ) {}
 
   @Get('status')
   getStatus(): { configured: boolean } {
@@ -26,12 +32,51 @@ export class LdapController {
 
   @Get('me')
   @UseGuards(ClientCertificateGuard)
-  getCurrentIdentity(@ClientIdentity() clientIdentity: string) {
-    return this.ldapService.findIdentity(clientIdentity);
+  async getCurrentIdentity(
+    @ClientIdentity() clientIdentity: string,
+    @Ip() ipAddress?: string,
+  ) {
+    try {
+      const identity = await this.ldapService.findIdentity(clientIdentity);
+      await this.auditService?.record({
+        correlationId: randomUUID(),
+        eventTypeCode: 'USER_LOGIN_SUCCEEDED',
+        resultCode: 'SUCCESS',
+        severityCode: 'INFO',
+        actionCode: 'authenticate_user',
+        objectTypeCode: 'LDAP_USER',
+        actorUsername: identity.username,
+        actorRole: identity.role,
+        actorGroups: identity.groups,
+        objectName: identity.username,
+        ipAddress,
+        message: 'Пользователь успешно прошёл аутентификацию по сертификату',
+      });
+      return identity;
+    } catch (error: unknown) {
+      await this.auditService
+        ?.record({
+          correlationId: randomUUID(),
+          eventTypeCode: 'USER_LOGIN_FAILED',
+          resultCode: 'DENY',
+          severityCode: 'WARN',
+          actionCode: 'authenticate_user',
+          objectTypeCode: 'LDAP_USER',
+          actorUsername: clientIdentity || 'unknown',
+          objectName: clientIdentity || undefined,
+          ipAddress,
+          message:
+            error instanceof Error
+              ? error.message.slice(0, 500)
+              : 'Пользователь не найден в OpenLDAP',
+        })
+        .catch(() => undefined);
+      throw error;
+    }
   }
 
   @Get('admin-login')
-  @UseGuards(ClientCertificateGuard, AdministratorStationGuard)
+  @UseGuards(ClientCertificateGuard)
   async completeAdministratorLogin(
     @ClientIdentity() clientIdentity: string,
     @Res() response: Response,
@@ -62,17 +107,21 @@ export class LdapController {
   }
 
   @Get('admin-console')
-  @UseGuards(ClientCertificateGuard, AdministratorStationGuard)
+  @UseGuards(ClientCertificateGuard)
   async renderAdministratorConsole(
     @ClientIdentity() clientIdentity: string,
     @Res() response: Response,
   ): Promise<void> {
-    await this.requireSystemAdministrator(clientIdentity);
+    const identity = await this.ldapService.findIdentity(clientIdentity);
+    if (!identity.canManageSystem) {
+      this.redirectToIdentityConsole(identity, response);
+      return;
+    }
     this.sendFrontendConsole(response);
   }
 
   @Get('admin-presence')
-  @UseGuards(ClientCertificateGuard, AdministratorStationGuard)
+  @UseGuards(ClientCertificateGuard)
   async verifyAdministratorPresence(
     @ClientIdentity() clientIdentity: string,
   ): Promise<{ present: true }> {
@@ -88,9 +137,8 @@ export class LdapController {
   ): Promise<void> {
     const identity = await this.ldapService.findIdentity(clientIdentity);
     if (!identity.canApproveAccess || identity.canManageSystem) {
-      throw new ForbiddenException(
-        'The presented certificate does not belong to an access approver',
-      );
+      this.redirectToIdentityConsole(identity, response);
+      return;
     }
     this.sendFrontendConsole(response);
   }
@@ -103,9 +151,8 @@ export class LdapController {
   ): Promise<void> {
     const identity = await this.ldapService.findIdentity(clientIdentity);
     if (identity.canManageSystem || identity.canApproveAccess) {
-      throw new ForbiddenException(
-        'The presented certificate belongs to a management console user',
-      );
+      this.redirectToIdentityConsole(identity, response);
+      return;
     }
     this.sendFrontendConsole(response);
   }
@@ -121,6 +168,18 @@ export class LdapController {
         'index.html',
       ),
     );
+  }
+
+  private redirectToIdentityConsole(
+    identity: LdapUserIdentity,
+    response: Response,
+  ): void {
+    const location = identity.canManageSystem
+      ? '/ldap/admin-console'
+      : identity.canApproveAccess
+        ? '/ldap/approver-console'
+        : '/ldap/access-console';
+    response.redirect(303, location);
   }
 
   private async requireSystemAdministrator(

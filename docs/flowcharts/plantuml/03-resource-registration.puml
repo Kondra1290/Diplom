@@ -1,0 +1,93 @@
+@startuml
+title Регистрация защищённого ресурса
+top to bottom direction
+skinparam linetype ortho
+skinparam shadowing false
+skinparam backgroundColor white
+skinparam defaultFontName Arial
+skinparam defaultFontSize 12
+skinparam ArrowColor black
+skinparam ArrowThickness 1.2
+skinparam activityBackgroundColor white
+skinparam activityBorderColor black
+skinparam activityDiamondBackgroundColor white
+skinparam activityDiamondBorderColor black
+skinparam activityStartColor black
+skinparam activityEndColor black
+skinparam conditionStyle diamond
+skinparam ConditionEndStyle hline
+skinparam nodesep 35
+skinparam ranksep 45
+
+label node_start
+:**Начало
+Администратор добавляет ресурс**; <<task>>
+goto node_input
+
+label node_input
+:Ввести код, название, URL, профиль,
+TTL, состояние и требование согласования; <<input>>
+goto node_credential
+
+label node_credential
+:Выбрать зарегистрированную
+управляемую учётную запись; <<input>>
+goto node_validate
+
+label node_validate
+:Проверить адрес, протокол, профиль
+коннектора и допустимую цель;
+goto node_valid
+
+label node_valid
+if (Параметры допустимы?) then (Да)
+  goto node_critical
+else (Нет)
+  goto node_error
+endif
+
+label node_critical
+if (Ресурс критический
+или административный?) then (Да)
+  goto node_protect_approval
+else (Нет)
+  goto node_credential_merge
+endif
+
+label node_protect_approval
+:Включить обязательное согласование
+и заблокировать прямое изменение политики;
+goto node_credential_merge
+
+label node_credential_merge
+:;
+goto node_credential_ok
+
+label node_credential_ok
+if (Ссылка на учётные данные
+действительна?) then (Да)
+  goto node_store
+else (Нет)
+  goto node_error
+endif
+
+label node_store
+:Сохранить метаданные и выбранное состояние
+ресурса без значения секрета;
+goto node_audit
+
+label node_audit
+:Записать результат регистрации
+в журнал аудита;
+goto node_stop
+
+label node_error
+:Отклонить регистрацию
+без сохранения секрета;
+goto node_audit
+
+label node_stop
+:**Конец**; <<task>>
+stop
+
+@enduml

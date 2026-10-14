@@ -27,4 +27,16 @@ export class DemoCertificateRevocation {
 
   @Column({ name: 'restored_at', type: 'timestamptz', nullable: true })
   restoredAt!: Date | null;
+
+  @Column({ name: 'last_suspended_at', type: 'timestamptz', nullable: true })
+  lastSuspendedAt!: Date | null;
+
+  @Column({ name: 'last_restored_at', type: 'timestamptz', nullable: true })
+  lastRestoredAt!: Date | null;
+
+  @Column({ name: 'certificate_bound_at', type: 'timestamptz', nullable: true })
+  certificateBoundAt!: Date | null;
+
+  @Column({ name: 'certificate_valid_to', type: 'timestamptz', nullable: true })
+  certificateValidTo!: Date | null;
 }

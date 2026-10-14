@@ -5,14 +5,17 @@ import {
   Optional,
   UnauthorizedException,
 } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
 import { TLSSocket } from 'node:tls';
 
+import { AuditService } from '../audit/audit.service';
 import { normalizeCertificateSerialNumber } from './certificate-serial';
 import { AuthenticatedRequest } from './client-identity.decorator';
 import { DemoCertificateRevocationService } from './demo-certificate-revocation.service';
 import {
   isConfiguredHardwareAdminCertificate,
   isHardwareAdminCertificateAllowed,
+  isTestAdminDemoCertificateAllowed,
 } from './hardware-admin-certificate-policy';
 import { HardwareTokenValidationService } from './hardware-token-validation.service';
 
@@ -41,10 +44,24 @@ export class ClientCertificateGuard implements CanActivate {
     private readonly demoCertificateRevocations: DemoCertificateRevocationService,
     @Optional()
     private readonly hardwareTokens?: HardwareTokenValidationService,
+    @Optional()
+    private readonly auditService?: AuditService,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest<AuthenticatedRequest>();
+
+    try {
+      return await this.validateRequest(request);
+    } catch (error: unknown) {
+      await this.recordFailedLogin(request, error);
+      throw error;
+    }
+  }
+
+  private async validateRequest(
+    request: AuthenticatedRequest,
+  ): Promise<boolean> {
     const socket = request.socket;
 
     if (!(socket instanceof TLSSocket) || !socket.authorized) {
@@ -76,6 +93,18 @@ export class ClientCertificateGuard implements CanActivate {
       ? await this.hardwareTokens.isRegisteredCertificate(serialNumber)
       : false;
 
+    const quarantinedHardwareCertificate =
+      !registeredHardwareToken &&
+      this.hardwareTokens &&
+      typeof this.hardwareTokens.isQuarantinedCertificate === 'function'
+        ? await this.hardwareTokens.isQuarantinedCertificate(serialNumber)
+        : false;
+    if (quarantinedHardwareCertificate) {
+      throw new UnauthorizedException(
+        'Сертификат аппаратного токена ещё не прошёл подтверждение владения закрытым ключом',
+      );
+    }
+
     if (registeredHardwareToken) {
       await this.hardwareTokens!.validateAndActivateFirstUse(
         identity,
@@ -89,9 +118,14 @@ export class ClientCertificateGuard implements CanActivate {
     > = registeredHardwareToken ? 'REGISTERED_HARDWARE_TOKEN' : 'SOFTWARE_DEMO';
 
     if (!registeredHardwareToken) {
-      if (await this.hardwareTokens?.hasBoundTokenForOwner(identity)) {
+      const allowedTestAdministratorCertificate =
+        isTestAdminDemoCertificateAllowed(identity, serialNumber);
+      if (
+        !allowedTestAdministratorCertificate &&
+        (await this.hardwareTokens?.hasBoundTokenForOwner(identity))
+      ) {
         throw new UnauthorizedException(
-          'Для пользователя зарегистрирован аппаратный токен; демонстрационный программный сертификат использовать нельзя',
+          'Браузер предъявил старый программный сертификат пользователя. Перезапустите браузер и выберите аппаратный сертификат этого пользователя, выпущенный Password Manager Vault Intermediate CA',
         );
       }
 
@@ -121,5 +155,39 @@ export class ClientCertificateGuard implements CanActivate {
     request.clientCertificateKind = certificateKind;
 
     return true;
+  }
+
+  private async recordFailedLogin(
+    request: AuthenticatedRequest,
+    error: unknown,
+  ): Promise<void> {
+    if (request.path !== '/ldap/me' || !this.auditService) return;
+
+    const socket = request.socket;
+    const certificate =
+      socket instanceof TLSSocket && socket.authorized
+        ? socket.getPeerCertificate()
+        : undefined;
+    const identity = certificate
+      ? extractClientCertificateIdentity(certificate)
+      : undefined;
+
+    await this.auditService
+      .record({
+        correlationId: randomUUID(),
+        eventTypeCode: 'USER_LOGIN_FAILED',
+        resultCode: 'DENY',
+        severityCode: 'WARN',
+        actionCode: 'authenticate_user',
+        objectTypeCode: 'CLIENT_CERTIFICATE',
+        actorUsername: identity ?? 'unknown',
+        objectName: identity,
+        ipAddress: request.ip,
+        message:
+          error instanceof Error
+            ? error.message.slice(0, 500)
+            : 'Аутентификация по клиентскому сертификату не выполнена',
+      })
+      .catch(() => undefined);
   }
 }

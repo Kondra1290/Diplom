@@ -1,0 +1,93 @@
+digraph G {
+  graph [
+    label="Регистрация и привязка аппаратного токена",
+    labelloc="t",
+    labeljust="c",
+    fontname="Arial",
+    fontsize=18,
+    rankdir=TB,
+    splines=ortho,
+    ordering=out,
+    nodesep=0.48,
+    ranksep=0.54,
+    pad=0.28,
+    margin=0.08,
+    bgcolor="white",
+    outputorder="edgesfirst",
+    forcelabels=true
+  ];
+  node [
+    shape=box,
+    fontname="Arial",
+    fontsize=12,
+    color="black",
+    fontcolor="black",
+    penwidth=1.35,
+    width=3.25,
+    height=0.72,
+    margin="0.16,0.10"
+  ];
+  edge [
+    fontname="Arial",
+    fontsize=11,
+    color="black",
+    fontcolor="black",
+    penwidth=1.25,
+    arrowsize=0.78,
+    labelfloat=true
+  ];
+
+
+  start [shape=box, style="rounded", label="Начало\nАдминистратор создаёт заявку для пользователя"];
+  approval [shape=record, label=" |Согласовать заявку\nпо схеме 06| "];
+  approved [shape=diamond, label="Заявка одобрена?"];
+  agent [shape=record, label=" |Разрешить работу программы регистрации\nпо схеме 10| "];
+  agent_ok [shape=diamond, label="Программа получила разрешение\nдля этой заявки?"];
+  select_token [shape=parallelogram, label="Выбрать токен будущего владельца\nотдельно от токена администратора"];
+  create_key [label="Создать в выбранном токене\nнеэкспортируемую ключевую пару"];
+  csr [shape=parallelogram, label="Сформировать запрос на сертификат\nи передать сведения об устройстве"];
+  csr_ok [shape=diamond, label="Запрос и физический токен\nдопустимы?"];
+  sign [label="Удостоверяющий центр выпускает\nклиентский сертификат"];
+  install [label="Установить сертификат\nна аппаратный токен"];
+  challenge [label="Подписать проверочное сообщение\nи проверить подпись"];
+  proof_ok [shape=diamond, label="Владение ключом\nподтверждено?"];
+  replacement [shape=diamond, label="Вид регистрации:\nпервичная, повторная\nили замена?"];
+  repeat_route [shape=point, width=0.01, height=0.01, label="", style=invis];
+  replace_route [shape=point, width=0.01, height=0.01, label="", style=invis];
+  replace_old [label="Закрыть сеансы владельца и отметить\nпрежние токены как заменённые"];
+  pending [label="Перевести новый токен в ожидание\nпервого входа и передать владельцу"];
+  login_ok [shape=diamond, label="Первый вход с сертификатом токена\nуспешен?"];
+  wait_login [label="Оставить токен в ожидании\nдо следующей попытки входа"];
+  active [label="Разрешить использование токена\nи записать событие в журнал"];
+  fail [label="Завершить заявку\nбез действующей привязки"];
+  stop [shape=box, style="rounded", label="Конец"];
+
+  start -> approval -> approved:n;
+  approved:s -> agent:n [xlabel="Да"];
+  approved:e -> fail:n [xlabel="Нет"];
+  agent -> agent_ok:n;
+  agent_ok:s -> select_token:n [xlabel="Да"];
+  agent_ok:e -> fail:n [xlabel="Нет"];
+  select_token -> create_key -> csr -> csr_ok:n;
+  csr_ok:s -> sign:n [xlabel="Да"];
+  csr_ok:e -> fail:n [xlabel="Нет"];
+  sign -> install -> challenge -> proof_ok:n;
+  proof_ok:s -> replacement:n [xlabel="Да"];
+  proof_ok:e -> fail:n [xlabel="Нет"];
+  replacement:w -> repeat_route:n [xlabel="Повторная"];
+  replacement:e -> replace_route:n [xlabel="Замена"];
+  replacement:s -> pending:n [xlabel="Первичная"];
+  repeat_route -> replace_old:n;
+  replace_route -> replace_old:n;
+  replace_old -> pending;
+  pending -> login_ok:n;
+  login_ok:s -> active:n [xlabel="Да"];
+  login_ok:e -> wait_login:n [xlabel="Нет"];
+  active -> stop;
+  wait_login -> stop;
+  fail -> stop;
+
+  { rank=same; repeat_route; replace_route; }
+  { rank=same; pending; fail; }
+
+}

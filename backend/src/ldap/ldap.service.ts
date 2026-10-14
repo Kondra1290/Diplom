@@ -102,6 +102,41 @@ export class LdapService {
     }
   }
 
+  async findExistingUsernames(usernames: string[]): Promise<Set<string>> {
+    const normalizedUsernames = [
+      ...new Set(
+        usernames
+          .map((username) => username.trim().toLowerCase())
+          .filter(Boolean),
+      ),
+    ];
+    const existingUsernames = new Set<string>();
+    const client = this.createClient();
+
+    try {
+      await this.bindServiceAccount(client);
+
+      for (const username of normalizedUsernames) {
+        try {
+          const user = await this.findUser(client, username);
+          existingUsernames.add(
+            this.readRequiredString(user, 'uid').trim().toLowerCase(),
+          );
+        } catch (error: unknown) {
+          if (!(error instanceof UnauthorizedException)) throw error;
+        }
+      }
+
+      return existingUsernames;
+    } catch {
+      throw new ServiceUnavailableException(
+        'Не удалось проверить существование пользователей',
+      );
+    } finally {
+      await client.unbind().catch(() => undefined);
+    }
+  }
+
   private async bindServiceAccount(client: Client): Promise<void> {
     const bindDn = this.configService.get<string>('LDAP_BIND_DN');
     const bindPassword = this.configService.get<string>('LDAP_BIND_PASSWORD');

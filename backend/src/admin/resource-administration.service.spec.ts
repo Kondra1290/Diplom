@@ -246,7 +246,7 @@ describe('ResourceAdministrationService', () => {
     });
   });
 
-  it('rejects JIT for a privileged PostgreSQL credential', async () => {
+  it('forces static credentials even for a legacy caller that sends dynamicAccounts', async () => {
     const postgresReference = {
       id: credentialReferenceId,
       label: 'PostgreSQL superuser',
@@ -271,6 +271,8 @@ describe('ResourceAdministrationService', () => {
           connectorProfileCode: 'postgres-v1',
           targetUrl: 'postgresql://192.168.56.11:5433/protected_resource_demo',
           dynamicAccounts: true,
+        } as Parameters<typeof service.create>[0] & {
+          dynamicAccounts: boolean;
         },
         {
           actor: {
@@ -282,10 +284,10 @@ describe('ResourceAdministrationService', () => {
           },
         },
       ),
-    ).rejects.toThrow(
-      'JIT нельзя включать для критического ресурса с привилегированной учётной записью',
+    ).resolves.toMatchObject({ dynamicAccounts: false });
+    expect(repository.save).toHaveBeenCalledWith(
+      expect.objectContaining({ dynamicAccounts: false }),
     );
-    expect(repository.save).not.toHaveBeenCalled();
   });
 
   it('lists only opaque credential identifiers and labels', async () => {
@@ -302,7 +304,11 @@ describe('ResourceAdministrationService', () => {
     ]);
 
     await expect(service.listCredentialReferences()).resolves.toEqual([
-      { id: credentialReferenceId, label: 'Reports account' },
+      {
+        id: credentialReferenceId,
+        label: 'Reports account',
+        ownerUsername: null,
+      },
     ]);
   });
 

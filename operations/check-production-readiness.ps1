@@ -31,8 +31,6 @@ function Require-ProductionSetting {
 foreach ($name in @(
   'NODE_ENV',
   'FRONTEND_ORIGINS',
-  'STATION_BOOTSTRAP_PORT',
-  'STATION_BOOTSTRAP_PUBLIC_URL',
   'HTTPS_KEY_PATH',
   'HTTPS_CERT_PATH',
   'HTTPS_CA_PATH',
@@ -53,7 +51,6 @@ foreach ($name in @(
   'VAULT_ROLE_ID',
   'VAULT_ROTATION_ROLE_ID',
   'VAULT_CA_PATH',
-  'VAULT_PKI_STATION_ROLE',
   'PGHOST',
   'PGPORT',
   'PGUSER',
@@ -71,6 +68,13 @@ foreach ($name in @(
   'ACCESS_SESSION_AUTHORIZATION_CACHE_MS'
 )) {
   Require-ProductionSetting -Name $name
+}
+
+if (-not (($settings.ENROLLMENT_AGENT_PORT) -or ($settings.STATION_BOOTSTRAP_PORT))) {
+  Add-ReadinessIssue 'Required production setting is missing: ENROLLMENT_AGENT_PORT'
+}
+if (-not (($settings.ENROLLMENT_AGENT_PUBLIC_URL) -or ($settings.STATION_BOOTSTRAP_PUBLIC_URL))) {
+  Add-ReadinessIssue 'Required production setting is missing: ENROLLMENT_AGENT_PUBLIC_URL'
 }
 
 if ($settings.NODE_ENV -ne 'production') {

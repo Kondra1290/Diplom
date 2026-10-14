@@ -1,0 +1,28 @@
+@startuml
+!include _sequence-style.puml
+title Получение доступа к ресурсу
+autonumber
+
+participant "React и Vite" as Frontend
+boundary "Клиентские сертификаты\nи mTLS" as Mtls
+participant "NestJS backend" as Backend
+database "PostgreSQL\nслужебная база PAM\npassword_manager" as PamDB
+database "OpenLDAP" as LDAP
+participant "OPA" as OPA
+collections "HashiCorp Vault" as Vault
+
+Frontend -> Mtls : Запросить доступ к ресурсу
+Mtls -> Backend : Передать подтверждённый запрос
+Backend -> PamDB : Получить ресурс и назначение пользователя
+PamDB --> Backend : Вернуть рабочие данные доступа
+Backend -> LDAP : Получить актуальные группы и атрибуты
+LDAP --> Backend : Вернуть данные пользователя
+Backend -> OPA : Проверить право доступа
+OPA --> Backend : Разрешить действие
+Backend -> Vault : Получить назначенный секрет ресурса
+Vault --> Backend : Передать секрет по защищённому каналу
+Backend -> PamDB : Сохранить состояние открытого доступа
+PamDB --> Backend : Подтвердить сохранение
+Backend --> Mtls : Подтвердить открытие доступа
+Mtls --> Frontend : Показать результат
+@enduml

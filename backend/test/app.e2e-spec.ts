@@ -235,22 +235,14 @@ describe('Password Manager mTLS API (e2e)', () => {
     expect(ordinaryUserResponse.statusCode).toBe(403);
   });
 
-  it('filters and exports audit data for an administrator', async () => {
+  it('filters audit data for an administrator', async () => {
     const filtered = await apiRequest<AuditLogResponse[]>(
       '/audit?limit=10&offset=0&actorUsername=ivanov',
       clients.admin1,
     );
-    const exported = await apiRequest<string>(
-      '/audit/export?actorUsername=ivanov',
-      clients.admin1,
-    );
-
     expect(filtered.statusCode).toBe(200);
     expect(
       filtered.body.every((event) => event.actorUsername === 'ivanov'),
     ).toBe(true);
-    expect(exported.statusCode).toBe(200);
-    expect(exported.headers['content-type']).toContain('text/csv');
-    expect(exported.body).toContain('actor_username');
   });
 });

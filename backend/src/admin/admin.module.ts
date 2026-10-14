@@ -4,7 +4,6 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { AccessModule } from '../access/access.module';
 import { AuditModule } from '../audit/audit.module';
 import { AuthModule } from '../auth/auth.module';
-import { AdministratorStationModule } from '../auth/administrator-station.module';
 import { IntegrationsModule } from '../integrations/integrations.module';
 import { LdapModule } from '../ldap/ldap.module';
 import { ResourceModule } from '../resources/resource.module';
@@ -24,19 +23,28 @@ import {
 } from './resource-policy-change.controller';
 import { ResourcePolicyChangeService } from './resource-policy-change.service';
 import { HardwareToken } from '../auth/hardware-token.entity';
-import {
-  EnrollmentStation,
-  TokenEnrollmentRequest,
-} from './token-enrollment.entity';
+import { TokenEnrollmentRequest } from './token-enrollment.entity';
 import { TokenEnrollmentService } from './token-enrollment.service';
-import { EnrollmentStationGuard } from './enrollment-station.guard';
+import { TokenSetupChallenge } from './token-setup-challenge.entity';
+import { EnrollmentAgentLifecycleService } from './enrollment-agent-lifecycle.service';
+import { TokenSetupService } from './token-setup.service';
 import {
-  EnrollmentStationController,
   TokenEnrollmentAdminController,
   TokenEnrollmentApproverController,
 } from './token-enrollment.controller';
-import { EnrollmentStationRequest } from './enrollment-station-onboarding.entity';
-import { EnrollmentStationOnboardingService } from './enrollment-station-onboarding.service';
+import { HardwareTokenActionRequest } from './hardware-token-action-request.entity';
+import { HardwareTokenActionRequestService } from './hardware-token-action-request.service';
+import { TokenEnrollmentScriptService } from './token-enrollment-script.service';
+import { TrustedDevice } from './trusted-device.entity';
+import {
+  TrustedDeviceApproverController,
+  TrustedDeviceController,
+} from './trusted-device.controller';
+import { TrustedDeviceService } from './trusted-device.service';
+import { SoftwareCertificateEnrollment } from './software-certificate-enrollment.entity';
+import { SoftwareCertificateEnrollmentService } from './software-certificate-enrollment.service';
+import { SoftwareCertificateEnrollmentScriptService } from './software-certificate-enrollment-script.service';
+import { SoftwareCertificateEnrollmentController } from './software-certificate-enrollment.controller';
 
 @Module({
   imports: [
@@ -44,12 +52,13 @@ import { EnrollmentStationOnboardingService } from './enrollment-station-onboard
       CredentialRotationJob,
       ResourcePolicyChange,
       HardwareToken,
-      EnrollmentStation,
+      HardwareTokenActionRequest,
       TokenEnrollmentRequest,
-      EnrollmentStationRequest,
+      TokenSetupChallenge,
+      TrustedDevice,
+      SoftwareCertificateEnrollment,
     ]),
     AuthModule,
-    AdministratorStationModule,
     LdapModule,
     AuditModule,
     ResourceModule,
@@ -64,7 +73,9 @@ import { EnrollmentStationOnboardingService } from './enrollment-station-onboard
     ResourcePolicyChangeApproverController,
     TokenEnrollmentAdminController,
     TokenEnrollmentApproverController,
-    EnrollmentStationController,
+    TrustedDeviceController,
+    TrustedDeviceApproverController,
+    SoftwareCertificateEnrollmentController,
   ],
   providers: [
     DemoCertificateAdministrationService,
@@ -74,9 +85,14 @@ import { EnrollmentStationOnboardingService } from './enrollment-station-onboard
     LdapManagementCredentialService,
     ResourcePolicyChangeService,
     TokenEnrollmentService,
-    EnrollmentStationOnboardingService,
-    EnrollmentStationGuard,
+    HardwareTokenActionRequestService,
+    TokenSetupService,
+    EnrollmentAgentLifecycleService,
+    TokenEnrollmentScriptService,
+    TrustedDeviceService,
+    SoftwareCertificateEnrollmentService,
+    SoftwareCertificateEnrollmentScriptService,
   ],
-  exports: [EnrollmentStationOnboardingService],
+  exports: [TokenEnrollmentService, EnrollmentAgentLifecycleService],
 })
 export class AdminModule {}

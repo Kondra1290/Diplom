@@ -1,4 +1,4 @@
-param(
+﻿param(
   [switch]$SkipFrontend,
   [switch]$Production
 )
@@ -17,6 +17,7 @@ $backendRoot = Join-Path $script:ProjectRoot 'backend'
 $frontendRoot = Join-Path $script:ProjectRoot 'frontend'
 $databaseSettings = Get-PostgresRuntimeSettings
 $resourceDatabaseSettings = Get-PostgresResourceRuntimeSettings
+$targetSettings = Get-TargetRuntimeSettings
 
 if ($Production) {
   Push-Location $backendRoot
@@ -121,11 +122,11 @@ if (-not (Test-LdapsEndpoint -Uri $ldapSettings.Url -CaPath $ldapSettings.CaPath
   throw "OpenLDAP LDAPS is unavailable or its certificate could not be verified at $($ldapSettings.Url). On Ubuntu Server run: sudo systemctl status slapd && sudo ss -lntp | grep ':636'"
 }
 
-if (-not (Test-TargetMtlsEndpoint -Uri 'https://192.168.56.11:8443/health/demo')) {
+if (-not (Test-TargetMtlsEndpoint -Uri $targetSettings.DemoHealthUrl)) {
   throw 'Brokered demo resource mTLS health check failed. On Ubuntu Desktop run: sudo systemctl start password-manager-demo. If the unit is not installed, run: sudo bash /media/sf_Diplom/demo-resource/install-systemd-service.sh'
 }
 
-if (-not (Test-TargetMtlsEndpoint -Uri 'https://192.168.56.11:8443/health/grafana')) {
+if (-not (Test-TargetMtlsEndpoint -Uri $targetSettings.GrafanaHealthUrl)) {
   throw 'Grafana mTLS health check failed. Verify grafana-server on 127.0.0.1:3000 and the resource gateway on 8443.'
 }
 
@@ -237,17 +238,24 @@ if (-not (Test-TcpPort -HostName 'localhost' -Port 3000)) {
     Wait-TcpPort -HostName 'localhost' -Port 3000 -ServiceName 'Backend' -TimeoutSeconds 45
 
     $backendSettings = Import-EnvironmentSettings -Path (Join-Path $backendRoot '.env')
-    $bootstrapPort = 0
+    $agentPort = 0
+    $configuredAgentPort = if ($backendSettings.ContainsKey('ENROLLMENT_AGENT_PORT')) {
+      $backendSettings.ENROLLMENT_AGENT_PORT
+    } else {
+      $backendSettings.STATION_BOOTSTRAP_PORT
+    }
     if (
-      $backendSettings.ContainsKey('STATION_BOOTSTRAP_PORT') -and
-      [int]::TryParse($backendSettings.STATION_BOOTSTRAP_PORT, [ref]$bootstrapPort) -and
-      $bootstrapPort -gt 0
+      [int]::TryParse($configuredAgentPort, [ref]$agentPort) -and
+      $agentPort -gt 0
     ) {
       Wait-TcpPort `
         -HostName 'localhost' `
-        -Port $bootstrapPort `
-        -ServiceName 'Station bootstrap' `
+        -Port $agentPort `
+        -ServiceName 'Интерфейс службы регистрации аппаратных токенов' `
         -TimeoutSeconds 45
+      if (-not (Test-HttpEndpoint -Uri "https://localhost:$agentPort/health")) {
+        throw 'Интерфейс службы регистрации аппаратных токенов открыл порт, но не прошёл проверку готовности.'
+      }
     }
   } finally {
     Remove-Item Env:VAULT_WRAPPED_SECRET_ID -ErrorAction SilentlyContinue

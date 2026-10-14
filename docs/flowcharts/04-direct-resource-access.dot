@@ -1,0 +1,81 @@
+digraph G {
+  graph [
+    label="Получение доступа без согласования",
+    labelloc="t",
+    labeljust="c",
+    fontname="Arial",
+    fontsize=18,
+    rankdir=TB,
+    splines=ortho,
+    ordering=out,
+    nodesep=0.62,
+    ranksep=0.72,
+    pad=0.28,
+    margin=0.08,
+    bgcolor="white",
+    outputorder="edgesfirst",
+    forcelabels=true
+  ];
+  node [
+    shape=box,
+    fontname="Arial",
+    fontsize=12,
+    color="black",
+    fontcolor="black",
+    penwidth=1.35,
+    width=3.25,
+    height=0.72,
+    margin="0.16,0.10"
+  ];
+  edge [
+    fontname="Arial",
+    fontsize=11,
+    color="black",
+    fontcolor="black",
+    penwidth=1.25,
+    arrowsize=0.78,
+    labelfloat=true
+  ];
+
+
+  start [shape=box, style="rounded", label="Начало\nПользователь выбирает ресурс"];
+  request [shape=parallelogram, label="Отправить запрос\nна создание доступа"];
+  identity [label="Повторно проверить клиентский сертификат PAM,\nпользователя OpenLDAP, назначение и ресурс"];
+  base_ok [shape=diamond, label="Базовые проверки\nпройдены?"];
+  opa [label="Передать в OPA доверенный контекст:\nпользователь, ресурс, группы и время"];
+  allowed [shape=diamond, label="OPA разрешил доступ?"];
+  credential [label="Определить учётную запись, назначенную\nпользователю для выбранного ресурса"];
+  vault [label="Получить из Vault логин и пароль\nназначенной учётной записи"];
+  secret_ok [shape=diamond, label="Реквизиты получены?"];
+  connect [label="Коннектор устанавливает\nсессию с целевым ресурсом"];
+  connected [shape=diamond, label="Сессия создана?"];
+  save [label="Сохранить session ID, TTL\nи непрозрачное состояние"];
+  response [shape=parallelogram, label="Вернуть launch URL и срок\nбез передачи секрета"];
+  deny [label="Зафиксировать безопасный отказ\nбез обращения к целевому ресурсу"];
+  cleanup [label="Закрыть созданное соединение\nи очистить реквизиты из памяти"];
+  audit_ok [label="Записать успешное создание сессии\nв журнал аудита"];
+  audit_no [label="Записать отказ или ошибку\nв журнал аудита"];
+  stop_ok [shape=box, label="Сессия доступна"];
+  stop_no [shape=box, label="Доступ не создан"];
+
+  start -> request -> identity -> base_ok:n;
+  base_ok:s -> opa:n [xlabel="Да"];
+  base_ok:e -> deny:n [xlabel="Нет"];
+  opa -> allowed:n;
+  allowed:s -> credential:n [xlabel="Да"];
+  allowed:e -> deny:n [xlabel="Нет"];
+  credential -> vault;
+  vault -> secret_ok:n;
+  secret_ok:s -> connect:n [xlabel="Да"];
+  secret_ok:e -> cleanup:n [xlabel="Нет"];
+  connect -> connected:n;
+  connected:s -> save:n [xlabel="Да"];
+  connected:e -> cleanup:n [xlabel="Нет"];
+  save -> audit_ok -> response -> stop_ok;
+  cleanup -> audit_no -> stop_no;
+  deny -> audit_no;
+  stop [shape=box, style="rounded", label="Конец"];
+  stop_ok -> stop;
+  stop_no -> stop;
+
+}

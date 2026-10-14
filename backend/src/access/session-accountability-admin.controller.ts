@@ -7,13 +7,12 @@ import {
 } from '@nestjs/common';
 
 import { ClientCertificateGuard } from '../auth/client-certificate.guard';
-import { AdministratorStationGuard } from '../auth/administrator-station.guard';
 import { ClientIdentity } from '../auth/client-identity.decorator';
 import { LdapService } from '../ldap/ldap.service';
 import { AccessRequestService } from './access-request.service';
 
 @Controller('admin/access-sessions')
-@UseGuards(ClientCertificateGuard, AdministratorStationGuard)
+@UseGuards(ClientCertificateGuard)
 export class SessionAccountabilityAdminController {
   constructor(
     private readonly accessRequestService: AccessRequestService,

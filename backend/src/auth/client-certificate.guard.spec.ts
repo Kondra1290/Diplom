@@ -8,13 +8,14 @@ import {
 import {
   isConfiguredHardwareAdminCertificate,
   isHardwareAdminCertificateAllowed,
+  isTestAdminDemoCertificateAllowed,
 } from './hardware-admin-certificate-policy';
 
 describe('extractClientCertificateIdentity', () => {
   it('uses the constrained PAM URI SAN for a Vault-issued hardware certificate', () => {
     expect(
       extractClientCertificateIdentity({
-        subject: { CN: 'pam-hardware-client.corp.test' },
+        subject: { CN: 'ivanov.pam-token.corp.test' },
         subjectaltname: 'URI:urn:pam:user:ivanov',
       }),
     ).toBe('ivanov');
@@ -78,16 +79,50 @@ describe('isHardwareAdminCertificateAllowed', () => {
       }),
     ).toBe(true);
   });
+
+  it('allows the administrator demonstration certificate only in local test-rebind mode', () => {
+    const testEnvironment = {
+      ...enabledPolicy,
+      PAM_LOCAL_DEVELOPMENT_MODE: 'true',
+      HARDWARE_TOKEN_REBIND_TEST_ENABLED: 'true',
+      TEST_ADMIN_DEMO_CERTIFICATE_SERIALS: 'CC:03',
+    };
+
+    expect(
+      isTestAdminDemoCertificateAllowed('admin1', 'CC03', testEnvironment),
+    ).toBe(true);
+    expect(
+      isHardwareAdminCertificateAllowed('admin1', 'CC03', testEnvironment),
+    ).toBe(true);
+    expect(
+      isTestAdminDemoCertificateAllowed('admin1', 'CC03', {
+        ...testEnvironment,
+        PAM_LOCAL_DEVELOPMENT_MODE: 'false',
+      }),
+    ).toBe(false);
+    expect(
+      isHardwareAdminCertificateAllowed('admin1', 'CC03', {
+        ...testEnvironment,
+        HARDWARE_TOKEN_REBIND_TEST_ENABLED: 'false',
+      }),
+    ).toBe(false);
+  });
 });
 
 describe('ClientCertificateGuard certificate classification', () => {
-  function createContext() {
-    const socket = Object.create(TLSSocket.prototype) as TLSSocket;
-    Object.defineProperty(socket, 'authorized', { value: true });
-    socket.getPeerCertificate = jest.fn().mockReturnValue({
+  function createContext(
+    certificate: {
+      subject: { CN: string };
+      subjectaltname?: string;
+      serialNumber: string;
+    } = {
       subject: { CN: 'ivanov' },
       serialNumber: 'AA:01',
-    });
+    },
+  ) {
+    const socket = Object.create(TLSSocket.prototype) as TLSSocket;
+    Object.defineProperty(socket, 'authorized', { value: true });
+    socket.getPeerCertificate = jest.fn().mockReturnValue(certificate);
     const request = { socket, ip: '127.0.0.1' } as Record<string, unknown>;
     const context = {
       switchToHttp: () => ({ getRequest: () => request }),
@@ -133,6 +168,34 @@ describe('ClientCertificateGuard certificate classification', () => {
     expect(demoRevocations.isRevoked).toHaveBeenCalledWith('AA01');
   });
 
+  it('records a failed login when the presented certificate is rejected', async () => {
+    const demoRevocations = { isRevoked: jest.fn().mockResolvedValue(true) };
+    const hardwareTokens = {
+      isRegisteredCertificate: jest.fn().mockResolvedValue(false),
+      validateAndActivateFirstUse: jest.fn().mockResolvedValue(false),
+      hasBoundTokenForOwner: jest.fn().mockResolvedValue(false),
+    };
+    const auditService = { record: jest.fn().mockResolvedValue(undefined) };
+    const guard = new ClientCertificateGuard(
+      demoRevocations as never,
+      hardwareTokens as never,
+      auditService as never,
+    );
+    const { context, request } = createContext();
+    request.path = '/ldap/me';
+
+    await expect(guard.canActivate(context as never)).rejects.toBeInstanceOf(
+      UnauthorizedException,
+    );
+    expect(auditService.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventTypeCode: 'USER_LOGIN_FAILED',
+        actorUsername: 'ivanov',
+        resultCode: 'DENY',
+      }),
+    );
+  });
+
   it('marks an allowed unregistered certificate as software demo', async () => {
     const demoRevocations = { isRevoked: jest.fn().mockResolvedValue(false) };
     const hardwareTokens = {
@@ -161,12 +224,66 @@ describe('ClientCertificateGuard certificate classification', () => {
       demoRevocations as never,
       hardwareTokens as never,
     );
-    const { context } = createContext();
+    const { context, request } = createContext();
 
     await expect(guard.canActivate(context as never)).rejects.toThrow(
-      'Для пользователя зарегистрирован аппаратный токен',
+      'Браузер предъявил старый программный сертификат пользователя',
     );
     expect(hardwareTokens.validateAndActivateFirstUse).not.toHaveBeenCalled();
     expect(demoRevocations.isRevoked).not.toHaveBeenCalled();
+    expect(hardwareTokens.hasBoundTokenForOwner).toHaveBeenCalledWith('ivanov');
+    expect(request.clientCertificateKind).toBeUndefined();
+  });
+
+  it('allows the explicit local test administrator certificate while its hardware token is being repaired', async () => {
+    const previous = {
+      local: process.env.PAM_LOCAL_DEVELOPMENT_MODE,
+      enabled: process.env.HARDWARE_TOKEN_REBIND_TEST_ENABLED,
+      username: process.env.ADMIN_HARDWARE_USERNAME,
+      serials: process.env.TEST_ADMIN_DEMO_CERTIFICATE_SERIALS,
+    };
+    process.env.PAM_LOCAL_DEVELOPMENT_MODE = 'true';
+    process.env.HARDWARE_TOKEN_REBIND_TEST_ENABLED = 'true';
+    process.env.ADMIN_HARDWARE_USERNAME = 'admin1';
+    process.env.TEST_ADMIN_DEMO_CERTIFICATE_SERIALS = 'CC03';
+
+    try {
+      const demoRevocations = { isRevoked: jest.fn().mockResolvedValue(false) };
+      const hardwareTokens = {
+        isRegisteredCertificate: jest.fn().mockResolvedValue(false),
+        validateAndActivateFirstUse: jest.fn(),
+        hasBoundTokenForOwner: jest.fn().mockResolvedValue(true),
+      };
+      const guard = new ClientCertificateGuard(
+        demoRevocations as never,
+        hardwareTokens as never,
+      );
+      const { context, request } = createContext({
+        subject: { CN: 'pam-test-admin.corp.test' },
+        subjectaltname: 'URI:urn:pam:user:admin1',
+        serialNumber: 'CC:03',
+      });
+
+      await expect(guard.canActivate(context as never)).resolves.toBe(true);
+      expect(hardwareTokens.hasBoundTokenForOwner).not.toHaveBeenCalled();
+      expect(request.clientIdentity).toBe('admin1');
+      expect(request.clientCertificateKind).toBe('SOFTWARE_DEMO');
+    } finally {
+      restoreEnvironment('PAM_LOCAL_DEVELOPMENT_MODE', previous.local);
+      restoreEnvironment(
+        'HARDWARE_TOKEN_REBIND_TEST_ENABLED',
+        previous.enabled,
+      );
+      restoreEnvironment('ADMIN_HARDWARE_USERNAME', previous.username);
+      restoreEnvironment(
+        'TEST_ADMIN_DEMO_CERTIFICATE_SERIALS',
+        previous.serials,
+      );
+    }
   });
 });
+
+function restoreEnvironment(name: string, value: string | undefined): void {
+  if (value === undefined) delete process.env[name];
+  else process.env[name] = value;
+}

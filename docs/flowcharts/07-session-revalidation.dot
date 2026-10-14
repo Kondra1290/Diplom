@@ -1,0 +1,70 @@
+digraph G {
+  graph [
+    label="Повторная проверка и прекращение сессии",
+    labelloc="t",
+    labeljust="c",
+    fontname="Arial",
+    fontsize=18,
+    rankdir=TB,
+    splines=ortho,
+    ordering=out,
+    nodesep=0.62,
+    ranksep=0.72,
+    pad=0.28,
+    margin=0.08,
+    bgcolor="white",
+    outputorder="edgesfirst",
+    forcelabels=true
+  ];
+  node [
+    shape=box,
+    fontname="Arial",
+    fontsize=12,
+    color="black",
+    fontcolor="black",
+    penwidth=1.35,
+    width=3.25,
+    height=0.72,
+    margin="0.16,0.10"
+  ];
+  edge [
+    fontname="Arial",
+    fontsize=11,
+    color="black",
+    fontcolor="black",
+    penwidth=1.25,
+    arrowsize=0.78,
+    labelfloat=true
+  ];
+
+
+  start [shape=box, style="rounded", label="Начало\nОткрытие сессии или окончание периода кэша"];
+  load [label="Загрузить сессию по непрозрачному\nидентификатору"];
+  exists [shape=diamond, label="Сессия существует\nи принадлежит сертификату?"];
+  checks [label="Проверить токен, сертификат, OpenLDAP,\nназначение, ресурс, время и OPA"];
+  ttl [shape=diamond, label="TTL не истёк\nи все проверки успешны?"];
+  continue_session [shape=parallelogram, label="Разрешить продолжение\nи назначить следующую проверку"];
+  reason [label="Определить причину завершения:\nTTL, отзыв, запрет или отключение"];
+  close [label="Закрыть соединение коннектора\nс целевым ресурсом"];
+  credentials [label="Отозвать или удалить временные\nреквизиты доступа"];
+  status [label="Установить CLOSED или EXPIRED\nи сделать launch URL недействительным"];
+  audit [label="Записать причину завершения\nв журнал аудита"];
+  absent [label="Завершить запрос\nбез изменения состояния"];
+  stop_continue [shape=box, label="Работа продолжается"];
+  stop_close [shape=box, label="Сессия прекращена"];
+
+  start -> load -> exists:n;
+  exists:s -> checks:n [xlabel="Да"];
+  exists:e -> absent:n [xlabel="Нет"];
+  checks -> ttl:n;
+  ttl:s -> continue_session:n [xlabel="Да"];
+  ttl:e -> reason:n [xlabel="Нет"];
+  reason -> close;
+  close -> credentials -> status -> audit -> stop_close;
+  continue_session -> stop_continue;
+  absent -> stop_close;
+  stop [shape=box, style="rounded", label="Конец"];
+  stop_continue -> stop;
+  stop_close -> stop;
+
+}

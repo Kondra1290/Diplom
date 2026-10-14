@@ -1,0 +1,74 @@
+digraph G {
+  graph [
+    label="Принятие решения согласующим",
+    labelloc="t",
+    labeljust="c",
+    fontname="Arial",
+    fontsize=18,
+    rankdir=TB,
+    splines=ortho,
+    ordering=out,
+    nodesep=0.62,
+    ranksep=0.72,
+    pad=0.28,
+    margin=0.08,
+    bgcolor="white",
+    outputorder="edgesfirst",
+    forcelabels=true
+  ];
+  node [
+    shape=box,
+    fontname="Arial",
+    fontsize=12,
+    color="black",
+    fontcolor="black",
+    penwidth=1.35,
+    width=3.25,
+    height=0.72,
+    margin="0.16,0.10"
+  ];
+  edge [
+    fontname="Arial",
+    fontsize=11,
+    color="black",
+    fontcolor="black",
+    penwidth=1.25,
+    arrowsize=0.78,
+    labelfloat=true
+  ];
+
+
+  start [shape=box, style="rounded", label="Начало\nСогласующий открывает консоль"];
+  load [shape=parallelogram, label="Загрузить заявку, инициатора, ресурс,\nобоснование и текущий статус"];
+  pending [shape=diamond, label="Статус PENDING\nи срок не истёк?"];
+  self [shape=diamond, label="Инициатор отличается\nот согласующего?"];
+  review [label="Оценить контекст и обоснование"];
+  choose [shape=diamond, label="Решение согласующего"];
+  approve [label="Установить APPROVED\nи ограниченный срок использования"];
+  reject [label="Установить REJECTED"];
+  conflict [label="Не применять недопустимое\nили утратившее актуальность решение"];
+  audit_approve [label="Записать одобрение, время, объект\nи инициатора в аудит"];
+  audit_reject [label="Записать отклонение, время, объект\nи инициатора в аудит"];
+  audit_conflict [label="Записать неприменённое решение\nи причину в аудит"];
+  stop_approve [shape=box, label="Заявка одобрена"];
+  stop_reject [shape=box, label="Заявка отклонена"];
+  stop_no [shape=box, label="Решение не применено"];
+
+  start -> load;
+  load -> pending:n;
+  pending:s -> self:n [xlabel="Да"];
+  pending:e -> conflict:n [xlabel="Нет"];
+  self:s -> review:n [xlabel="Да"];
+  self:e -> conflict:n [xlabel="Нет"];
+  review -> choose:n;
+  choose:s -> approve:n [xlabel="Одобрить"];
+  choose:e -> reject:n [xlabel="Отклонить"];
+  approve -> audit_approve -> stop_approve;
+  reject -> audit_reject -> stop_reject;
+  conflict -> audit_conflict -> stop_no;
+  stop [shape=box, style="rounded", label="Конец"];
+  stop_approve -> stop;
+  stop_reject -> stop;
+  stop_no -> stop;
+
+}

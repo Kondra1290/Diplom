@@ -4,7 +4,9 @@ import { DataSource } from 'typeorm';
 
 import { AuditService } from '../audit/audit.service';
 import { DemoCertificateRegistryService } from '../auth/demo-certificate-registry.service';
+import { DemoCertificateRevocation } from '../auth/demo-certificate-revocation.entity';
 import { HardwareTokenValidationService } from '../auth/hardware-token-validation.service';
+import { LdapService } from '../ldap/ldap.service';
 import { DemoCertificateAdministrationService } from './certificate-administration.service';
 
 describe('DemoCertificateAdministrationService', () => {
@@ -21,6 +23,10 @@ describe('DemoCertificateAdministrationService', () => {
   };
   const demoCertificates = {
     listKnownCertificates: jest.fn(),
+    hasBoundCertificateForUser: jest.fn().mockResolvedValue(false),
+  };
+  const ldapService = {
+    findExistingUsernames: jest.fn(),
   };
   let service: DemoCertificateAdministrationService;
 
@@ -28,6 +34,11 @@ describe('DemoCertificateAdministrationService', () => {
     jest.clearAllMocks();
     hardwareTokens.listRegisteredCertificateSerials.mockResolvedValue([]);
     hardwareTokens.hasBoundTokenForOwner.mockResolvedValue(false);
+    demoCertificates.hasBoundCertificateForUser.mockResolvedValue(false);
+    ldapService.findExistingUsernames.mockImplementation(
+      (usernames: string[]) =>
+        new Set(usernames.map((username) => username.toLowerCase())),
+    );
     demoCertificates.listKnownCertificates.mockImplementation(() => {
       const actual = jest.requireActual<{
         DemoCertificateRegistryService: new (...args: never[]) => {
@@ -57,6 +68,10 @@ describe('DemoCertificateAdministrationService', () => {
         {
           provide: DemoCertificateRegistryService,
           useValue: demoCertificates,
+        },
+        {
+          provide: LdapService,
+          useValue: ldapService,
         },
       ],
     }).compile();
@@ -133,6 +148,150 @@ describe('DemoCertificateAdministrationService', () => {
     );
   });
 
+  it('combines certificates and tokens into separate binding rows', async () => {
+    demoCertificates.listKnownCertificates.mockReturnValue([
+      {
+        sourceFilename: 'ivanov-cert.pem',
+        serialNumber: 'CERT01',
+        commonName: 'ivanov',
+        validFrom: new Date('2026-01-02T03:04:05Z'),
+        validTo: new Date('2027-01-02T03:04:05Z'),
+      },
+    ]);
+    const revocationRepository = {
+      find: jest.fn().mockResolvedValue([
+        {
+          serialNumber: 'CERT01',
+          commonName: 'ivanov',
+          active: false,
+          lifecycleStatus: 'RESTORED',
+          revokedAt: new Date('2026-03-01T10:00:00Z'),
+          restoredAt: new Date('2026-03-01T11:00:00Z'),
+          lastSuspendedAt: new Date('2026-03-01T10:00:00Z'),
+          lastRestoredAt: new Date('2026-03-01T11:00:00Z'),
+        },
+      ]),
+    };
+    const tokenRepository = {
+      find: jest.fn().mockResolvedValue([
+        {
+          id: 'token-1',
+          ownerUsername: 'petrov',
+          deviceSerial: '985947052',
+          certificateSerial: 'TOKENCERT01',
+          certificateNotAfter: new Date('2027-05-01T00:00:00Z'),
+          createdAt: new Date('2026-05-01T00:00:00Z'),
+          lastSuspendedAt: null,
+          lastRestoredAt: null,
+          suspendedAt: null,
+          revokedAt: null,
+          status: 'ACTIVE',
+        },
+      ]),
+    };
+    dataSource.getRepository.mockImplementation((entity: unknown) =>
+      entity === DemoCertificateRevocation
+        ? revocationRepository
+        : tokenRepository,
+    );
+    ldapService.findExistingUsernames.mockResolvedValueOnce(
+      new Set(['petrov']),
+    );
+
+    await expect(service.findAuthenticationBindings()).resolves.toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          kind: 'CERTIFICATE',
+          username: 'ivanov',
+          status: 'VALID',
+          userExists: false,
+          lastSuspendedAt: new Date('2026-03-01T10:00:00Z'),
+          lastRestoredAt: new Date('2026-03-01T11:00:00Z'),
+        }),
+        expect.objectContaining({
+          kind: 'TOKEN',
+          username: 'petrov',
+          serialNumber: '985947052',
+          status: 'VALID',
+          userExists: true,
+        }),
+      ]),
+    );
+    expect(tokenRepository.find).toHaveBeenCalledWith({
+      order: { createdAt: 'DESC' },
+    });
+  });
+
+  it('returns one current binding per authentication method', async () => {
+    jest.spyOn(service, 'findAuthenticationBindings').mockResolvedValue([
+      {
+        id: 'certificate:OLD',
+        kind: 'CERTIFICATE',
+        username: 'ivanov',
+        serialNumber: 'OLD',
+        boundAt: new Date('2026-01-01T00:00:00Z'),
+        endsAt: new Date('2026-02-01T00:00:00Z'),
+        lastSuspendedAt: null,
+        lastRestoredAt: null,
+        status: 'REVOKED',
+        userExists: false,
+      },
+      {
+        id: 'certificate:ACTIVE',
+        kind: 'CERTIFICATE',
+        username: 'ivanov',
+        serialNumber: 'ACTIVE',
+        boundAt: new Date('2026-03-01T00:00:00Z'),
+        endsAt: new Date('2027-03-01T00:00:00Z'),
+        lastSuspendedAt: null,
+        lastRestoredAt: null,
+        status: 'VALID',
+        userExists: true,
+      },
+      {
+        id: 'token:CURRENT',
+        kind: 'TOKEN',
+        username: 'ivanov',
+        serialNumber: 'CURRENT',
+        boundAt: new Date('2026-04-01T00:00:00Z'),
+        endsAt: new Date('2027-04-01T00:00:00Z'),
+        lastSuspendedAt: null,
+        lastRestoredAt: null,
+        status: 'SUSPENDED',
+        userExists: true,
+      },
+      {
+        id: 'certificate:PETROV',
+        kind: 'CERTIFICATE',
+        username: 'petrov',
+        serialNumber: 'PETROV',
+        boundAt: new Date('2026-05-01T00:00:00Z'),
+        endsAt: new Date('2027-05-01T00:00:00Z'),
+        lastSuspendedAt: null,
+        lastRestoredAt: null,
+        status: 'VALID',
+        userExists: true,
+      },
+    ]);
+
+    await expect(service.findCurrentAuthenticationBindings()).resolves.toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: 'certificate:ACTIVE',
+          username: 'ivanov',
+        }),
+        expect.objectContaining({
+          id: 'token:CURRENT',
+          username: 'ivanov',
+        }),
+        expect.objectContaining({
+          id: 'certificate:PETROV',
+          username: 'petrov',
+        }),
+      ]),
+    );
+  });
+
   it('rejects revocation of an unknown serial number', async () => {
     await expect(
       service.revoke('DEADBEEF', {
@@ -148,11 +307,20 @@ describe('DemoCertificateAdministrationService', () => {
     expect(dataSource.transaction).not.toHaveBeenCalled();
   });
 
-  it('rejects demo certificate issuance for a hardware-token owner', async () => {
-    hardwareTokens.hasBoundTokenForOwner.mockResolvedValueOnce(true);
+  it('rejects certificate changes when the owner no longer exists', async () => {
+    demoCertificates.listKnownCertificates.mockReturnValue([
+      {
+        sourceFilename: 'sidorov-cert.pem',
+        serialNumber: 'SIDOROV01',
+        commonName: 'sidorov',
+        validFrom: new Date('2026-01-01T00:00:00Z'),
+        validTo: new Date('2027-01-01T00:00:00Z'),
+      },
+    ]);
+    ldapService.findExistingUsernames.mockResolvedValueOnce(new Set());
 
     await expect(
-      service.issue('ivanov', 'strong-password', 365, {
+      service.revoke('SIDOROV01', {
         actor: {
           username: 'admin1',
           displayName: 'Admin User',
@@ -161,7 +329,20 @@ describe('DemoCertificateAdministrationService', () => {
           canManageSystem: true,
         },
       }),
-    ).rejects.toThrow('Для пользователя зарегистрирован аппаратный токен');
+    ).rejects.toBeInstanceOf(ConflictException);
+    expect(dataSource.transaction).not.toHaveBeenCalled();
+  });
+
+  it('rejects demo certificate issuance for a hardware-token owner', async () => {
+    hardwareTokens.hasBoundTokenForOwner.mockResolvedValueOnce(true);
+
+    await expect(
+      service.assertIssuanceAllowed('ivanov'),
+    ).rejects.toThrow(
+      'Для пользователя уже зарегистрирован аппаратный токен',
+    );
+    expect(hardwareTokens.hasBoundTokenForOwner).toHaveBeenCalledWith('ivanov');
+    expect(demoCertificates.hasBoundCertificateForUser).not.toHaveBeenCalled();
   });
 
   it('does not restore an irreversibly revoked certificate', async () => {

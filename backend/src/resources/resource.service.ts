@@ -2,6 +2,7 @@ import { isIP } from 'node:net';
 
 import {
   BadRequestException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
   OnModuleInit,
@@ -57,8 +58,15 @@ export interface UserResourceAssignmentValues {
 }
 
 export function defaultUserAccessPolicy(): UserAccessPolicyValues {
+  const configuredCidrs = (
+    process.env.DEFAULT_ACCESS_ALLOWED_CIDRS ??
+    '127.0.0.0/8,::1/128,192.168.56.0/24'
+  )
+    .split(',')
+    .map((value) => value.trim())
+    .filter(Boolean);
   return {
-    allowedCidrs: ['127.0.0.0/8', '::1/128', '192.168.56.0/24'],
+    allowedCidrs: configuredCidrs,
     timezone: 'Europe/Moscow',
     startHour: 8,
     endHour: 23,
@@ -103,7 +111,9 @@ export class ResourceService implements OnModuleInit {
             allowedPathPrefixes: ['/'],
             allowedMethods: ['GET', 'HEAD', 'POST'],
           },
-          targetUrl: 'https://192.168.56.11:8443/test-app/',
+          targetUrl:
+            this.configService.get<string>('DEMO_RESOURCE_TARGET_URL') ??
+            'https://192.168.56.11:8443/test-app/',
           sessionTtlSeconds: 300,
           active: true,
         },
@@ -127,7 +137,9 @@ export class ResourceService implements OnModuleInit {
             allowedPathPrefixes: ['/'],
             allowedMethods: ['GET', 'HEAD', 'POST'],
           },
-          targetUrl: 'https://192.168.56.11:8443/admin-panel/',
+          targetUrl:
+            this.configService.get<string>('ADMIN_RESOURCE_TARGET_URL') ??
+            'https://192.168.56.11:8443/admin-panel/',
           sessionTtlSeconds: 300,
           active: true,
         },
@@ -260,19 +272,30 @@ export class ResourceService implements OnModuleInit {
     username: string,
     resourceCode: string,
   ): Promise<CredentialReference | undefined> {
+    const normalizedUsername = username.trim().toLowerCase();
     const policy = await this.userAccessPolicyRepository.findOneBy({
-      username: username.trim().toLowerCase(),
+      username: normalizedUsername,
       resourceCode,
     });
 
     if (!policy?.credentialReferenceId) return undefined;
 
-    return (
-      (await this.credentialReferenceRepository.findOneBy({
-        id: policy.credentialReferenceId,
-        active: true,
-      })) ?? undefined
-    );
+    const reference = await this.credentialReferenceRepository.findOneBy({
+      id: policy.credentialReferenceId,
+      active: true,
+    });
+
+    if (
+      reference &&
+      resourceCode === 'postgres-demo' &&
+      reference.ownerUsername?.trim().toLowerCase() !== normalizedUsername
+    ) {
+      throw new ForbiddenException(
+        'Пользователю назначена чужая учётная запись PostgreSQL',
+      );
+    }
+
+    return reference ?? undefined;
   }
 
   async listUserResourceAssignments(
@@ -334,10 +357,7 @@ export class ResourceService implements OnModuleInit {
       }
 
       const requestedReferenceId =
-        resource.connectorType === 'postgres_broker' && resource.dynamicAccounts
-          ? resource.credentialReferenceId
-          : (assignment.credentialReferenceId ??
-            resource.credentialReferenceId);
+        assignment.credentialReferenceId ?? resource.credentialReferenceId;
       const reference = referencesById.get(requestedReferenceId);
 
       if (!reference) {
@@ -357,6 +377,15 @@ export class ResourceService implements OnModuleInit {
       if (!this.isCredentialAssignableToResource(resource, reference)) {
         throw new BadRequestException(
           'Выбранная служебная учётная запись не может быть назначена пользователю этого ресурса',
+        );
+      }
+
+      if (
+        resource.code === 'postgres-demo' &&
+        reference.ownerUsername?.trim().toLowerCase() !== normalizedUsername
+      ) {
+        throw new BadRequestException(
+          'Для PostgreSQL можно назначить только персональную учётную запись этого пользователя',
         );
       }
 

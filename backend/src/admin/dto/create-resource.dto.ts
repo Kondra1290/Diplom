@@ -93,10 +93,6 @@ export class CreateResourceDto {
 
   @IsOptional()
   @IsBoolean()
-  dynamicAccounts?: boolean;
-
-  @IsOptional()
-  @IsBoolean()
   active?: boolean;
 
   @IsOptional()

@@ -2,6 +2,7 @@ import { ConfigService } from '@nestjs/config';
 import { Client } from 'pg';
 
 import { PostgresResourceConnectorService } from './postgres-resource-connector.service';
+import { SensitiveCredential } from './sensitive-credential';
 import { PostgresSessionState } from './target-session-state';
 
 describe('PostgresResourceConnectorService SQL console', () => {
@@ -67,6 +68,35 @@ describe('PostgresResourceConnectorService SQL console', () => {
         }
       ).parseTarget('postgresql://192.168.56.99:5432/protected_resource_demo/'),
     ).toThrow('absent from ACCESS_TARGET_ALLOWLIST');
+  });
+
+  it('rejects a PostgreSQL credential that belongs to another PAM identity', async () => {
+    const config = {
+      get: jest.fn((name: string, fallback: string) =>
+        name === 'ACCESS_TARGET_ALLOWLIST' ? '192.168.56.11:5433' : fallback,
+      ),
+    } as unknown as ConfigService;
+    const configuredService = new PostgresResourceConnectorService(config);
+    const credential = SensitiveCredential.consume({
+      username: 'pm_demo_editor',
+      password: 'secret-value',
+    });
+
+    await expect(
+      configuredService.createSession(
+        {
+          code: 'postgres-demo',
+          connectorType: 'postgres_broker',
+          targetUrl: 'postgresql://192.168.56.11:5433/protected_resource_demo',
+        } as never,
+        'petrov',
+        [],
+        credential,
+      ),
+    ).rejects.toThrow(
+      'Персональная учётная запись PostgreSQL не соответствует пользователю PAM',
+    );
+    credential.dispose();
   });
 
   it('returns every command result, caps displayed rows, and normalizes values', async () => {
@@ -264,6 +294,40 @@ describe('PostgresResourceConnectorService SQL console', () => {
     );
     expect(query).toHaveBeenCalledWith(
       'ALTER ROLE "pm_new_reader" SET default_transaction_read_only = on',
+    );
+  });
+
+  it('creates a personal login with CONNECT only and no schema grants', async () => {
+    const query = jest
+      .fn()
+      .mockResolvedValueOnce({ rows: [{ exists: false }] })
+      .mockResolvedValue({ rows: [], rowCount: 0 });
+    const session = {
+      kind: 'postgres-client',
+      client: { query } as unknown as Client,
+      databaseRole: 'postgres',
+      databaseName: 'protected_resource_demo',
+      accessMode: 'read_write',
+    } satisfies PostgresSessionState;
+
+    await service.createManagedAccount(
+      session,
+      'sidorov',
+      'generated-password',
+      'connect_only',
+    );
+
+    expect(query).toHaveBeenCalledWith(
+      expect.stringContaining('CREATE ROLE "sidorov" LOGIN PASSWORD'),
+    );
+    expect(query).toHaveBeenCalledWith(
+      'GRANT CONNECT ON DATABASE "protected_resource_demo" TO "sidorov"',
+    );
+    expect(query).toHaveBeenCalledWith(
+      'ALTER ROLE "sidorov" SET default_transaction_read_only = on',
+    );
+    expect(query).not.toHaveBeenCalledWith(
+      'GRANT USAGE ON SCHEMA "demo" TO "sidorov"',
     );
   });
 

@@ -1393,6 +1393,14 @@ footer {
   white-space: nowrap;
 }
 
+.missing-directory-user {
+  padding: 4px 7px;
+  border-radius: 6px;
+  background: #fee2e2;
+  color: #991b1b;
+  font-weight: 800;
+}
+
 .audit-actions {
   display: flex;
   gap: 10px;

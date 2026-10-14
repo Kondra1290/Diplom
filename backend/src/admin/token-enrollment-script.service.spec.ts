@@ -1,0 +1,73 @@
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { TokenEnrollmentScriptService } from './token-enrollment-script.service';
+
+describe('TokenEnrollmentScriptService', () => {
+  it('embeds one request and one bootstrap secret into a self-contained script', () => {
+    const service = new TokenEnrollmentScriptService();
+    const script = service.render(
+      {
+        enrollment: {
+          id: '11111111-1111-4111-8111-111111111111',
+          username: 'ivanov',
+        } as never,
+        enrollmentSecret: 'A'.repeat(43),
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+        agentApiUrl: 'https://pam.example.test:3443',
+      },
+      '985947052',
+    );
+
+    expect(script).toContain('@echo off');
+    expect(script).toContain('powershell.exe -NoLogo -NoProfile');
+    expect(script).toContain('# __PAM_POWERSHELL_PAYLOAD__');
+    expect(script).toContain(
+      "$RequestId = '11111111-1111-4111-8111-111111111111'",
+    );
+    expect(script).toContain(`$EnrollmentSecret = '${'A'.repeat(43)}'`);
+    expect(script).toContain("$DeviceSerial = '985947052'");
+    expect(script).toContain('$DownloadedEnrollmentScript = $true');
+    expect(script).toContain('/claim');
+    expect(script).toContain(
+      'Remove-Variable -Name EnrollmentSecret -Scope Script -Force',
+    );
+    expect(script).toContain('Move-ConflictingDemoCertificatesToArchive');
+    expect(script).toContain(
+      'The hardware token is now the primary authentication method for its owner.',
+    );
+    expect(script).not.toContain('$EnrollmentSecret = $null');
+    expect(script).not.toContain('\uFEFF');
+    expect(script).not.toContain('# __PAM_DOWNLOADED_CONFIGURATION__');
+  });
+
+  it('runs the downloaded command file without changing the system execution policy', () => {
+    if (process.platform !== 'win32') return;
+
+    const service = new TokenEnrollmentScriptService();
+    const wrap = Reflect.get(service, 'wrapInCommandLauncher') as (
+      powerShell: string,
+    ) => string;
+    const directory = mkdtempSync(join(tmpdir(), 'pam-enrollment-launcher-'));
+    const commandPath = join(directory, 'Регистрация-токена-test.cmd');
+
+    try {
+      writeFileSync(
+        commandPath,
+        Reflect.apply(wrap, service, ["Write-Output 'launcher-ok'"]),
+        'utf8',
+      );
+      const output = execFileSync('cmd.exe', ['/d', '/c', commandPath], {
+        encoding: 'utf8',
+      });
+
+      expect(output).toContain('launcher-ok');
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1500);
+      expect(existsSync(commandPath)).toBe(false);
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+});

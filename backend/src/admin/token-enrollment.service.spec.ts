@@ -1,8 +1,6 @@
-import { ConflictException } from '@nestjs/common';
-
 import { TokenEnrollmentService } from './token-enrollment.service';
 
-describe('TokenEnrollmentService authentication method exclusivity', () => {
+describe('TokenEnrollmentService exclusive authentication binding', () => {
   function createService(options?: {
     demoCertificateBound?: boolean;
     hardwareTokenBound?: boolean;
@@ -31,24 +29,22 @@ describe('TokenEnrollmentService authentication method exclusivity', () => {
     const ldapService = {
       findIdentity: jest.fn().mockResolvedValue({ username: 'ivanov' }),
     };
-    const demoCertificates = {
-      hasBoundCertificateForUser: jest
-        .fn()
-        .mockResolvedValue(options?.demoCertificateBound ?? false),
-    };
     const auditService = { record: jest.fn().mockResolvedValue(undefined) };
     const service = new TokenEnrollmentService(
       requests as never,
-      {} as never,
       tokens as never,
       {} as never,
       ldapService as never,
       auditService as never,
       {} as never,
       {} as never,
-      demoCertificates as never,
+      {
+        hasBoundCertificateForUser: jest
+          .fn()
+          .mockResolvedValue(options?.demoCertificateBound ?? false),
+      } as never,
     );
-    return { service, requests, tokens, demoCertificates };
+    return { service, requests, tokens };
   }
 
   const context = {
@@ -61,22 +57,29 @@ describe('TokenEnrollmentService authentication method exclusivity', () => {
     },
   };
 
-  it('rejects a new token request while a demo certificate is bound', async () => {
+  it('allows a new token request while a demo certificate remains bound', async () => {
     const { service, requests } = createService({
       demoCertificateBound: true,
     });
+    requests.save.mockImplementation((value: object) =>
+      Promise.resolve({
+        id: 'request-1',
+        requestedAt: new Date(),
+        ...value,
+      }),
+    );
 
     await expect(
       service.createRequest(
         { username: 'ivanov', operation: 'NEW', validityDays: 365 },
         context,
       ),
-    ).rejects.toBeInstanceOf(ConflictException);
-    expect(requests.save).not.toHaveBeenCalled();
+    ).resolves.toEqual(expect.objectContaining({ username: 'ivanov' }));
+    expect(requests.save).toHaveBeenCalled();
   });
 
   it('keeps an existing hardware binding authoritative during replacement', async () => {
-    const { service, requests, demoCertificates } = createService({
+    const { service, requests } = createService({
       demoCertificateBound: true,
       hardwareTokenBound: true,
     });
@@ -94,6 +97,5 @@ describe('TokenEnrollmentService authentication method exclusivity', () => {
         context,
       ),
     ).resolves.toEqual(expect.objectContaining({ username: 'ivanov' }));
-    expect(demoCertificates.hasBoundCertificateForUser).not.toHaveBeenCalled();
   });
 });

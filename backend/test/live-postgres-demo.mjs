@@ -36,12 +36,11 @@ function request(identity, path, method = 'GET', body) {
         response.on('data', (chunk) => chunks.push(chunk));
         response.on('end', () => {
           const raw = Buffer.concat(chunks).toString('utf8');
-          let data = raw;
-
-          if (String(response.headers['content-type']).includes('json')) {
-            data = raw ? JSON.parse(raw) : null;
-          }
-
+          const data = String(response.headers['content-type']).includes('json')
+            ? raw
+              ? JSON.parse(raw)
+              : null
+            : raw;
           resolve({ status: response.statusCode, data });
         });
       },
@@ -53,21 +52,20 @@ function request(identity, path, method = 'GET', body) {
 }
 
 function assert(condition, message) {
-  if (!condition) {
-    throw new Error(message);
-  }
+  if (!condition) throw new Error(message);
 }
 
 async function openSession(identity) {
   const catalog = await request(identity, '/resources');
   assert(
     catalog.status === 200,
-    `${identity}: resource catalog returned ${catalog.status}`,
+    `${identity}: resource catalog returned ${catalog.status}: ${JSON.stringify(catalog.data)}`,
   );
   assert(
     catalog.data.some((resource) => resource.code === 'postgres-demo'),
     `${identity}: postgres-demo is not visible`,
   );
+
   const access = await request(identity, '/access/request', 'POST', {
     resource: 'postgres-demo',
     action: 'open_session',
@@ -79,15 +77,60 @@ async function openSession(identity) {
   return access.data.session.sessionId;
 }
 
-const sessions = [];
-let insertedRowId;
-let petrovSqlBase;
-let ivanovResult = {
-  skipped: true,
-  reason: 'postgres-demo is not assigned to Ivanov in LDAP',
-};
-const sqlObjectPrefix = 'pm_console_smoke';
+async function verifyPersonalSession(identity, sessionId) {
+  const base = `/postgres/${sessionId}/api`;
+  const identityQuery = await request(identity, `${base}/sql`, 'POST', {
+    sql: `SELECT
+            session_user,
+            current_user,
+            current_database() AS database_name,
+            current_setting('application_name') AS application_name;`,
+  });
+  assert(
+    identityQuery.status === 201,
+    `${identity}: identity query returned ${identityQuery.status}: ${JSON.stringify(identityQuery.data)}`,
+  );
+
+  const row = identityQuery.data.results?.[0]?.rows?.[0];
+  assert(
+    row?.session_user === identity,
+    `${identity}: unexpected session_user`,
+  );
+  assert(
+    row?.current_user === identity,
+    `${identity}: unexpected current_user`,
+  );
+  assert(
+    row?.database_name === 'protected_resource_demo',
+    `${identity}: unexpected database`,
+  );
+  assert(
+    row?.application_name === `password-manager-${identity}`,
+    `${identity}: unexpected application_name`,
+  );
+  assert(
+    identityQuery.data.accessMode === 'read_only',
+    `${identity}: session must be marked read-only`,
+  );
+
+  const deniedDataRead = await request(identity, `${base}/sql`, 'POST', {
+    sql: 'SELECT * FROM demo.assets LIMIT 1;',
+  });
+  assert(
+    deniedDataRead.status === 403,
+    `${identity}: data access returned ${deniedDataRead.status}, expected 403`,
+  );
+
+  return {
+    sessionUser: row.session_user,
+    currentUser: row.current_user,
+    database: row.database_name,
+    dataAccessDenied: true,
+  };
+}
+
 const database = new pg.Client(createPostgresClientConfig());
+const sessions = [];
 
 await database.connect();
 const resourceBefore = await database.query(
@@ -114,257 +157,47 @@ try {
     '::1/128',
     '192.168.56.0/24',
   ]);
+
   await database.query(
     'UPDATE resources SET approval_required = false, access_allowed_cidrs = $1::jsonb, access_start_hour = 0, access_end_hour = 24, access_allowed_weekdays = $2::jsonb WHERE code = $3',
     [localCidrs, allDays, 'postgres-demo'],
   );
-  for (const username of ['petrov', 'ivanov']) {
-    await database.query(
-      `INSERT INTO user_resource_access_policies (
-         username, resource_code, allowed_cidrs, timezone, start_hour, end_hour, allowed_weekdays
-       ) VALUES ($1, $2, $3::jsonb, 'Europe/Moscow', 0, 24, $4::jsonb)
-       ON CONFLICT (username, resource_code) DO UPDATE SET
-         allowed_cidrs = EXCLUDED.allowed_cidrs,
-         timezone = EXCLUDED.timezone,
-         start_hour = EXCLUDED.start_hour,
-         end_hour = EXCLUDED.end_hour,
-         allowed_weekdays = EXCLUDED.allowed_weekdays`,
-      [username, 'postgres-demo', localCidrs, allDays],
-    );
+  const policyUpdate = await database.query(
+    `UPDATE user_resource_access_policies
+        SET allowed_cidrs = $1::jsonb,
+            timezone = 'Europe/Moscow',
+            start_hour = 0,
+            end_hour = 24,
+            allowed_weekdays = $2::jsonb
+      WHERE username = ANY($3::varchar[])
+        AND resource_code = 'postgres-demo'`,
+    [localCidrs, allDays, ['petrov', 'ivanov']],
+  );
+  assert(
+    policyUpdate.rowCount === 2,
+    'Petrov and Ivanov must both have a postgres-demo assignment',
+  );
+
+  const results = {};
+  for (const identity of ['petrov', 'ivanov']) {
+    const sessionId = await openSession(identity);
+    sessions.push([identity, sessionId]);
+    results[identity] = await verifyPersonalSession(identity, sessionId);
   }
-
-  const petrovSession = await openSession('petrov');
-  sessions.push(['petrov', petrovSession]);
-  const petrovBase = `/postgres/${petrovSession}/api`;
-  petrovSqlBase = petrovBase;
-  const tables = await request('petrov', `${petrovBase}/tables`);
-  assert(tables.status === 200, `Petrov table list returned ${tables.status}`);
-  assert(
-    tables.data.some((table) => table.name === 'assets'),
-    'assets table is missing',
-  );
-
-  const initialObjects = await request('petrov', `${petrovBase}/objects`);
-  assert(
-    initialObjects.status === 200,
-    `Petrov object catalog returned ${initialObjects.status}`,
-  );
-  assert(
-    initialObjects.data.objects.some(
-      (object) => object.kind === 'table' && object.name === 'assets',
-    ),
-    'assets is missing from the PostgreSQL object catalog',
-  );
-
-  await request('petrov', `${petrovBase}/sql`, 'POST', {
-    sql: `DROP VIEW IF EXISTS demo.${sqlObjectPrefix}_view;
-          DROP TABLE IF EXISTS demo.${sqlObjectPrefix} CASCADE;
-          DROP FUNCTION IF EXISTS demo.${sqlObjectPrefix}_touch();`,
-  });
-  const ddl = await request('petrov', `${petrovBase}/sql`, 'POST', {
-    sql: `CREATE TABLE demo.${sqlObjectPrefix} (
-            id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-            note text NOT NULL,
-            touched_at timestamptz
-          );
-          CREATE FUNCTION demo.${sqlObjectPrefix}_touch() RETURNS trigger
-          LANGUAGE plpgsql AS $$ BEGIN NEW.touched_at = now(); RETURN NEW; END $$;
-          CREATE TRIGGER ${sqlObjectPrefix}_trigger
-          BEFORE INSERT OR UPDATE ON demo.${sqlObjectPrefix}
-          FOR EACH ROW EXECUTE FUNCTION demo.${sqlObjectPrefix}_touch();
-          CREATE VIEW demo.${sqlObjectPrefix}_view AS
-          SELECT id, note, touched_at FROM demo.${sqlObjectPrefix};`,
-  });
-  assert(ddl.status === 201, `Petrov DDL returned ${ddl.status}`);
-  assert(
-    ddl.data.commands.includes('CREATE'),
-    'PostgreSQL DDL command tags were not returned',
-  );
-
-  const dcl = await request('petrov', `${petrovBase}/sql`, 'POST', {
-    sql: `GRANT SELECT ON demo.${sqlObjectPrefix} TO pm_demo_reader;
-          REVOKE SELECT ON demo.${sqlObjectPrefix} FROM pm_demo_reader;`,
-  });
-  assert(dcl.status === 201, `Petrov DCL returned ${dcl.status}`);
-
-  const transaction = await request('petrov', `${petrovBase}/sql`, 'POST', {
-    sql: `BEGIN;
-          INSERT INTO demo.${sqlObjectPrefix}(note) VALUES ('rolled back');
-          ROLLBACK;
-          SELECT count(*) AS remaining FROM demo.${sqlObjectPrefix};`,
-  });
-  assert(
-    transaction.status === 201,
-    `Petrov TCL returned ${transaction.status}`,
-  );
-  const finalTransactionResult = transaction.data.results.at(-1);
-  assert(
-    String(finalTransactionResult?.rows?.[0]?.remaining) === '0',
-    'ROLLBACK did not remove the test row',
-  );
-
-  const expandedObjects = await request('petrov', `${petrovBase}/objects`);
-  for (const expectedKind of ['table', 'view', 'trigger_function', 'trigger']) {
-    assert(
-      expandedObjects.data.objects.some(
-        (object) =>
-          object.kind === expectedKind &&
-          (object.name === sqlObjectPrefix ||
-            object.name.startsWith(`${sqlObjectPrefix}_`)),
-      ),
-      `${expectedKind} is missing from the PostgreSQL object catalog`,
-    );
-  }
-
-  const inserted = await request(
-    'petrov',
-    `${petrovBase}/tables/assets/rows`,
-    'POST',
-    {
-      values: {
-        name: 'Security smoke row',
-        description: 'Created by the brokered PostgreSQL smoke test',
-      },
-    },
-  );
-  assert(inserted.status === 201, `Petrov insert returned ${inserted.status}`);
-  insertedRowId = inserted.data.id;
-
-  const updated = await request(
-    'petrov',
-    `${petrovBase}/tables/assets/rows/${insertedRowId}`,
-    'PATCH',
-    { values: { description: 'Updated by Petrov' } },
-  );
-  assert(updated.status === 200, `Petrov update returned ${updated.status}`);
-
-  const ivanovCatalog = await request('ivanov', '/resources');
-  if (
-    ivanovCatalog.status === 200 &&
-    ivanovCatalog.data.some((resource) => resource.code === 'postgres-demo')
-  ) {
-    const ivanovSession = await openSession('ivanov');
-    sessions.push(['ivanov', ivanovSession]);
-    const ivanovBase = `/postgres/${ivanovSession}/api`;
-    const ivanovSql = await request('ivanov', `${ivanovBase}/sql`, 'POST', {
-      sql: 'SELECT current_user, count(*) AS asset_count FROM demo.assets GROUP BY current_user;',
-    });
-    assert(
-      ivanovSql.status === 201,
-      `Ivanov SQL SELECT returned ${ivanovSql.status}`,
-    );
-    assert(
-      ivanovSql.data.mutating === false,
-      'Ivanov SELECT was incorrectly classified as a mutation',
-    );
-    const deniedDdl = await request('ivanov', `${ivanovBase}/sql`, 'POST', {
-      sql: 'CREATE TABLE demo.reader_must_not_create(id integer);',
-    });
-    assert(
-      deniedDdl.status === 403,
-      `Ivanov DDL returned ${deniedDdl.status}, expected 403`,
-    );
-    const visibleRows = await request(
-      'ivanov',
-      `${ivanovBase}/tables/assets/rows`,
-    );
-    assert(
-      visibleRows.status === 200,
-      `Ivanov select returned ${visibleRows.status}`,
-    );
-    assert(
-      visibleRows.data.accessMode === 'read_only',
-      'Ivanov session is not read-only',
-    );
-    assert(
-      visibleRows.data.rows.some(
-        (row) => String(row.id) === String(insertedRowId),
-      ),
-      'Ivanov cannot see the row created by Petrov',
-    );
-
-    const deniedWrite = await request(
-      'ivanov',
-      `${ivanovBase}/tables/assets/rows`,
-      'POST',
-      {
-        values: { name: 'Denied row', description: 'Must not be inserted' },
-      },
-    );
-    assert(
-      deniedWrite.status === 403,
-      `Ivanov write returned ${deniedWrite.status}, expected 403`,
-    );
-    ivanovResult = {
-      databaseRole: 'ivanov',
-      read: true,
-      writeDenied: true,
-      ddlDenied: true,
-    };
-  }
-
-  const removed = await request(
-    'petrov',
-    `${petrovBase}/tables/assets/rows/${insertedRowId}`,
-    'DELETE',
-  );
-  assert(removed.status === 200, `Petrov delete returned ${removed.status}`);
-  insertedRowId = undefined;
-
-  const auditedSql = await database.query(
-    `SELECT target_operation, message
-       FROM audit_logs
-      WHERE session_id = $1
-        AND target_operation LIKE 'postgres.sql.%'`,
-    [petrovSession],
-  );
-  assert(auditedSql.rows.length >= 3, 'SQL console activity was not audited');
-  assert(
-    auditedSql.rows.every(
-      (row) =>
-        !String(row.target_operation).includes(sqlObjectPrefix) &&
-        !String(row.message).includes(sqlObjectPrefix),
-    ),
-    'Raw SQL text was exposed in the audit log',
-  );
 
   console.log(
     JSON.stringify(
       {
-        petrov: { databaseRole: 'petrov', read: true, write: true },
-        ivanov: ivanovResult,
+        ...results,
         credentialsExposed: false,
-        sqlConsole: {
-          dml: true,
-          ddl: true,
-          dcl: true,
-          tcl: true,
-          objectCatalog: true,
-          rawSqlStoredInAudit: false,
-        },
+        individualDatabaseAccounts: true,
+        dataPrivileges: 'none',
       },
       null,
       2,
     ),
   );
 } finally {
-  if (petrovSqlBase) {
-    await request('petrov', `${petrovSqlBase}/sql`, 'POST', {
-      sql: `ROLLBACK;
-            DROP VIEW IF EXISTS demo.${sqlObjectPrefix}_view;
-            DROP TABLE IF EXISTS demo.${sqlObjectPrefix} CASCADE;
-            DROP FUNCTION IF EXISTS demo.${sqlObjectPrefix}_touch();`,
-    }).catch(() => undefined);
-  }
-  if (insertedRowId && sessions[0]) {
-    const [identity, sessionId] = sessions[0];
-    await request(
-      identity,
-      `/postgres/${sessionId}/api/tables/assets/rows/${insertedRowId}`,
-      'DELETE',
-    ).catch(() => undefined);
-  }
-
   for (const [identity, sessionId] of sessions) {
     await request(identity, `/access/sessions/${sessionId}`, 'DELETE').catch(
       () => undefined,
@@ -392,35 +225,24 @@ try {
     );
   }
 
-  for (const username of ['petrov', 'ivanov']) {
-    const previous = policiesBefore.rows.find(
-      (policy) => policy.username === username,
+  for (const previous of policiesBefore.rows) {
+    await database.query(
+      `UPDATE user_resource_access_policies SET
+         allowed_cidrs = $1::jsonb,
+         timezone = $2,
+         start_hour = $3,
+         end_hour = $4,
+         allowed_weekdays = $5::jsonb
+       WHERE username = $6 AND resource_code = 'postgres-demo'`,
+      [
+        JSON.stringify(previous.allowed_cidrs),
+        previous.timezone,
+        previous.start_hour,
+        previous.end_hour,
+        JSON.stringify(previous.allowed_weekdays),
+        previous.username,
+      ],
     );
-    if (previous) {
-      await database.query(
-        `UPDATE user_resource_access_policies SET
-           allowed_cidrs = $1::jsonb,
-           timezone = $2,
-           start_hour = $3,
-           end_hour = $4,
-           allowed_weekdays = $5::jsonb
-         WHERE username = $6 AND resource_code = $7`,
-        [
-          JSON.stringify(previous.allowed_cidrs),
-          previous.timezone,
-          previous.start_hour,
-          previous.end_hour,
-          JSON.stringify(previous.allowed_weekdays),
-          username,
-          'postgres-demo',
-        ],
-      );
-    } else {
-      await database.query(
-        'DELETE FROM user_resource_access_policies WHERE username = $1 AND resource_code = $2',
-        [username, 'postgres-demo'],
-      );
-    }
   }
   await database.end();
 }

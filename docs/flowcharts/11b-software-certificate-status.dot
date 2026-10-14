@@ -1,0 +1,75 @@
+digraph G {
+  graph [
+    label="Изменение состояния программного сертификата",
+    labelloc="t",
+    labeljust="c",
+    fontname="Arial",
+    fontsize=18,
+    rankdir=TB,
+    splines=ortho,
+    ordering=out,
+    nodesep=0.62,
+    ranksep=0.72,
+    pad=0.28,
+    margin=0.08,
+    bgcolor="white",
+    outputorder="edgesfirst",
+    forcelabels=true
+  ];
+  node [
+    shape=box,
+    fontname="Arial",
+    fontsize=12,
+    color="black",
+    fontcolor="black",
+    penwidth=1.35,
+    width=3.25,
+    height=0.72,
+    margin="0.16,0.10"
+  ];
+  edge [
+    fontname="Arial",
+    fontsize=11,
+    color="black",
+    fontcolor="black",
+    penwidth=1.25,
+    arrowsize=0.78,
+    labelfloat=true
+  ];
+
+
+  start [shape=box, style="rounded", label="Начало\nАдминистратор выбирает сертификат и операцию"];
+  load [label="Загрузить действующий сертификат"];
+  current [shape=diamond, label="Это другой сертификат, не используемый\nтекущей административной сессией?"];
+  allowed [shape=diamond, label="Операция допустима\nдля текущего статуса?"];
+  status [shape=diamond, label="Приостановить сертификат?"];
+  restore_choice [shape=diamond, label="Восстановить сертификат?"];
+  suspend [label="Установить SUSPENDED\nи закрыть связанные сессии"];
+  restore [label="Восстановить ACTIVE"];
+  revoke [label="Установить REVOKED необратимо\nи сохранить запись отзыва"];
+  remove_file [label="Удалить публичный файл\nотозванного сертификата"];
+  audit_status [label="Записать изменение состояния\nв журнал аудита"];
+  audit_revoke [label="Записать окончательный отзыв\nв журнал аудита"];
+  reject [label="Отклонить изменение состояния\nбез изменения сертификата"];
+  audit_no [label="Записать неприменённую операцию\nи причину в аудит"];
+  stop_ok [shape=box, label="Состояние изменено"];
+  stop_no [shape=box, label="Состояние не изменено"];
+
+  start -> load -> current:n;
+  current:s -> allowed:n [xlabel="Да"];
+  current:e -> reject:n [xlabel="Нет"];
+  allowed:s -> status:n [xlabel="Да"];
+  allowed:e -> reject:n [xlabel="Нет"];
+  status:s -> suspend:n [xlabel="Да"];
+  status:e -> restore_choice:n [xlabel="Нет"];
+  restore_choice:s -> restore:n [xlabel="Да"];
+  restore_choice:e -> revoke:n [xlabel="Нет"];
+  suspend -> audit_status -> stop_ok;
+  restore -> audit_status;
+  revoke -> audit_revoke -> remove_file -> stop_ok;
+  reject -> audit_no -> stop_no;
+  stop [shape=box, style="rounded", label="Конец"];
+  stop_ok -> stop;
+  stop_no -> stop;
+
+}

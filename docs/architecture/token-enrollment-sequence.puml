@@ -11,7 +11,7 @@ participant "Консоль управления" as UI
 participant "PAM Backend" as Backend
 database "OpenLDAP" as LDAP
 database "PostgreSQL" as DB
-participant "Enrollment Agent" as Agent
+participant "Служба регистрации аппаратных токенов" as Agent
 participant "CSP/KSP/PKCS#11" as Provider
 participant "USB-токен" as Token
 participant "Vault Intermediate CA" as CA

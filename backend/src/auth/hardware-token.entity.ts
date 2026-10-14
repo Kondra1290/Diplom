@@ -8,7 +8,12 @@ import {
 } from 'typeorm';
 
 export type HardwareTokenStatus =
-  'FIRST_USE_PENDING' | 'ACTIVE' | 'SUSPENDED' | 'REVOKED' | 'REPLACED';
+  | 'FIRST_USE_PENDING'
+  | 'ACTIVE'
+  | 'SUSPENDED'
+  | 'UNBOUND'
+  | 'REVOKED'
+  | 'REPLACED';
 
 export type HardwareTokenAssuranceLevel =
   'REMOVABLE_KEY_CONTAINER' | 'HARDWARE_CRYPTOGRAPHIC_KEY' | 'UNKNOWN';
@@ -64,6 +69,28 @@ export class HardwareToken {
   @Column({ name: 'certificate_not_after', type: 'timestamptz' })
   certificateNotAfter!: Date;
 
+  @Column({ name: 'certificate_pem', type: 'text', select: false })
+  certificatePem!: string;
+
+  @Column({ name: 'certificate_chain_pem', type: 'text', select: false })
+  certificateChainPem!: string;
+
+  @Column({
+    name: 'setup_challenge_hash',
+    type: 'varchar',
+    length: 128,
+    nullable: true,
+    select: false,
+  })
+  setupChallengeHash!: string | null;
+
+  @Column({
+    name: 'setup_challenge_expires_at',
+    type: 'timestamptz',
+    nullable: true,
+  })
+  setupChallengeExpiresAt!: Date | null;
+
   @Column({ name: 'assurance_level', type: 'varchar', length: 32 })
   assuranceLevel!: HardwareTokenAssuranceLevel;
 
@@ -75,6 +102,12 @@ export class HardwareToken {
 
   @Column({ name: 'suspended_at', type: 'timestamptz', nullable: true })
   suspendedAt!: Date | null;
+
+  @Column({ name: 'last_suspended_at', type: 'timestamptz', nullable: true })
+  lastSuspendedAt!: Date | null;
+
+  @Column({ name: 'last_restored_at', type: 'timestamptz', nullable: true })
+  lastRestoredAt!: Date | null;
 
   @Column({ name: 'revoked_at', type: 'timestamptz', nullable: true })
   revokedAt!: Date | null;

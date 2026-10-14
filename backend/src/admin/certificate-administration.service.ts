@@ -17,7 +17,7 @@ import {
   NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import { DataSource } from 'typeorm';
+import { DataSource, In } from 'typeorm';
 
 import { AuditService } from '../audit/audit.service';
 import { normalizeCertificateSerialNumber } from '../auth/certificate-serial';
@@ -27,7 +27,8 @@ import {
 } from '../auth/demo-certificate-registry.service';
 import { DemoCertificateRevocation } from '../auth/demo-certificate-revocation.entity';
 import { HardwareTokenValidationService } from '../auth/hardware-token-validation.service';
-import { LdapUserIdentity } from '../ldap/ldap.service';
+import { HardwareToken } from '../auth/hardware-token.entity';
+import { LdapService, LdapUserIdentity } from '../ldap/ldap.service';
 
 export interface DemoCertificateRevocationSummary {
   serialNumber: string;
@@ -50,6 +51,19 @@ export interface IssuedClientCertificate {
   pfx: Buffer;
 }
 
+export interface ClientAuthenticationBindingSummary {
+  id: string;
+  kind: 'TOKEN' | 'CERTIFICATE';
+  username: string | null;
+  serialNumber: string;
+  boundAt: Date | null;
+  endsAt: Date;
+  lastSuspendedAt: Date | null;
+  lastRestoredAt: Date | null;
+  status: 'VALID' | 'SUSPENDED' | 'REVOKED';
+  userExists: boolean;
+}
+
 interface AdministrationContext {
   actor: LdapUserIdentity;
   ipAddress?: string;
@@ -62,6 +76,7 @@ export class DemoCertificateAdministrationService {
     private readonly auditService: AuditService,
     private readonly hardwareTokens: HardwareTokenValidationService,
     private readonly demoCertificates: DemoCertificateRegistryService,
+    private readonly ldapService: LdapService,
   ) {}
 
   async findKnownDemoCertificates(): Promise<
@@ -76,6 +91,14 @@ export class DemoCertificateAdministrationService {
     );
 
     return certificates
+      .filter((certificate) => {
+        const record = recordsBySerialNumber.get(certificate.serialNumber);
+        if (record?.active && record.lifecycleStatus === 'REVOKED') {
+          this.removeCertificateFile(certificate);
+          return false;
+        }
+        return true;
+      })
       .map((certificate) =>
         this.toSummary(
           certificate,
@@ -87,6 +110,168 @@ export class DemoCertificateAdministrationService {
           right.commonName ?? right.serialNumber,
         ),
       );
+  }
+
+  async findAuthenticationBindings(): Promise<
+    ClientAuthenticationBindingSummary[]
+  > {
+    const certificates = await this.readKnownDemoCertificates();
+    const [records, tokens] = await Promise.all([
+      this.dataSource.getRepository(DemoCertificateRevocation).find(),
+      this.dataSource.getRepository(HardwareToken).find({
+        order: { createdAt: 'DESC' },
+      }),
+    ]);
+    const recordsBySerial = new Map(
+      records.map((record) => [record.serialNumber, record]),
+    );
+    const certificateSerials = new Set(
+      certificates.map((certificate) => certificate.serialNumber),
+    );
+    const now = new Date();
+
+    const certificateBindings = certificates.map((certificate) => {
+      const record = recordsBySerial.get(certificate.serialNumber);
+      const status: ClientAuthenticationBindingSummary['status'] =
+        record?.active && record.lifecycleStatus === 'SUSPENDED'
+          ? 'SUSPENDED'
+          : (record?.active && record.lifecycleStatus === 'REVOKED') ||
+              certificate.validTo <= now
+            ? 'REVOKED'
+            : 'VALID';
+      return {
+        id: `certificate:${certificate.serialNumber}`,
+        kind: 'CERTIFICATE' as const,
+        username: certificate.commonName,
+        serialNumber: certificate.serialNumber,
+        boundAt: certificate.validFrom,
+        endsAt:
+          status === 'REVOKED' && record?.revokedAt
+            ? record.revokedAt
+            : certificate.validTo,
+        lastSuspendedAt:
+          record?.lastSuspendedAt ??
+          (record?.lifecycleStatus === 'SUSPENDED' ||
+          record?.lifecycleStatus === 'RESTORED'
+            ? record.revokedAt
+            : null),
+        lastRestoredAt: record?.lastRestoredAt ?? record?.restoredAt ?? null,
+        status,
+        userExists: false,
+      } satisfies ClientAuthenticationBindingSummary;
+    });
+
+    const removedCertificateBindings = records
+      .filter(
+        (record) =>
+          record.lifecycleStatus === 'REVOKED' &&
+          !certificateSerials.has(record.serialNumber),
+      )
+      .map(
+        (record) =>
+          ({
+            id: `certificate:${record.serialNumber}`,
+            kind: 'CERTIFICATE' as const,
+            username: record.commonName,
+            serialNumber: record.serialNumber,
+            boundAt: record.certificateBoundAt,
+            endsAt: record.revokedAt,
+            lastSuspendedAt: record.lastSuspendedAt,
+            lastRestoredAt: record.lastRestoredAt ?? record.restoredAt,
+            status: 'REVOKED' as const,
+            userExists: false,
+          }) satisfies ClientAuthenticationBindingSummary,
+      );
+
+    const tokenBindings = tokens.map(
+      (token) =>
+        ({
+          id: `token:${token.id}`,
+          kind: 'TOKEN' as const,
+          username: token.ownerUsername,
+          serialNumber: token.deviceSerial ?? token.certificateSerial,
+          boundAt: token.createdAt,
+          endsAt:
+            ['UNBOUND', 'REVOKED', 'REPLACED'].includes(token.status) &&
+            token.revokedAt
+              ? token.revokedAt
+              : token.certificateNotAfter,
+          lastSuspendedAt: token.lastSuspendedAt ?? token.suspendedAt,
+          lastRestoredAt: token.lastRestoredAt,
+          status:
+            token.status === 'SUSPENDED'
+              ? ('SUSPENDED' as const)
+              : ['UNBOUND', 'REVOKED', 'REPLACED'].includes(token.status)
+                ? ('REVOKED' as const)
+                : ('VALID' as const),
+          userExists: false,
+        }) satisfies ClientAuthenticationBindingSummary,
+    );
+
+    const bindings = [
+      ...certificateBindings,
+      ...removedCertificateBindings,
+      ...tokenBindings,
+    ].sort(
+      (left, right) =>
+        (right.boundAt?.getTime() ?? 0) - (left.boundAt?.getTime() ?? 0),
+    );
+
+    const existingUsernames = await this.ldapService.findExistingUsernames(
+      bindings.flatMap((binding) =>
+        binding.username ? [binding.username] : [],
+      ),
+    );
+
+    return bindings.map((binding) => ({
+      ...binding,
+      userExists: binding.username
+        ? existingUsernames.has(binding.username.trim().toLowerCase())
+        : false,
+    }));
+  }
+
+  async findCurrentAuthenticationBindings(): Promise<
+    ClientAuthenticationBindingSummary[]
+  > {
+    const bindings = await this.findAuthenticationBindings();
+    const currentByAuthenticationMethod = new Map<
+      string,
+      ClientAuthenticationBindingSummary
+    >();
+
+    for (const binding of bindings) {
+      if (!binding.username) continue;
+      const key = `${binding.username}:${binding.kind}`;
+      const existing = currentByAuthenticationMethod.get(key);
+      if (!existing || this.isMoreCurrentBinding(binding, existing)) {
+        currentByAuthenticationMethod.set(key, binding);
+      }
+    }
+
+    return [...currentByAuthenticationMethod.values()].sort((left, right) => {
+      const usernameDifference = left.username!.localeCompare(
+        right.username!,
+        'ru',
+      );
+      return usernameDifference || left.kind.localeCompare(right.kind);
+    });
+  }
+
+  private isMoreCurrentBinding(
+    candidate: ClientAuthenticationBindingSummary,
+    existing: ClientAuthenticationBindingSummary,
+  ): boolean {
+    const currentStatus = (
+      status: ClientAuthenticationBindingSummary['status'],
+    ) => (status === 'REVOKED' ? 0 : 1);
+    const statusDifference =
+      currentStatus(candidate.status) - currentStatus(existing.status);
+    if (statusDifference !== 0) return statusDifference > 0;
+
+    return (
+      (candidate.boundAt?.getTime() ?? 0) > (existing.boundAt?.getTime() ?? 0)
+    );
   }
 
   private async readKnownDemoCertificates(): Promise<KnownDemoCertificate[]> {
@@ -110,6 +295,24 @@ export class DemoCertificateAdministrationService {
     );
   }
 
+  private async assertCertificateOwnerExists(
+    certificate: KnownDemoCertificate,
+  ): Promise<void> {
+    if (!certificate.commonName) {
+      throw new ConflictException(
+        'Нельзя изменить сертификат, для которого не определён владелец',
+      );
+    }
+    const existingUsernames = await this.ldapService.findExistingUsernames([
+      certificate.commonName,
+    ]);
+    if (!existingUsernames.has(certificate.commonName.trim().toLowerCase())) {
+      throw new ConflictException(
+        'Нельзя изменить сертификат: его владелец отсутствует в OpenLDAP',
+      );
+    }
+  }
+
   async revoke(
     serialNumber: string,
     context: AdministrationContext,
@@ -125,8 +328,9 @@ export class DemoCertificateAdministrationService {
         'Демонстрационный программный сертификат не найден',
       );
     }
+    await this.assertCertificateOwnerExists(certificate);
 
-    return this.dataSource.transaction(async (entityManager) => {
+    const summary = await this.dataSource.transaction(async (entityManager) => {
       const repository = entityManager.getRepository(DemoCertificateRevocation);
       const existing = await repository.findOneBy({
         serialNumber: certificate.serialNumber,
@@ -147,6 +351,8 @@ export class DemoCertificateAdministrationService {
         lifecycleStatus: 'REVOKED',
         revokedAt: new Date(),
         restoredAt: null,
+        certificateBoundAt: certificate.validFrom,
+        certificateValidTo: certificate.validTo,
       });
       const saved = await repository.save(record);
 
@@ -170,6 +376,8 @@ export class DemoCertificateAdministrationService {
 
       return this.toSummary(certificate, saved);
     });
+    this.removeCertificateFile(certificate);
+    return summary;
   }
 
   async suspend(
@@ -187,6 +395,7 @@ export class DemoCertificateAdministrationService {
         'Демонстрационный программный сертификат не найден',
       );
     }
+    await this.assertCertificateOwnerExists(certificate);
 
     return this.dataSource.transaction(async (entityManager) => {
       const repository = entityManager.getRepository(DemoCertificateRevocation);
@@ -204,6 +413,7 @@ export class DemoCertificateAdministrationService {
         return this.toSummary(certificate, existing);
       }
 
+      const suspendedAt = new Date();
       const record = repository.create({
         ...(existing ?? {}),
         serialNumber: certificate.serialNumber,
@@ -211,8 +421,11 @@ export class DemoCertificateAdministrationService {
         reason: null,
         active: true,
         lifecycleStatus: 'SUSPENDED',
-        revokedAt: new Date(),
+        revokedAt: suspendedAt,
         restoredAt: null,
+        lastSuspendedAt: suspendedAt,
+        certificateBoundAt: certificate.validFrom,
+        certificateValidTo: certificate.validTo,
       });
       const saved = await repository.save(record);
 
@@ -253,6 +466,7 @@ export class DemoCertificateAdministrationService {
         'Демонстрационный программный сертификат не найден',
       );
     }
+    await this.assertCertificateOwnerExists(certificate);
 
     return this.dataSource.transaction(async (entityManager) => {
       const repository = entityManager.getRepository(DemoCertificateRevocation);
@@ -279,6 +493,7 @@ export class DemoCertificateAdministrationService {
       record.active = false;
       record.lifecycleStatus = 'RESTORED';
       record.restoredAt = new Date();
+      record.lastRestoredAt = record.restoredAt;
       const saved = await repository.save(record);
 
       await this.auditService.record(
@@ -310,12 +525,7 @@ export class DemoCertificateAdministrationService {
     context: AdministrationContext,
   ): Promise<IssuedClientCertificate> {
     const commonName = username.trim().toLowerCase();
-
-    if (await this.hardwareTokens.hasBoundTokenForOwner(commonName)) {
-      throw new ConflictException(
-        'Для пользователя зарегистрирован аппаратный токен; выпуск демонстрационного программного сертификата запрещён',
-      );
-    }
+    await this.assertIssuanceAllowed(commonName);
 
     const certificateDirectory = resolve(process.cwd(), 'certs');
     const caCertificatePath = resolve(certificateDirectory, 'ca-cert.pem');
@@ -420,6 +630,11 @@ export class DemoCertificateAdministrationService {
         certificatePath,
         resolve(certificateDirectory, publicCertificateFilename),
       );
+      await this.removeSupersededCertificates(
+        commonName,
+        serialNumber,
+        certificateDirectory,
+      );
 
       await this.auditService.record({
         correlationId: randomUUID(),
@@ -460,6 +675,110 @@ export class DemoCertificateAdministrationService {
       pfxPassword = '';
       rmSync(temporaryDirectory, { recursive: true, force: true });
     }
+  }
+
+  async assertIssuanceAllowed(username: string): Promise<void> {
+    const commonName = username.trim().toLowerCase();
+    if (await this.hardwareTokens.hasBoundTokenForOwner(commonName)) {
+      throw new ConflictException(
+        'Для пользователя уже зарегистрирован аппаратный токен; программный демонстрационный сертификат выпускать нельзя',
+      );
+    }
+    if (await this.demoCertificates.hasBoundCertificateForUser(commonName)) {
+      throw new ConflictException(
+        'Для пользователя уже существует действующий программный сертификат; сначала отзовите его перед повторным выпуском',
+      );
+    }
+  }
+
+  async registerIssuedPublicCertificate(
+    username: string,
+    certificatePem: string,
+  ): Promise<KnownDemoCertificate> {
+    const commonName = username.trim().toLowerCase();
+    const certificate = new X509Certificate(certificatePem);
+    const subjectCommonName = certificate.subject
+      .split(/\r?\n/)
+      .find((part) => part.startsWith('CN='))
+      ?.slice(3)
+      .trim()
+      .toLowerCase();
+    if (subjectCommonName !== commonName) {
+      throw new ServiceUnavailableException(
+        'Выпущенный сертификат содержит неправильное имя пользователя',
+      );
+    }
+    const serialNumber = normalizeCertificateSerialNumber(
+      certificate.serialNumber,
+    );
+    const certificateDirectory = resolve(process.cwd(), 'certs');
+    const sourceFilename = `${commonName}-${serialNumber}-cert.pem`;
+    writeFileSync(
+      resolve(certificateDirectory, sourceFilename),
+      certificatePem,
+      {
+        encoding: 'utf8',
+        mode: 0o600,
+      },
+    );
+    await this.removeSupersededCertificates(
+      commonName,
+      serialNumber,
+      certificateDirectory,
+    );
+    return {
+      sourceFilename,
+      serialNumber,
+      commonName,
+      validFrom: new Date(certificate.validFrom),
+      validTo: new Date(certificate.validTo),
+    };
+  }
+
+  private async removeSupersededCertificates(
+    commonName: string,
+    keepSerialNumber: string,
+    certificateDirectory: string,
+  ): Promise<void> {
+    const canonicalFilename = `${commonName}-${keepSerialNumber}-cert.pem`;
+    const superseded = this.demoCertificates
+      .listKnownCertificates()
+      .filter(
+        (certificate) =>
+          certificate.commonName?.trim().toLowerCase() === commonName &&
+          (certificate.serialNumber !== keepSerialNumber ||
+            certificate.sourceFilename !== canonicalFilename),
+      );
+
+    for (const certificate of superseded) {
+      this.removeCertificateFile(certificate, certificateDirectory);
+    }
+
+    if (superseded.length > 0) {
+      await this.dataSource.getRepository(DemoCertificateRevocation).delete({
+        serialNumber: In(
+          superseded.map((certificate) => certificate.serialNumber),
+        ),
+      });
+    }
+  }
+
+  private removeCertificateFile(
+    certificate: KnownDemoCertificate,
+    certificateDirectory = resolve(process.cwd(), 'certs'),
+  ): void {
+    if (
+      !certificate.sourceFilename.endsWith('-cert.pem') ||
+      /[\\/]/.test(certificate.sourceFilename)
+    ) {
+      throw new ServiceUnavailableException(
+        'Обнаружено недопустимое имя файла сертификата',
+      );
+    }
+
+    rmSync(resolve(certificateDirectory, certificate.sourceFilename), {
+      force: true,
+    });
   }
 
   private toSummary(

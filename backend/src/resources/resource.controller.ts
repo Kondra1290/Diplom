@@ -1,4 +1,4 @@
-import { Controller, Get, Ip, UseGuards } from '@nestjs/common';
+import { Controller, Get, UseGuards } from '@nestjs/common';
 
 import { ClientCertificateGuard } from '../auth/client-certificate.guard';
 import { ClientIdentity } from '../auth/client-identity.decorator';
@@ -27,7 +27,6 @@ export class ResourceController {
   @Get()
   async list(
     @ClientIdentity() clientIdentity: string,
-    @Ip() ipAddress: string,
   ): Promise<ResourceSummary[]> {
     const identity = await this.ldapService.findIdentity(clientIdentity);
 
@@ -39,26 +38,29 @@ export class ResourceController {
     const userPolicies = await this.resourceService.listUserAccessPolicies(
       identity.username,
     );
-    const policyRequest = createPolicyRequestContext(ipAddress);
-    const decisions = await Promise.all(
-      resources.map((resource) => {
-        const userPolicy =
-          userPolicies.get(resource.code) ?? defaultUserAccessPolicy();
-
-        return this.opaService.isAllowed({
-          user: {
-            username: identity.username,
-            role: identity.role,
-            groups: identity.groups,
-          },
-          resource: resource.code,
-          action: resource.allowedAction,
-          request: policyRequest,
-          policy: createOpaResourcePolicy(resource),
-          user_policy: createOpaUserPolicy(userPolicy),
-        });
-      }),
-    );
+    const policyRequest = createPolicyRequestContext();
+    const decisionInputs = resources.map((resource) => {
+      const userPolicy =
+        userPolicies.get(resource.code) ?? defaultUserAccessPolicy();
+      return {
+        user: {
+          username: identity.username,
+          role: identity.role,
+          groups: identity.groups,
+        },
+        resource: resource.code,
+        action: resource.allowedAction,
+        request: policyRequest,
+        policy: createOpaResourcePolicy(resource),
+        user_policy: createOpaUserPolicy(userPolicy),
+      };
+    });
+    const decisions =
+      typeof this.opaService.isAllowedBatch === 'function'
+        ? await this.opaService.isAllowedBatch(decisionInputs)
+        : await Promise.all(
+            decisionInputs.map((input) => this.opaService.isAllowed(input)),
+          );
 
     return resources.flatMap((resource, index) => {
       const availableNow = decisions[index];

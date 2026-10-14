@@ -4,7 +4,6 @@ import { Test } from '@nestjs/testing';
 import { DemoCertificateRevocationService } from '../auth/demo-certificate-revocation.service';
 import { LdapService } from '../ldap/ldap.service';
 import { ResourceAdministrationController } from './resource-administration.controller';
-import { AdministratorStationGuard } from '../auth/administrator-station.guard';
 import { ResourceAdministrationService } from './resource-administration.service';
 import { CredentialRotationService } from './credential-rotation.service';
 
@@ -50,10 +49,7 @@ describe('ResourceAdministrationController', () => {
           },
         },
       ],
-    })
-      .overrideGuard(AdministratorStationGuard)
-      .useValue({ canActivate: jest.fn().mockReturnValue(true) })
-      .compile();
+    }).compile();
 
     controller = module.get(ResourceAdministrationController);
   });

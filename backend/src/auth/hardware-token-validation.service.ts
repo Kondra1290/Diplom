@@ -31,6 +31,20 @@ export class HardwareTokenValidationService {
     });
   }
 
+  async isQuarantinedCertificate(serialNumber: string): Promise<boolean> {
+    const normalized = normalizeCertificateSerialNumber(serialNumber);
+    if (!normalized) return true;
+    const rows: Array<{ present: boolean }> = await this.dataSource.query(
+      `SELECT EXISTS (
+         SELECT 1
+         FROM hardware_token_certificate_quarantine
+         WHERE certificate_serial = $1
+       ) AS present`,
+      [normalized],
+    );
+    return rows[0]?.present === true;
+  }
+
   async hasBoundTokenForOwner(identity: string): Promise<boolean> {
     return this.repository.exists({
       where: {
@@ -60,13 +74,21 @@ export class HardwareTokenValidationService {
       );
     }
 
-    if (
-      token.status === 'SUSPENDED' ||
-      token.status === 'REVOKED' ||
-      token.status === 'REPLACED'
-    ) {
+    if (token.status === 'REPLACED') {
       throw new UnauthorizedException(
-        'Аппаратный токен приостановлен, отозван или заменён',
+        'Браузер предъявил заменённый сертификат аппаратного токена. Полностью перезапустите браузер и выберите сертификат текущего владельца токена',
+      );
+    }
+
+    if (token.status === 'UNBOUND') {
+      throw new UnauthorizedException(
+        'Аппаратный токен отвязан от пользователя',
+      );
+    }
+
+    if (token.status === 'SUSPENDED' || token.status === 'REVOKED') {
+      throw new UnauthorizedException(
+        'Аппаратный токен приостановлен или отозван',
       );
     }
 

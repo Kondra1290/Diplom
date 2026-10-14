@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 import {
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -159,5 +160,48 @@ export class ResourcePolicyChangeService {
       );
     }
     return change;
+  }
+
+  async cancel(
+    id: string,
+    context: ChangeContext,
+  ): Promise<ResourcePolicyChange> {
+    return this.dataSource.transaction(async (manager) => {
+      const repository = manager.getRepository(ResourcePolicyChange);
+      const change = await repository.findOneBy({ id });
+      if (!change) {
+        throw new NotFoundException('Заявка изменения политики не найдена');
+      }
+      if (change.status !== 'PENDING') {
+        throw new ConflictException('Заявка изменения политики уже обработана');
+      }
+      if (change.requestedBy !== context.actor.username) {
+        throw new ForbiddenException(
+          'Отозвать заявку может только её инициатор',
+        );
+      }
+
+      change.status = 'CANCELLED';
+      change.decidedAt = new Date();
+      change.decidedBy = context.actor.username;
+      change.decisionComment = 'Заявка отозвана инициатором';
+      await repository.save(change);
+      await this.auditService.record(
+        {
+          correlationId: randomUUID(),
+          eventTypeCode: 'RESOURCE_APPROVAL_POLICY_CANCELLED',
+          resultCode: 'SUCCESS',
+          severityCode: 'INFO',
+          actionCode: 'update_resource',
+          actorUsername: context.actor.username,
+          actorRole: context.actor.role,
+          actorGroups: context.actor.groups,
+          objectName: change.resourceCode,
+          ipAddress: context.ipAddress,
+        },
+        manager,
+      );
+      return change;
+    });
   }
 }

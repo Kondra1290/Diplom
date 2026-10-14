@@ -1,0 +1,75 @@
+digraph G {
+  graph [
+    label="Аутентификация пользователя по клиентскому сертификату",
+    labelloc="t",
+    labeljust="c",
+    fontname="Arial",
+    fontsize=18,
+    rankdir=TB,
+    splines=ortho,
+    ordering=out,
+    nodesep=0.62,
+    ranksep=0.72,
+    pad=0.28,
+    margin=0.08,
+    bgcolor="white",
+    outputorder="edgesfirst",
+    forcelabels=true
+  ];
+  node [
+    shape=box,
+    fontname="Arial",
+    fontsize=12,
+    color="black",
+    fontcolor="black",
+    penwidth=1.35,
+    width=3.25,
+    height=0.72,
+    margin="0.16,0.10"
+  ];
+  edge [
+    fontname="Arial",
+    fontsize=11,
+    color="black",
+    fontcolor="black",
+    penwidth=1.25,
+    arrowsize=0.78,
+    labelfloat=true
+  ];
+
+
+  start [shape=box, style="rounded", label="Начало\nОткрытие защищённого интерфейса"];
+  certificate [shape=parallelogram, label="Браузер предъявляет\nклиентский сертификат"];
+  validate [label="Проверить, что сертификат выдан доверенным центром,\nне просрочен и разрешён для входа в PAM"];
+  cert_ok [shape=diamond, label="Сертификат\nдействителен?"];
+  registry [label="Проверить состояние и привязку сертификата\nв реестре токенов и сертификатов"];
+  registry_ok [shape=diamond, label="Сертификат активен\nи привязан?"];
+  ldap [label="Найти пользователя в OpenLDAP\nпо идентификатору сертификата"];
+  ldap_ok [shape=diamond, label="Запись пользователя\nнайдена?"];
+  attrs [shape=parallelogram, label="Получить группы и атрибуты\nпользователя"];
+  role [label="Проверить право доступа\nк выбранному интерфейсу"];
+  role_ok [shape=diamond, label="Право подтверждено?"];
+  allow [shape=parallelogram, label="Открыть интерфейс\nс актуальной ролью"];
+  deny [label="Зафиксировать отказ\nв журнале аудита"];
+  stop_ok [shape=box, label="Доступ разрешён"];
+  stop_deny [shape=box, label="Доступ запрещён"];
+
+  start -> certificate -> validate -> cert_ok:n;
+  cert_ok:s -> registry:n [xlabel="Да"];
+  cert_ok:e -> deny:n [xlabel="Нет"];
+  registry -> registry_ok:n;
+  registry_ok:s -> ldap:n [xlabel="Да"];
+  registry_ok:e -> deny:n [xlabel="Нет"];
+  ldap -> ldap_ok:n;
+  ldap_ok:s -> attrs:n [xlabel="Да"];
+  ldap_ok:e -> deny:n [xlabel="Нет"];
+  attrs -> role -> role_ok:n;
+  role_ok:s -> allow:n [xlabel="Да"];
+  role_ok:e -> deny:n [xlabel="Нет"];
+  allow -> stop_ok;
+  deny -> stop_deny;
+  stop [shape=box, style="rounded", label="Конец"];
+  stop_ok -> stop;
+  stop_deny -> stop;
+
+}

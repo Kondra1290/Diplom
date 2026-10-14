@@ -4,12 +4,12 @@ import {
   IsInt,
   IsOptional,
   IsString,
-  IsUUID,
   Length,
   Matches,
   Max,
   MaxLength,
   Min,
+  IsUUID,
 } from 'class-validator';
 
 export class CreateTokenEnrollmentDto {
@@ -34,21 +34,27 @@ export class TokenEnrollmentDecisionDto {
   comment?: string;
 }
 
-export class AuthorizeEnrollmentStationDto {
+export class CreateTestTokenRebindDto {
+  @IsOptional()
   @IsUUID()
-  stationId!: string;
-}
+  sourceTokenId?: string;
 
-export class RegisterEnrollmentStationDto {
-  @IsString()
-  @Length(3, 128)
-  name!: string;
+  @IsOptional()
+  @Matches(/^[A-Fa-f0-9: -]{2,256}$/)
+  sourceConfiguredCertificateSerial?: string;
 
-  @Matches(/^[A-Fa-f0-9: ]{8,256}$/)
-  certificateSerial!: string;
+  @IsOptional()
+  @Matches(/^[A-Za-z0-9._:-]{3,128}$/)
+  sourceDeviceSerial?: string;
 
   @Matches(/^[a-z][a-z0-9._-]{2,63}$/)
-  administratorUsername!: string;
+  username!: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(825)
+  validityDays?: number;
 }
 
 export class SubmitTokenCsrDto {
@@ -89,4 +95,16 @@ export class CompleteTokenProofDto {
   @IsBase64()
   @Length(16, 8192)
   signature!: string;
+}
+
+export class BeginTokenSetupDto {
+  @Matches(/^[A-Za-z0-9_-]{43}$/)
+  publicKeyFingerprint!: string;
+}
+
+export class CompleteTokenSetupDto extends CompleteTokenProofDto {}
+
+export class DownloadTokenEnrollmentScriptDto {
+  @Matches(/^[A-Za-z0-9._:-]{3,128}$/)
+  deviceSerial!: string;
 }

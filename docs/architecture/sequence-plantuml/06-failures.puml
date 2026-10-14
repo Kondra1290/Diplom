@@ -1,0 +1,54 @@
+@startuml
+!include _sequence-style.puml
+title Основные причины отказа в доступе
+autonumber
+
+participant "React и Vite" as Frontend
+boundary "Клиентские сертификаты\nи mTLS" as Mtls
+participant "NestJS backend" as Backend
+database "PostgreSQL\nслужебная база PAM\npassword_manager" as PamDB
+database "OpenLDAP" as LDAP
+participant "OPA" as OPA
+collections "HashiCorp Vault" as Vault
+
+Frontend -> Mtls : Направить запрос доступа
+alt Сертификат или защищённый канал недействителен
+  Mtls --> Frontend : Отклонить запрос
+else Сертификат принят
+  Mtls -> Backend : Передать подтверждённый запрос
+  Backend -> PamDB : Получить рабочие данные
+  alt Служебная база недоступна
+    PamDB --> Backend : Сообщить об ошибке
+    Backend --> Mtls : Отказать в доступе
+    Mtls --> Frontend : Показать отказ
+  else Рабочие данные получены
+    PamDB --> Backend : Вернуть состояние системы
+    Backend -> LDAP : Получить данные пользователя
+    alt Пользователь не найден или каталог недоступен
+      LDAP --> Backend : Не вернуть подтверждённые данные
+      Backend --> Mtls : Отказать в доступе
+      Mtls --> Frontend : Показать отказ
+    else Пользователь найден
+      LDAP --> Backend : Вернуть пользователя и группы
+      Backend -> OPA : Проверить право доступа
+      alt Право не подтверждено
+        OPA --> Backend : Запретить действие
+        Backend --> Mtls : Отказать в доступе
+        Mtls --> Frontend : Показать отказ
+      else Право подтверждено
+        OPA --> Backend : Разрешить действие
+        Backend -> Vault : Получить назначенный секрет
+        alt Секрет недоступен
+          Vault --> Backend : Сообщить об ошибке
+          Backend --> Mtls : Не открывать доступ
+          Mtls --> Frontend : Показать ошибку
+        else Секрет доступен
+          Vault --> Backend : Передать секрет
+          Backend --> Mtls : Подтвердить доступ
+          Mtls --> Frontend : Показать результат
+        end
+      end
+    end
+  end
+end
+@enduml

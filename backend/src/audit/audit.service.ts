@@ -29,6 +29,8 @@ import {
 } from './audit-reference.entities';
 
 export type AuditEventTypeCode =
+  | 'USER_LOGIN_SUCCEEDED'
+  | 'USER_LOGIN_FAILED'
   | 'ACCESS_REQUEST_CREATED'
   | 'LDAP_IDENTITY_RESOLVED'
   | 'LDAP_IDENTITY_FAILED'
@@ -82,9 +84,13 @@ export type AuditEventTypeCode =
   | 'RESOURCE_APPROVAL_POLICY_REQUESTED'
   | 'RESOURCE_APPROVAL_POLICY_APPROVED'
   | 'RESOURCE_APPROVAL_POLICY_REJECTED'
+  | 'RESOURCE_APPROVAL_POLICY_CANCELLED'
   | 'TOKEN_ENROLLMENT_REQUESTED'
   | 'TOKEN_ENROLLMENT_APPROVED'
   | 'TOKEN_ENROLLMENT_REJECTED'
+  | 'TOKEN_ENROLLMENT_TICKET_ISSUED'
+  | 'TOKEN_ENROLLMENT_SCRIPT_STARTED'
+  | 'TOKEN_ENROLLMENT_SCRIPT_FAILED'
   | 'TOKEN_ENROLLMENT_STATION_REGISTERED'
   | 'TOKEN_ENROLLMENT_STATION_DISABLED'
   | 'TOKEN_ENROLLMENT_STATION_AUTHORIZED'
@@ -101,13 +107,28 @@ export type AuditEventTypeCode =
   | 'ENROLLMENT_STATION_ONBOARDING_CANCELLED'
   | 'ENROLLMENT_STATION_ONBOARDING_FAILED'
   | 'HARDWARE_TOKEN_FIRST_USE_ACTIVATED'
+  | 'HARDWARE_TOKEN_CERTIFICATE_SETUP_COMPLETED'
   | 'HARDWARE_TOKEN_SUSPENDED'
   | 'HARDWARE_TOKEN_RESTORED'
-  | 'HARDWARE_TOKEN_REVOKED';
+  | 'HARDWARE_TOKEN_UNBOUND'
+  | 'HARDWARE_TOKEN_ACTION_REQUESTED'
+  | 'HARDWARE_TOKEN_ACTION_CANCELLED'
+  | 'HARDWARE_TOKEN_ACTION_APPROVED'
+  | 'HARDWARE_TOKEN_ACTION_REJECTED'
+  | 'HARDWARE_TOKEN_REVOKED'
+  | 'DEVICE_CERTIFICATE_ISSUED'
+  | 'TRUSTED_DEVICE_PROOF_CHALLENGE_RENEWED'
+  | 'TRUSTED_DEVICE_ACTIVATED'
+  | 'SOFTWARE_CERTIFICATE_ENROLLMENT_CREATED'
+  | 'SOFTWARE_CERTIFICATE_ENROLLMENT_CLAIMED'
+  | 'SOFTWARE_CERTIFICATE_ENROLLMENT_ISSUED'
+  | 'SOFTWARE_CERTIFICATE_ENROLLMENT_COMPLETED'
+  | 'SOFTWARE_CERTIFICATE_ENROLLMENT_FAILED';
 
 export type AuditResultCode = 'SUCCESS' | 'ALLOW' | 'DENY' | 'ERROR';
 export type AuditSeverityCode = 'INFO' | 'WARN' | 'ERROR';
 export type AuditActionCode =
+  | 'authenticate_user'
   | 'request_access'
   | 'resolve_identity'
   | 'check_access'
@@ -133,7 +154,8 @@ export type AuditActionCode =
   | 'verify_managed_account'
   | 'enroll_station'
   | 'enroll_hardware_token'
-  | 'manage_hardware_token';
+  | 'manage_hardware_token'
+  | 'manage_trusted_device';
 
 export type AuditObjectTypeCode =
   | 'SECRET_RESOURCE'
@@ -142,7 +164,8 @@ export type AuditObjectTypeCode =
   | 'TARGET_RESOURCE'
   | 'ENROLLMENT_STATION'
   | 'HARDWARE_TOKEN'
-  | 'TOKEN_ENROLLMENT';
+  | 'TOKEN_ENROLLMENT'
+  | 'TRUSTED_DEVICE';
 
 export interface AuditEventInput {
   correlationId: string;
@@ -195,6 +218,8 @@ export interface AuditLogSummary {
 }
 
 const EVENT_TYPES: Record<AuditEventTypeCode, string> = {
+  USER_LOGIN_SUCCEEDED: 'Пользователь успешно вошёл в систему',
+  USER_LOGIN_FAILED: 'Неуспешная попытка входа в систему',
   ACCESS_REQUEST_CREATED: 'Создан запрос доступа',
   LDAP_IDENTITY_RESOLVED: 'Пользователь найден в LDAP',
   LDAP_IDENTITY_FAILED: 'Ошибка определения пользователя в LDAP',
@@ -255,9 +280,17 @@ const EVENT_TYPES: Record<AuditEventTypeCode, string> = {
     'Изменение политики согласования ресурса одобрено',
   RESOURCE_APPROVAL_POLICY_REJECTED:
     'Изменение политики согласования ресурса отклонено',
+  RESOURCE_APPROVAL_POLICY_CANCELLED:
+    'Заявка изменения политики согласования ресурса отозвана',
   TOKEN_ENROLLMENT_REQUESTED: 'Запрошена регистрация аппаратного токена',
   TOKEN_ENROLLMENT_APPROVED: 'Регистрация аппаратного токена согласована',
   TOKEN_ENROLLMENT_REJECTED: 'Регистрация аппаратного токена отклонена',
+  TOKEN_ENROLLMENT_TICKET_ISSUED:
+    'Выдан одноразовый билет службы регистрации аппаратных токенов',
+  TOKEN_ENROLLMENT_SCRIPT_STARTED:
+    'Запущен одноразовый скрипт регистрации аппаратного токена',
+  TOKEN_ENROLLMENT_SCRIPT_FAILED:
+    'Одноразовый скрипт регистрации завершился ошибкой',
   TOKEN_ENROLLMENT_STATION_REGISTERED:
     'Доверенная Enrollment Station зарегистрирована',
   TOKEN_ENROLLMENT_STATION_DISABLED: 'Доверенная Enrollment Station отключена',
@@ -282,9 +315,34 @@ const EVENT_TYPES: Record<AuditEventTypeCode, string> = {
     'Регистрация Enrollment Station завершилась ошибкой',
   HARDWARE_TOKEN_FIRST_USE_ACTIVATED:
     'Аппаратный токен активирован при первом входе',
+  HARDWARE_TOKEN_CERTIFICATE_SETUP_COMPLETED:
+    'Публичный сертификат аппаратного токена установлен на рабочем месте',
   HARDWARE_TOKEN_SUSPENDED: 'Аппаратный токен приостановлен',
   HARDWARE_TOKEN_RESTORED: 'Аппаратный токен восстановлен',
+  HARDWARE_TOKEN_UNBOUND: 'Аппаратный токен отвязан от пользователя',
+  HARDWARE_TOKEN_ACTION_REQUESTED:
+    'Запрошено изменение состояния аппаратного токена',
+  HARDWARE_TOKEN_ACTION_CANCELLED:
+    'Заявка изменения состояния аппаратного токена отменена',
+  HARDWARE_TOKEN_ACTION_APPROVED:
+    'Изменение состояния аппаратного токена согласовано',
+  HARDWARE_TOKEN_ACTION_REJECTED:
+    'Изменение состояния аппаратного токена отклонено',
   HARDWARE_TOKEN_REVOKED: 'Аппаратный токен отозван',
+  DEVICE_CERTIFICATE_ISSUED: 'Выпущен сертификат доверенного устройства',
+  TRUSTED_DEVICE_PROOF_CHALLENGE_RENEWED:
+    'Обновлена проверка владения ключом доверенного устройства',
+  TRUSTED_DEVICE_ACTIVATED: 'Доверенное устройство активировано',
+  SOFTWARE_CERTIFICATE_ENROLLMENT_CREATED:
+    'Подготовлен файл установки сертификата',
+  SOFTWARE_CERTIFICATE_ENROLLMENT_CLAIMED:
+    'Начата установка сертифика на рабочем месте',
+  SOFTWARE_CERTIFICATE_ENROLLMENT_ISSUED:
+    'Выпущен сертификат для рабочего места',
+  SOFTWARE_CERTIFICATE_ENROLLMENT_COMPLETED:
+    'Завершена установка сертифика на рабочем месте',
+  SOFTWARE_CERTIFICATE_ENROLLMENT_FAILED:
+    'Ошибка установки сертификата на рабочем месте',
 };
 
 const RESULTS: Record<AuditResultCode, string> = {
@@ -301,6 +359,7 @@ const SEVERITIES: Record<AuditSeverityCode, string> = {
 };
 
 const ACTIONS: Record<AuditActionCode, string> = {
+  authenticate_user: 'Вход пользователя в систему',
   request_access: 'Запрос доступа',
   resolve_identity: 'Определение пользователя',
   check_access: 'Проверка доступа',
@@ -328,6 +387,7 @@ const ACTIONS: Record<AuditActionCode, string> = {
   enroll_station: 'Регистрация Enrollment Station',
   enroll_hardware_token: 'Регистрация аппаратного токена',
   manage_hardware_token: 'Управление аппаратным токеном',
+  manage_trusted_device: 'Управление доверенным устройством',
 };
 
 @Injectable()
@@ -491,60 +551,6 @@ export class AuditService implements OnModuleInit {
     return logs.map((log) => this.toSummary(log));
   }
 
-  async exportCsv(query: AuditQueryDto): Promise<string> {
-    const logs = await this.findRecent(
-      Object.assign(new AuditQueryDto(), query, {
-        limit: 5000,
-        offset: 0,
-      }),
-      5000,
-    );
-    const headers = [
-      'created_at',
-      'correlation_id',
-      'session_id',
-      'event_type',
-      'result',
-      'severity',
-      'action',
-      'actor_username',
-      'actor_role',
-      'actor_groups',
-      'object_name',
-      'ip_address',
-      'message',
-      'target_operation',
-      'target_status',
-      'duration_ms',
-      'rows_affected',
-    ];
-    const rows = logs.map((log) =>
-      [
-        log.createdAt.toISOString(),
-        log.correlationId,
-        log.sessionId ?? '',
-        log.eventType,
-        log.result,
-        log.severity,
-        log.action,
-        log.actorUsername,
-        log.actorRole ?? '',
-        log.actorGroups.join(','),
-        log.objectName ?? '',
-        log.ipAddress ?? '',
-        log.message ?? '',
-        log.targetOperation ?? '',
-        log.targetStatus?.toString() ?? '',
-        log.durationMs?.toString() ?? '',
-        log.rowsAffected?.toString() ?? '',
-      ]
-        .map((value) => this.escapeCsv(value))
-        .join(','),
-    );
-
-    return `\uFEFF${[headers.join(','), ...rows].join('\r\n')}\r\n`;
-  }
-
   private toSummary(log: AuditLog): AuditLogSummary {
     return {
       id: log.id,
@@ -570,12 +576,6 @@ export class AuditService implements OnModuleInit {
     };
   }
 
-  private escapeCsv(value: string): string {
-    const spreadsheetSafeValue = /^[=+\-@]/.test(value) ? `'${value}` : value;
-
-    return `"${spreadsheetSafeValue.replaceAll('"', '""')}"`;
-  }
-
   private async seedReferences(): Promise<void> {
     await this.upsertReferences(AuditEventType, EVENT_TYPES);
     await this.upsertReferences(AuditSource, {
@@ -592,6 +592,7 @@ export class AuditService implements OnModuleInit {
       ENROLLMENT_STATION: 'Доверенная Enrollment Station',
       HARDWARE_TOKEN: 'Аппаратный токен',
       TOKEN_ENROLLMENT: 'Заявка регистрации токена',
+      TRUSTED_DEVICE: 'Доверенное устройство',
     });
   }
 

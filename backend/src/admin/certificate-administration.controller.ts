@@ -12,7 +12,6 @@ import {
 import type { Response } from 'express';
 
 import { ClientCertificateGuard } from '../auth/client-certificate.guard';
-import { AdministratorStationGuard } from '../auth/administrator-station.guard';
 import {
   ClientCertificateSerialNumber,
   ClientIdentity,
@@ -25,7 +24,7 @@ import { RestoreClientCertificateDto } from './dto/restore-client-certificate.dt
 import { RevokeClientCertificateDto } from './dto/revoke-client-certificate.dto';
 
 @Controller('admin/demo-client-certificates')
-@UseGuards(ClientCertificateGuard, AdministratorStationGuard)
+@UseGuards(ClientCertificateGuard)
 export class CertificateAdministrationController {
   constructor(
     private readonly administrationService: DemoCertificateAdministrationService,
@@ -37,6 +36,20 @@ export class CertificateAdministrationController {
     await this.requireAdministrator(clientIdentity);
 
     return this.administrationService.findKnownDemoCertificates();
+  }
+
+  @Get('bindings')
+  async listBindings(@ClientIdentity() clientIdentity: string) {
+    await this.requireAdministrator(clientIdentity);
+
+    return this.administrationService.findAuthenticationBindings();
+  }
+
+  @Get('bindings/current')
+  async listCurrentBindings(@ClientIdentity() clientIdentity: string) {
+    await this.requireAdministrator(clientIdentity);
+
+    return this.administrationService.findCurrentAuthenticationBindings();
   }
 
   @Get()

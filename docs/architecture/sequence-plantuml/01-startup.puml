@@ -1,0 +1,26 @@
+@startuml
+!include _sequence-style.puml
+title Запуск и проверка готовности системы
+autonumber
+
+participant "React и Vite" as Frontend
+boundary "Клиентские сертификаты\nи mTLS" as Mtls
+participant "NestJS backend" as Backend
+database "PostgreSQL\nслужебная база PAM\npassword_manager" as PamDB
+database "OpenLDAP" as LDAP
+participant "OPA" as OPA
+collections "HashiCorp Vault" as Vault
+
+Frontend -> Mtls : Установить защищённое соединение
+Mtls -> Backend : Передать запрос готовности
+Backend -> PamDB : Проверить доступность рабочих данных
+PamDB --> Backend : Служебная база доступна
+Backend -> LDAP : Проверить доступность каталога
+LDAP --> Backend : Каталог доступен
+Backend -> OPA : Проверить доступность правил
+OPA --> Backend : Правила доступны
+Backend -> Vault : Проверить доступность секретов
+Vault --> Backend : Хранилище доступно
+Backend --> Mtls : Подтвердить готовность системы
+Mtls --> Frontend : Разрешить начало работы
+@enduml

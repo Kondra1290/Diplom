@@ -28,6 +28,14 @@ export class CredentialReference {
   vaultPath!: string;
 
   @Column({
+    name: 'owner_username',
+    type: 'varchar',
+    length: 64,
+    nullable: true,
+  })
+  ownerUsername!: string | null;
+
+  @Column({
     name: 'connector_type',
     type: 'varchar',
     length: 64,

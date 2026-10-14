@@ -1,0 +1,24 @@
+@startuml
+!include _sequence-style.puml
+title Определение пользователя при входе
+autonumber
+
+participant "React и Vite" as Frontend
+boundary "Клиентские сертификаты\nи mTLS" as Mtls
+participant "NestJS backend" as Backend
+database "PostgreSQL\nслужебная база PAM\npassword_manager" as PamDB
+database "OpenLDAP" as LDAP
+participant "OPA" as OPA
+
+Frontend -> Mtls : Направить запрос с клиентским сертификатом
+Mtls -> Mtls : Проверить сертификат и защищённый канал
+Mtls -> Backend : Передать подтверждённые данные сертификата
+Backend -> PamDB : Проверить состояние сертификата
+PamDB --> Backend : Сертификат разрешён
+Backend -> LDAP : Найти пользователя и его группы
+LDAP --> Backend : Вернуть пользователя и группы
+Backend -> OPA : Проверить право входа
+OPA --> Backend : Разрешить вход
+Backend --> Mtls : Вернуть сведения о пользователе
+Mtls --> Frontend : Показать доступный интерфейс
+@enduml

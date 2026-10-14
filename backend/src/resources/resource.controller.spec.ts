@@ -75,16 +75,13 @@ describe('ResourceController', () => {
       Promise.resolve(resource === 'test-app'),
     );
 
-    await expect(
-      controller.list('petrov', '::ffff:127.0.0.1'),
-    ).resolves.toEqual([
+    await expect(controller.list('petrov')).resolves.toEqual([
       expect.objectContaining({ code: 'test-app', availableNow: true }),
     ]);
     expect(opaService.isAllowed).toHaveBeenCalledTimes(2);
     expect(opaService.isAllowed).toHaveBeenCalledWith(
       expect.objectContaining({
         request: {
-          ip_address: '127.0.0.1',
           requested_at: expect.any(String) as string,
         },
       }),
@@ -122,7 +119,7 @@ describe('ResourceController', () => {
     );
     opaService.isAllowed.mockResolvedValue(false);
 
-    await expect(controller.list('petrov', '127.0.0.1')).resolves.toEqual([
+    await expect(controller.list('petrov')).resolves.toEqual([
       expect.objectContaining({ code: 'test-app', availableNow: false }),
     ]);
   });
@@ -136,7 +133,7 @@ describe('ResourceController', () => {
       canManageSystem: true,
     });
 
-    await expect(controller.list('admin1', '127.0.0.1')).resolves.toEqual([]);
+    await expect(controller.list('admin1')).resolves.toEqual([]);
     expect(resourceService.listActive).not.toHaveBeenCalled();
     expect(opaService.isAllowed).not.toHaveBeenCalled();
   });

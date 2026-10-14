@@ -1,0 +1,112 @@
+@startuml
+title Изменение состояния программного сертификата
+top to bottom direction
+skinparam linetype ortho
+skinparam shadowing false
+skinparam backgroundColor white
+skinparam defaultFontName Arial
+skinparam defaultFontSize 12
+skinparam ArrowColor black
+skinparam ArrowThickness 1.2
+skinparam activityBackgroundColor white
+skinparam activityBorderColor black
+skinparam activityDiamondBackgroundColor white
+skinparam activityDiamondBorderColor black
+skinparam activityStartColor black
+skinparam activityEndColor black
+skinparam conditionStyle diamond
+skinparam ConditionEndStyle hline
+skinparam nodesep 35
+skinparam ranksep 45
+
+label node_start
+:**Начало
+Администратор выбирает сертификат и операцию**; <<task>>
+goto node_load
+
+label node_load
+:Загрузить действующий сертификат;
+goto node_current
+
+label node_current
+if (Это другой сертификат, не используемый
+текущей административной сессией?) then (Да)
+  goto node_allowed
+else (Нет)
+  goto node_reject
+endif
+
+label node_allowed
+if (Операция допустима
+для текущего статуса?) then (Да)
+  goto node_status
+else (Нет)
+  goto node_reject
+endif
+
+label node_status
+if (Приостановить сертификат?) then (Да)
+  goto node_suspend
+else (Нет)
+  goto node_restore_choice
+endif
+
+label node_restore_choice
+if (Восстановить сертификат?) then (Да)
+  goto node_restore
+else (Нет)
+  goto node_revoke
+endif
+
+label node_suspend
+:Установить SUSPENDED
+и закрыть связанные сессии;
+goto node_audit_status
+
+label node_restore
+:Восстановить ACTIVE;
+goto node_audit_status
+
+label node_revoke
+:Установить REVOKED необратимо
+и сохранить запись отзыва;
+goto node_audit_revoke
+
+label node_remove_file
+:Удалить публичный файл
+отозванного сертификата;
+goto node_stop_ok
+
+label node_audit_status
+:Записать изменение состояния
+в журнал аудита;
+goto node_stop_ok
+
+label node_audit_revoke
+:Записать окончательный отзыв
+в журнал аудита;
+goto node_remove_file
+
+label node_reject
+:Отклонить изменение состояния
+без изменения сертификата;
+goto node_audit_no
+
+label node_audit_no
+:Записать неприменённую операцию
+и причину в аудит;
+goto node_stop_no
+
+label node_stop_ok
+:Состояние изменено;
+goto node_stop
+
+label node_stop_no
+:Состояние не изменено;
+goto node_stop
+
+label node_stop
+:**Конец**; <<task>>
+stop
+
+@enduml

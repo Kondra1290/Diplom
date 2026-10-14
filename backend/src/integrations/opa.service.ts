@@ -20,18 +20,15 @@ export interface OpaAccessInput {
   resource: string;
   action: string;
   request: {
-    ip_address: string;
     requested_at: string;
   };
   policy: {
-    allowed_cidrs: string[];
     timezone: string;
     start_hour: number;
     end_hour: number;
     allowed_weekdays: string[];
   };
   user_policy?: {
-    allowed_cidrs: string[];
     timezone: string;
     start_hour: number;
     end_hour: number;
@@ -49,7 +46,6 @@ export interface ResourceAccessPolicySource {
 
 export function createOpaResourcePolicy(resource: ResourceAccessPolicySource) {
   return {
-    allowed_cidrs: resource.accessAllowedCidrs,
     timezone: resource.accessTimezone,
     start_hour: resource.accessStartHour,
     end_hour: resource.accessEndHour,
@@ -67,7 +63,6 @@ export interface UserAccessPolicySource {
 
 export function createOpaUserPolicy(policy: UserAccessPolicySource) {
   return {
-    allowed_cidrs: policy.allowedCidrs,
     timezone: policy.timezone,
     start_hour: policy.startHour,
     end_hour: policy.endHour,
@@ -77,6 +72,14 @@ export function createOpaUserPolicy(policy: UserAccessPolicySource) {
 
 interface OpaDecisionResponse {
   result?: boolean;
+}
+
+interface OpaBatchDecisionResponse {
+  result?: boolean[];
+}
+
+interface OpaBatchDecisionResponse {
+  result?: boolean[];
 }
 
 @Injectable()
@@ -132,6 +135,36 @@ export class OpaService {
 
       throw new ServiceUnavailableException(
         'Не удалось получить решение от OPA',
+      );
+    }
+  }
+
+  async isAllowedBatch(inputs: OpaAccessInput[]): Promise<boolean[]> {
+    if (inputs.length === 0) return [];
+    const url = `${this.opaUrl}/v1/data/access/batch_allow`;
+
+    try {
+      const response = await firstValueFrom(
+        this.httpService.post<OpaBatchDecisionResponse>(
+          url,
+          { input: { requests: inputs } },
+          { httpsAgent: this.httpsAgent },
+        ),
+      );
+      const result = response.data.result;
+      if (
+        !Array.isArray(result) ||
+        result.length !== inputs.length ||
+        result.some((decision) => typeof decision !== 'boolean')
+      ) {
+        throw new Error('OPA returned an invalid batch response');
+      }
+      return result;
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.logger.error(`OPA batch request failed: ${message}`);
+      throw new ServiceUnavailableException(
+        'Не удалось получить решения от OPA',
       );
     }
   }

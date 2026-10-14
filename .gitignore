@@ -3,6 +3,18 @@
 **/.env.*
 !**/.env.example
 backups/
+.backups/
+
+# Local work products
+tmp/
+.codex*/
+.qa*/
+.tmp*/
+**/__pycache__/
+*.py[cod]
+**/~$*
+/данные.txt
+/rJsMJ1rBgYiqS1Sinn4gMu9N7QKH3vJCiwq.txt
 
 # Dependencies and generated output
 **/node_modules/

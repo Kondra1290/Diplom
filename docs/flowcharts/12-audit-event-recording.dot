@@ -1,0 +1,72 @@
+digraph G {
+  graph [
+    label="Регистрация события и контроль целостности аудита",
+    labelloc="t",
+    labeljust="c",
+    fontname="Arial",
+    fontsize=18,
+    rankdir=TB,
+    splines=ortho,
+    ordering=out,
+    nodesep=0.62,
+    ranksep=0.72,
+    pad=0.28,
+    margin=0.08,
+    bgcolor="white",
+    outputorder="edgesfirst",
+    forcelabels=true
+  ];
+  node [
+    shape=box,
+    fontname="Arial",
+    fontsize=12,
+    color="black",
+    fontcolor="black",
+    penwidth=1.35,
+    width=3.25,
+    height=0.72,
+    margin="0.16,0.10"
+  ];
+  edge [
+    fontname="Arial",
+    fontsize=11,
+    color="black",
+    fontcolor="black",
+    penwidth=1.25,
+    arrowsize=0.78,
+    labelfloat=true
+  ];
+
+
+  start [shape=box, style="rounded", label="Начало\nКомпонент формирует событие"];
+  normalize [label="Нормализовать тип, время, инициатора,\nобъект, результат и correlation ID"];
+  secrets [shape=diamond, label="Событие содержит пароль, токен,\nзакрытый ключ или cookie?"];
+  remove [label="Удалить секретные значения; для SQL\nсохранить тип операции и хэш"];
+  begin [label="Начать транзакцию append-only\nи заблокировать вершину цепочки"];
+  previous [shape=parallelogram, label="Получить хэш предыдущей записи"];
+  hash [label="Вычислить SHA-256 от предыдущего хэша\nи канонического события"];
+  append [label="Добавить новую запись\nи обновить вершину цепочки"];
+  stored [shape=diamond, label="Транзакция сохранена?"];
+  checkpoint [shape=diamond, label="Требуется внешняя\nконтрольная точка?"];
+  sign [label="Подписать вершину через Vault Transit\nи передать независимому получателю"];
+  success [shape=parallelogram, label="Подтвердить регистрацию события"];
+  required [shape=diamond, label="Аудит обязателен\nдля исходной операции?"];
+  fail_closed [label="Запретить исходную операцию\nпо принципу безопасного отказа"];
+  error [label="Зафиксировать техническую ошибку\nв доступном резервном канале"];
+  stop [shape=box, style="rounded", label="Конец"];
+
+  start -> normalize -> secrets:n;
+  secrets:s -> remove:n [xlabel="Да"];
+  secrets:e -> begin:n [xlabel="Нет"];
+  remove -> begin;
+  begin -> previous -> hash -> append -> stored:n;
+  stored:s -> checkpoint:n [xlabel="Да"];
+  stored:e -> required:n [xlabel="Нет"];
+  checkpoint:s -> sign:n [xlabel="Да"];
+  checkpoint:e -> success:n [xlabel="Нет"];
+  sign -> success -> stop;
+  required:s -> fail_closed:n [xlabel="Да"];
+  required:e -> error:n [xlabel="Нет"];
+  fail_closed -> error -> stop;
+
+}

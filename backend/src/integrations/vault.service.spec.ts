@@ -18,7 +18,7 @@ describe('VaultService', () => {
     VAULT_SECRET_PATH: 'test-app',
     VAULT_CA_PATH: 'certs/ca-cert.pem',
     VAULT_PKI_MOUNT: 'pki_int',
-    VAULT_PKI_STATION_ROLE: 'pam-enrollment-station',
+    VAULT_PKI_CLIENT_ROLE: 'pam-client',
     NODE_ENV: 'test',
   };
   const configService = {
@@ -91,50 +91,6 @@ describe('VaultService', () => {
         headers: {
           'X-Vault-Token': 'token-1',
         },
-      }),
-    );
-  });
-
-  it('signs station CSRs through the separate constrained PKI role', async () => {
-    httpService.post
-      .mockReturnValueOnce(of(loginResponse('token-1')))
-      .mockReturnValueOnce(
-        of({
-          data: {
-            data: {
-              certificate: 'station-certificate',
-              issuing_ca: 'issuing-ca',
-              ca_chain: ['root-ca'],
-              serial_number: '10:20',
-              expiration: 2_000_000_000,
-            },
-          },
-        }),
-      );
-    const service = createService();
-
-    await expect(
-      service.signEnrollmentStationCertificate(
-        'station-csr',
-        'pam-enrollment-station-02',
-        365,
-      ),
-    ).resolves.toEqual(
-      expect.objectContaining({
-        certificate: 'station-certificate',
-        serialNumber: '10:20',
-      }),
-    );
-    expect(httpService.post).toHaveBeenNthCalledWith(
-      2,
-      'https://localhost:8300/v1/pki_int/sign/pam-enrollment-station',
-      expect.objectContaining({
-        csr: 'station-csr',
-        common_name: 'pam-enrollment-station-02',
-        ttl: '8760h',
-      }),
-      expect.objectContaining({
-        headers: { 'X-Vault-Token': 'token-1' },
       }),
     );
   });
@@ -336,6 +292,40 @@ describe('VaultService', () => {
         headers: {
           'X-Vault-Token': 'token-1',
         },
+      }),
+    );
+  });
+
+  it('issues hardware certificates in the constrained per-user namespace', async () => {
+    httpService.post
+      .mockReturnValueOnce(of(loginResponse('token-1')))
+      .mockReturnValueOnce(
+        of({
+          data: {
+            data: {
+              certificate: 'certificate-pem',
+              issuing_ca: 'issuing-ca-pem',
+              ca_chain: ['root-ca-pem'],
+              serial_number: '01:02',
+              expiration: 1_800_000_000,
+            },
+          },
+        }),
+      );
+    const service = createService();
+
+    await service.signClientCertificate('csr-pem', 'ivanov', 365);
+
+    expect(httpService.post).toHaveBeenNthCalledWith(
+      2,
+      'https://localhost:8300/v1/pki_int/sign/pam-client',
+      expect.objectContaining({
+        csr: 'csr-pem',
+        common_name: 'ivanov.pam-token.corp.test',
+        uri_sans: 'urn:pam:user:ivanov',
+      }),
+      expect.objectContaining({
+        headers: { 'X-Vault-Token': 'token-1' },
       }),
     );
   });

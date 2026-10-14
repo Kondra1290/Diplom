@@ -88,7 +88,7 @@ export interface PostgresSqlExecution {
 }
 
 export type PostgresManagedPrivilegeProfile =
-  'query_only' | 'developer' | 'delegated_admin';
+  'connect_only' | 'query_only' | 'developer' | 'delegated_admin';
 
 @Injectable()
 export class PostgresResourceConnectorService {
@@ -218,6 +218,18 @@ export class PostgresResourceConnectorService {
 
     const target = this.parseTarget(resource.targetUrl);
     return credentials.withPlaintext(async (username, password) => {
+      const normalizedIdentity = identityUsername.trim().toLowerCase();
+      const normalizedDatabaseUsername = username.trim().toLowerCase();
+
+      if (
+        resource.code === 'postgres-demo' &&
+        normalizedDatabaseUsername !== normalizedIdentity
+      ) {
+        throw new ServiceUnavailableException(
+          'Персональная учётная запись PostgreSQL не соответствует пользователю PAM',
+        );
+      }
+
       const client = new Client({
         host: target.hostname,
         port: target.port,
@@ -880,7 +892,9 @@ export class PostgresResourceConnectorService {
       throw new BadRequestException('Некорректное имя PostgreSQL-роли');
     }
     if (
-      !['query_only', 'developer', 'delegated_admin'].includes(privilegeProfile)
+      !['connect_only', 'query_only', 'developer', 'delegated_admin'].includes(
+        privilegeProfile,
+      )
     ) {
       throw new BadRequestException('Некорректный профиль PostgreSQL-роли');
     }
@@ -906,6 +920,14 @@ export class PostgresResourceConnectorService {
         await session.client.query(
           `GRANT CONNECT ON DATABASE "protected_resource_demo" TO ${role}`,
         );
+
+        if (privilegeProfile === 'connect_only') {
+          await session.client.query(
+            `ALTER ROLE ${role} SET default_transaction_read_only = on`,
+          );
+          return;
+        }
+
         await session.client.query(`GRANT USAGE ON SCHEMA "demo" TO ${role}`);
 
         if (privilegeProfile === 'query_only') {
@@ -1115,12 +1137,12 @@ export class PostgresResourceConnectorService {
       return false;
     }
 
-    return [
-      'pm_demo_editor',
-      'pm_demo_editor_secondary',
-      'pm_demo_reader',
-      'pm_demo_reader_secondary',
-    ].includes(username);
+    return (
+      /^[a-z][a-z0-9_]{0,62}$/.test(username) &&
+      username !== 'postgres' &&
+      !username.startsWith('pg_') &&
+      !username.startsWith('pm_')
+    );
   }
 
   private parseTarget(targetUrl: string): {

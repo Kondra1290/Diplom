@@ -68,44 +68,26 @@ if (-not $Apply) {
   exit 0
 }
 
-$fullControl = [System.Security.AccessControl.FileSystemRights]::FullControl
-$readOnly = [System.Security.AccessControl.FileSystemRights]::ReadAndExecute
-$inheritance = [System.Security.AccessControl.InheritanceFlags]::None
-$propagation = [System.Security.AccessControl.PropagationFlags]::None
-$allow = [System.Security.AccessControl.AccessControlType]::Allow
-
 foreach ($path in $paths) {
-  $acl = [System.Security.AccessControl.FileSecurity]::new()
-  $acl.SetAccessRuleProtection($true, $false)
-  $acl.SetOwner($ownerIdentity)
-
-  foreach ($identity in @(
-    $ownerIdentity,
-    $systemIdentity,
-    $administratorsIdentity
-  )) {
-    $rule = [System.Security.AccessControl.FileSystemAccessRule]::new(
-      $identity,
-      $fullControl,
-      $inheritance,
-      $propagation,
-      $allow
-    )
-    $acl.AddAccessRule($rule)
+  $currentOwner = (Get-Acl -LiteralPath $path).Owner
+  if ($currentOwner -ne $owner) {
+    throw "Sensitive file has unexpected owner $currentOwner and cannot be hardened safely without elevation: $path"
   }
 
+  $grantArguments = @(
+    "*$($ownerIdentity.Value):(F)",
+    "*$($systemIdentity.Value):(F)",
+    "*$($administratorsIdentity.Value):(F)"
+  )
   if ($ServiceAccount -and $ServiceAccount -ne $owner) {
-    $rule = [System.Security.AccessControl.FileSystemAccessRule]::new(
-      $serviceIdentity,
-      $readOnly,
-      $inheritance,
-      $propagation,
-      $allow
-    )
-    $acl.AddAccessRule($rule)
+    $grantArguments += "*$($serviceIdentity.Value):(RX)"
   }
 
-  Set-Acl -LiteralPath $path -AclObject $acl
+  & icacls.exe $path '/inheritance:r' '/grant:r' @grantArguments | Out-Null
+  if ($LASTEXITCODE -ne 0) {
+    throw "icacls failed to harden sensitive file with exit code ${LASTEXITCODE}: $path"
+  }
+
   Write-Output "HARDENED $path"
 }
 

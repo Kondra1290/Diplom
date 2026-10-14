@@ -18,6 +18,8 @@ import {
   AuditEventTypeCode,
   AuditService,
 } from '../audit/audit.service';
+import { DemoCertificateRegistryService } from '../auth/demo-certificate-registry.service';
+import { HardwareTokenValidationService } from '../auth/hardware-token-validation.service';
 import { LdapUserIdentity } from '../ldap/ldap.service';
 import {
   defaultUserAccessPolicy,
@@ -77,6 +79,8 @@ export class UserAdministrationService {
     private readonly auditService: AuditService,
     private readonly accessSessionService: AccessSessionService,
     private readonly resourceService: ResourceService,
+    private readonly hardwareTokens: HardwareTokenValidationService,
+    private readonly demoCertificates: DemoCertificateRegistryService,
   ) {}
 
   async list(): Promise<LdapUserAdministrationSummary[]> {
@@ -515,6 +519,16 @@ export class UserAdministrationService {
     );
 
     try {
+      const [hasToken, hasCertificate] = await Promise.all([
+        this.hardwareTokens.hasBoundTokenForOwner(normalizedUsername),
+        this.demoCertificates.hasBoundCertificateForUser(normalizedUsername),
+      ]);
+      if (hasToken || hasCertificate) {
+        throw new ConflictException(
+          'Нельзя удалить пользователя, пока к нему привязан действующий или приостановленный токен либо сертификат',
+        );
+      }
+
       const closedSessions = await this.withManagementClient(async (client) => {
         const user = await this.findUser(client, normalizedUsername);
 
@@ -953,6 +967,12 @@ export class UserAdministrationService {
         hasLegacyPostgresAccess
       ) {
         const storedAssignment = resourceAssignments.get(resource.code);
+        if (
+          resource.code === 'postgres-demo' &&
+          !storedAssignment?.credentialReferenceId
+        ) {
+          continue;
+        }
         assignments.push({
           resourceCode: resource.code,
           credentialReferenceId:

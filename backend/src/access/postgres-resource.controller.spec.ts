@@ -51,6 +51,7 @@ describe('PostgresResourceController', () => {
     expect(body).toContain('id="refresh-objects"');
     expect(body).toContain('id="sidebar-splitter"');
     expect(body).toContain("treeBranch('Servers (1)'");
+    expect(body).toContain("label:'Процедуры',kinds:['procedure']");
     expect(body).toContain("label:'Trigger Functions'");
     expect(body).toContain("await api('/objects')");
     expect(body).not.toContain('data-command=');

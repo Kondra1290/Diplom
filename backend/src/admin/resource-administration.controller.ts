@@ -13,7 +13,6 @@ import {
 } from '@nestjs/common';
 
 import { ClientCertificateGuard } from '../auth/client-certificate.guard';
-import { AdministratorStationGuard } from '../auth/administrator-station.guard';
 import { ClientIdentity } from '../auth/client-identity.decorator';
 import { LdapService, LdapUserIdentity } from '../ldap/ldap.service';
 import { CreateResourceDto } from './dto/create-resource.dto';
@@ -25,7 +24,7 @@ import { ResourceAdministrationService } from './resource-administration.service
 import { CredentialRotationService } from './credential-rotation.service';
 
 @Controller('admin/resources')
-@UseGuards(ClientCertificateGuard, AdministratorStationGuard)
+@UseGuards(ClientCertificateGuard)
 export class ResourceAdministrationController {
   constructor(
     private readonly administrationService: ResourceAdministrationService,

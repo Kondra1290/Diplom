@@ -26,8 +26,15 @@ $allowedSerials = @(
     Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
 )
 
+$allowedCommonNames = @(
+  $AdminUsername,
+  "$AdminUsername.pam-token.corp.test"
+)
 $certificates = @(Get-ChildItem -Path Cert:\CurrentUser\My | Where-Object {
-  $_.Subject -match "(^|,\s*)CN=$([regex]::Escape($AdminUsername))($|,)"
+  $_.GetNameInfo(
+    [Security.Cryptography.X509Certificates.X509NameType]::SimpleName,
+    $false
+  ) -in $allowedCommonNames
 })
 
 function Get-CertificateKeyStorageInfo {

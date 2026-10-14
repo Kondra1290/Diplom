@@ -48,6 +48,18 @@ try {
     throw new Error('The active resource catalog is empty');
   }
 
+  const postgresAssignmentResult = await database.query(
+    `SELECT policy.username,
+            reference.owner_username,
+            reference.label AS credential_label,
+            reference.active
+       FROM user_resource_access_policies AS policy
+       LEFT JOIN credential_references AS reference
+         ON reference.id = policy.credential_reference_id
+      WHERE policy.resource_code = 'postgres-demo'
+      ORDER BY policy.username`,
+  );
+
   const checks = resourceResult.rows.map((resource) => {
     const valid =
       supportedConnectors.has(resource.connector_type) &&
@@ -71,12 +83,25 @@ try {
       status: valid ? 'ready' : 'invalid_connector_metadata',
     };
   });
+  const postgresAssignments = postgresAssignmentResult.rows.map(
+    (assignment) => ({
+      username: assignment.username,
+      ownerUsername: assignment.owner_username,
+      credentialLabel: assignment.credential_label,
+      status:
+        assignment.active === true &&
+        assignment.owner_username === assignment.username
+          ? 'personal_account_assigned'
+          : 'invalid_personal_account_assignment',
+    }),
+  );
 
   process.stdout.write(
     `${JSON.stringify(
       {
         activeResources: checks.length,
         checks,
+        postgresAssignments,
         secretValuesPrinted: false,
         vaultAuthentication: 'delegated_to_running_backend',
       },
@@ -86,9 +111,12 @@ try {
   );
 
   const failed = checks.filter((check) => check.status !== 'ready');
-  if (failed.length > 0) {
+  const failedPostgresAssignments = postgresAssignments.filter(
+    (assignment) => assignment.status !== 'personal_account_assigned',
+  );
+  if (failed.length > 0 || failedPostgresAssignments.length > 0) {
     throw new Error(
-      `Resource catalog consistency failed for ${failed.length} resource(s)`,
+      `Resource catalog consistency failed for ${failed.length} resource(s) and ${failedPostgresAssignments.length} PostgreSQL assignment(s)`,
     );
   }
 } finally {

@@ -3,7 +3,6 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 
 import { AuditModule } from '../audit/audit.module';
 import { AuthModule } from '../auth/auth.module';
-import { AdministratorStationModule } from '../auth/administrator-station.module';
 import { IntegrationsModule } from '../integrations/integrations.module';
 import { LdapModule } from '../ldap/ldap.module';
 import { ResourceModule } from '../resources/resource.module';
@@ -31,13 +30,16 @@ import { SessionAccountabilityAdminController } from './session-accountability-a
 import { ConnectorProfileRegistryService } from './connector-profile-registry.service';
 import { FormCookieConnectorService } from './form-cookie-connector.service';
 import { FormCookieProxyController } from './form-cookie-proxy.controller';
+import { ResourceOperationService } from './resource-operation.service';
+import { PostgresSessionOperationService } from './postgres-session-operation.service';
+import { PostgresManagedAccountService } from './postgres-managed-account.service';
+import { AccessRequestOrchestratorService } from './access-request-orchestrator.service';
 
 @Module({
   imports: [
     TypeOrmModule.forFeature([AccessRequest, AccessApproval, JitAccountLease]),
     AuditModule,
     AuthModule,
-    AdministratorStationModule,
     IntegrationsModule,
     LdapModule,
     ResourceModule,
@@ -66,6 +68,10 @@ import { FormCookieProxyController } from './form-cookie-proxy.controller';
     FormCookieConnectorService,
     AccessApprovalService,
     PostgresJitAccountService,
+    ResourceOperationService,
+    PostgresSessionOperationService,
+    PostgresManagedAccountService,
+    AccessRequestOrchestratorService,
   ],
   exports: [
     AccessSessionService,

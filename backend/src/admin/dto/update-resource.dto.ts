@@ -87,10 +87,6 @@ export class UpdateResourceDto {
 
   @IsOptional()
   @IsBoolean()
-  dynamicAccounts?: boolean;
-
-  @IsOptional()
-  @IsBoolean()
   active?: boolean;
 
   @IsOptional()

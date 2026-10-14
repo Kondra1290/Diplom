@@ -138,7 +138,7 @@ const PROFILE_DEFINITIONS: readonly ConnectorProfileSummary[] = [
   {
     code: 'postgres-v1',
     label: 'PostgreSQL broker',
-    description: 'Управляемая PostgreSQL-сессия, включая JIT-учётные записи.',
+    description: 'Управляемая PostgreSQL-сессия с назначенной учётной записью.',
     connectorType: 'postgres_broker',
     supportedConnectorTypes: ['postgres_broker'],
     configurable: false,

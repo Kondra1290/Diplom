@@ -7,7 +7,7 @@ $ErrorActionPreference = 'Stop'
 
 $projectRoot = Split-Path -Parent $PSScriptRoot
 
-& (Join-Path $PSScriptRoot 'check-prerequisites.ps1') -ForSecurityTests
+& (Join-Path $PSScriptRoot 'check-prerequisites.ps1')
 & (Join-Path $PSScriptRoot 'status-stack.ps1')
 & (Join-Path $PSScriptRoot 'check-certificate-expiry.ps1') `
   -WarningDays $CertificateWarningDays `

@@ -16,7 +16,7 @@ node "Рабочее место admin1" as AdminWorkstation {
 }
 
 node "Локальная или удалённая Enrollment Station" as Station {
-  component "Enrollment Agent" as Agent
+  component "Служба регистрации\nаппаратных токенов" as Agent
   component "Адаптер провайдера\nCSP / KSP / PKCS#11" as ProviderAdapter
   component "USB-токен\nзакрытый ключ" as Token
 }

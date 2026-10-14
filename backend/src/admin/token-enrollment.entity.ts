@@ -10,7 +10,30 @@ import {
 import {
   HardwareToken,
   HardwareTokenAssuranceLevel,
+  HardwareTokenStatus,
 } from '../auth/hardware-token.entity';
+
+export interface HardwareTokenBindingSnapshot {
+  ownerUsername: string;
+  manufacturer: string;
+  model: string;
+  deviceSerial: string | null;
+  providerName: string;
+  containerId: string;
+  publicKeyFingerprint: string;
+  certificateSerial: string;
+  certificateFingerprint: string;
+  certificateNotAfter: string;
+  certificatePem: string;
+  certificateChainPem: string;
+  assuranceLevel: HardwareTokenAssuranceLevel;
+  status: HardwareTokenStatus;
+  firstUsedAt: string | null;
+  suspendedAt: string | null;
+  lastSuspendedAt: string | null;
+  lastRestoredAt: string | null;
+  revokedAt: string | null;
+}
 
 export type TokenEnrollmentOperation = 'NEW' | 'REENROLL' | 'REPLACE';
 export type TokenEnrollmentStatus =
@@ -25,50 +48,6 @@ export type TokenEnrollmentStatus =
   | 'CANCELLED'
   | 'EXPIRED'
   | 'FAILED';
-
-@Entity({ name: 'enrollment_stations' })
-export class EnrollmentStation {
-  @PrimaryGeneratedColumn('uuid')
-  id!: string;
-
-  @Column({ type: 'varchar', length: 128 })
-  name!: string;
-
-  @Column({
-    name: 'certificate_serial',
-    type: 'varchar',
-    length: 256,
-    unique: true,
-  })
-  certificateSerial!: string;
-
-  @Column({ type: 'boolean', default: true })
-  active!: boolean;
-
-  @Column({ name: 'created_by', type: 'varchar', length: 128 })
-  createdBy!: string;
-
-  @Column({
-    name: 'administrator_username',
-    type: 'varchar',
-    length: 128,
-  })
-  administratorUsername!: string;
-
-  @Column({
-    name: 'registered_ip_address',
-    type: 'varchar',
-    length: 64,
-    nullable: true,
-  })
-  registeredIpAddress!: string | null;
-
-  @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
-  createdAt!: Date;
-
-  @Column({ name: 'disabled_at', type: 'timestamptz', nullable: true })
-  disabledAt!: Date | null;
-}
 
 @Entity({ name: 'token_enrollment_requests' })
 export class TokenEnrollmentRequest {
@@ -110,23 +89,58 @@ export class TokenEnrollmentRequest {
   })
   decisionComment!: string | null;
 
-  @ManyToOne(() => EnrollmentStation, { nullable: true, eager: true })
-  @JoinColumn({ name: 'station_id' })
-  station!: EnrollmentStation | null;
+  @Column({
+    name: 'enrollment_secret_hash',
+    type: 'varchar',
+    length: 128,
+    nullable: true,
+    select: false,
+  })
+  enrollmentSecretHash!: string | null;
 
   @Column({
-    name: 'station_authorized_at',
+    name: 'enrollment_secret_expires_at',
     type: 'timestamptz',
     nullable: true,
   })
-  stationAuthorizedAt!: Date | null;
+  enrollmentSecretExpiresAt!: Date | null;
 
   @Column({
-    name: 'station_authorization_expires_at',
+    name: 'enrollment_secret_attempts',
+    type: 'integer',
+    default: 0,
+  })
+  enrollmentSecretAttempts!: number;
+
+  @Column({
+    name: 'enrollment_secret_consumed_at',
     type: 'timestamptz',
     nullable: true,
   })
-  stationAuthorizationExpiresAt!: Date | null;
+  enrollmentSecretConsumedAt!: Date | null;
+
+  @Column({
+    name: 'enrollment_run_secret_hash',
+    type: 'varchar',
+    length: 128,
+    nullable: true,
+    select: false,
+  })
+  enrollmentRunSecretHash!: string | null;
+
+  @Column({
+    name: 'enrollment_run_expires_at',
+    type: 'timestamptz',
+    nullable: true,
+  })
+  enrollmentRunExpiresAt!: Date | null;
+
+  @Column({
+    name: 'enrollment_run_claimed_at',
+    type: 'timestamptz',
+    nullable: true,
+  })
+  enrollmentRunClaimedAt!: Date | null;
 
   @Column({ type: 'varchar', length: 128, nullable: true })
   manufacturer!: string | null;
@@ -231,6 +245,41 @@ export class TokenEnrollmentRequest {
   @ManyToOne(() => HardwareToken, { nullable: true, eager: true })
   @JoinColumn({ name: 'token_id' })
   token!: HardwareToken | null;
+
+  @ManyToOne(() => HardwareToken, { nullable: true, eager: true })
+  @JoinColumn({ name: 'test_rebind_source_id' })
+  testRebindSourceToken!: HardwareToken | null;
+
+  @Column({
+    name: 'test_rebind_source_owner',
+    type: 'varchar',
+    length: 64,
+    nullable: true,
+  })
+  testRebindSourceOwner!: string | null;
+
+  @Column({
+    name: 'test_rebind_source_certificate_serial',
+    type: 'varchar',
+    length: 256,
+    nullable: true,
+  })
+  testRebindSourceCertificateSerial!: string | null;
+
+  @Column({
+    name: 'test_rebind_source_device_serial',
+    type: 'varchar',
+    length: 256,
+    nullable: true,
+  })
+  testRebindSourceDeviceSerial!: string | null;
+
+  @Column({
+    name: 'test_rebind_source_snapshot',
+    type: 'jsonb',
+    nullable: true,
+  })
+  testRebindSourceSnapshot!: HardwareTokenBindingSnapshot | null;
 
   @Column({ name: 'completed_at', type: 'timestamptz', nullable: true })
   completedAt!: Date | null;

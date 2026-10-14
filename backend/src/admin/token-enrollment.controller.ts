@@ -1,8 +1,4 @@
 import {
-  CreateEnrollmentStationRequestDto,
-  EnrollmentStationDecisionDto,
-} from './dto/enrollment-station-onboarding.dto';
-import {
   Body,
   Controller,
   ForbiddenException,
@@ -12,80 +8,46 @@ import {
   ParseUUIDPipe,
   Post,
   Query,
-  Req,
+  Res,
   UseGuards,
 } from '@nestjs/common';
+import type { Response } from 'express';
 
 import { ClientCertificateGuard } from '../auth/client-certificate.guard';
-import { AdministratorStationGuard } from '../auth/administrator-station.guard';
-import { ClientIdentity } from '../auth/client-identity.decorator';
+import {
+  ClientCertificateSerialNumber,
+  ClientIdentity,
+} from '../auth/client-identity.decorator';
 import { LdapService, LdapUserIdentity } from '../ldap/ldap.service';
 import {
-  AuthorizeEnrollmentStationDto,
-  CompleteTokenProofDto,
+  CreateTestTokenRebindDto,
   CreateTokenEnrollmentDto,
-  RegisterEnrollmentStationDto,
-  SubmitTokenCsrDto,
+  DownloadTokenEnrollmentScriptDto,
   TokenEnrollmentDecisionDto,
 } from './dto/token-enrollment.dto';
-import { EnrollmentStationOnboardingService } from './enrollment-station-onboarding.service';
-import { EnrollmentStationGuard } from './enrollment-station.guard';
-import type { EnrollmentStationRequest } from './enrollment-station.guard';
 import type { TokenEnrollmentStatus } from './token-enrollment.entity';
 import { TokenEnrollmentService } from './token-enrollment.service';
+import type { HardwareTokenActionRequestStatus } from './hardware-token-action-request.entity';
+import { HardwareTokenActionRequestService } from './hardware-token-action-request.service';
+import { TokenEnrollmentScriptService } from './token-enrollment-script.service';
 
 @Controller('admin/token-enrollments')
-@UseGuards(ClientCertificateGuard, AdministratorStationGuard)
+@UseGuards(ClientCertificateGuard)
 export class TokenEnrollmentAdminController {
   constructor(
     private readonly service: TokenEnrollmentService,
-    private readonly stationOnboarding: EnrollmentStationOnboardingService,
     private readonly ldapService: LdapService,
+    private readonly tokenActions: HardwareTokenActionRequestService,
+    private readonly enrollmentScripts: TokenEnrollmentScriptService,
   ) {}
-
-  @Get('station-requests')
-  async listStationRequests(@ClientIdentity() clientIdentity: string) {
-    await this.requireAdministrator(clientIdentity);
-    return this.stationOnboarding.listRequests();
-  }
-
-  @Post('station-requests')
-  async createStationRequest(
-    @ClientIdentity() clientIdentity: string,
-    @Ip() ipAddress: string,
-    @Body() input: CreateEnrollmentStationRequestDto,
-  ) {
-    const actor = await this.requireAdministrator(clientIdentity);
-    return this.stationOnboarding.createRequest(input, { actor, ipAddress });
-  }
-
-  @Post('station-requests/:id/bootstrap')
-  async issueStationBootstrap(
-    @ClientIdentity() clientIdentity: string,
-    @Ip() ipAddress: string,
-    @Param('id', new ParseUUIDPipe()) id: string,
-  ) {
-    const actor = await this.requireAdministrator(clientIdentity);
-    return this.stationOnboarding.issueBootstrap(id, { actor, ipAddress });
-  }
-
-  @Post('station-requests/:id/cancel')
-  async cancelStationRequest(
-    @ClientIdentity() clientIdentity: string,
-    @Ip() ipAddress: string,
-    @Param('id', new ParseUUIDPipe()) id: string,
-  ) {
-    const actor = await this.requireAdministrator(clientIdentity);
-    return this.stationOnboarding.cancelRequest(id, { actor, ipAddress });
-  }
 
   @Get()
   async list(
     @ClientIdentity() clientIdentity: string,
     @Query('status') status?: TokenEnrollmentStatus,
   ) {
-    const actor = await this.requireAdministrator(clientIdentity);
-    return this.service.listRequests(status, actor.username);
+    await this.requireAdministrator(clientIdentity);
+    return this.service.listRequests(status);
   }
 
   @Get('tokens')
@@ -94,30 +56,63 @@ export class TokenEnrollmentAdminController {
     return this.service.listTokens();
   }
 
-  @Get('stations')
-  async listStations(@ClientIdentity() clientIdentity: string) {
+  @Get('token-actions')
+  async listTokenActions(
+    @ClientIdentity() clientIdentity: string,
+    @Query('status') status?: HardwareTokenActionRequestStatus,
+  ) {
     await this.requireAdministrator(clientIdentity);
-    return this.service.listStations();
+    return this.tokenActions.list(status);
   }
 
-  @Post('stations')
-  async registerStation(
-    @ClientIdentity() clientIdentity: string,
-    @Ip() ipAddress: string,
-    @Body() input: RegisterEnrollmentStationDto,
-  ) {
-    const actor = await this.requireAdministrator(clientIdentity);
-    return this.service.registerStation(input, { actor, ipAddress });
+  @Get('test-rebind/configuration')
+  async testRebindConfiguration(@ClientIdentity() clientIdentity: string) {
+    await this.requireAdministrator(clientIdentity);
+    return this.service.getTestRebindConfiguration();
   }
 
-  @Post('stations/:id/disable')
-  async disableStation(
+  @Post('test-rebind')
+  async createTestRebind(
     @ClientIdentity() clientIdentity: string,
+    @ClientCertificateSerialNumber() certificateSerial: string,
     @Ip() ipAddress: string,
-    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() input: CreateTestTokenRebindDto,
   ) {
     const actor = await this.requireAdministrator(clientIdentity);
-    return this.service.disableStation(id, { actor, ipAddress });
+    return this.service.createTestRebind(input, {
+      actor,
+      ipAddress,
+      certificateSerial,
+    });
+  }
+
+  @Post('test-rebind/download-script')
+  async downloadTestRebindScript(
+    @ClientIdentity() clientIdentity: string,
+    @ClientCertificateSerialNumber() certificateSerial: string,
+    @Ip() ipAddress: string,
+    @Body() input: CreateTestTokenRebindDto,
+    @Res({ passthrough: true }) response: Response,
+  ): Promise<string> {
+    const actor = await this.requireAdministrator(clientIdentity);
+    const ticket = await this.service.createTestRebind(input, {
+      actor,
+      ipAddress,
+      certificateSerial,
+    });
+    if (!ticket.deviceSerial) {
+      throw new ForbiddenException(
+        'Для скачивания скрипта отсутствует серийный номер токена',
+      );
+    }
+    response.setHeader('Content-Type', 'application/x-msdos-program');
+    response.setHeader(
+      'Content-Disposition',
+      `attachment; filename="token-rebind-${ticket.enrollment.username}.cmd"`,
+    );
+    response.setHeader('Cache-Control', 'no-store, max-age=0');
+    response.setHeader('Pragma', 'no-cache');
+    return this.enrollmentScripts.render(ticket, ticket.deviceSerial);
   }
 
   @Post()
@@ -130,15 +125,37 @@ export class TokenEnrollmentAdminController {
     return this.service.createRequest(input, { actor, ipAddress });
   }
 
-  @Post(':id/authorize-station')
-  async authorizeStation(
+  @Post(':id/issue-ticket')
+  async issueTicket(
     @ClientIdentity() clientIdentity: string,
     @Ip() ipAddress: string,
     @Param('id', new ParseUUIDPipe()) id: string,
-    @Body() input: AuthorizeEnrollmentStationDto,
   ) {
     const actor = await this.requireAdministrator(clientIdentity);
-    return this.service.authorizeStation(id, input, { actor, ipAddress });
+    return this.service.issueEnrollmentTicket(id, { actor, ipAddress });
+  }
+
+  @Post(':id/download-script')
+  async downloadScript(
+    @ClientIdentity() clientIdentity: string,
+    @Ip() ipAddress: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() input: DownloadTokenEnrollmentScriptDto,
+    @Res({ passthrough: true }) response: Response,
+  ): Promise<string> {
+    const actor = await this.requireAdministrator(clientIdentity);
+    const ticket = await this.service.issueEnrollmentTicket(id, {
+      actor,
+      ipAddress,
+    });
+    response.setHeader('Content-Type', 'application/x-msdos-program');
+    response.setHeader(
+      'Content-Disposition',
+      `attachment; filename="token-enrollment-${ticket.enrollment.username}.cmd"`,
+    );
+    response.setHeader('Cache-Control', 'no-store, max-age=0');
+    response.setHeader('Pragma', 'no-cache');
+    return this.enrollmentScripts.render(ticket, input.deviceSerial);
   }
 
   @Post(':id/cancel')
@@ -151,6 +168,16 @@ export class TokenEnrollmentAdminController {
     return this.service.cancelRequest(id, { actor, ipAddress });
   }
 
+  @Post(':id/test-rollback')
+  async rollbackTestRebind(
+    @ClientIdentity() clientIdentity: string,
+    @Ip() ipAddress: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
+  ) {
+    const actor = await this.requireAdministrator(clientIdentity);
+    return this.service.rollbackTestRebind(id, { actor, ipAddress });
+  }
+
   @Post('tokens/:id/suspend')
   async suspend(
     @ClientIdentity() clientIdentity: string,
@@ -158,7 +185,7 @@ export class TokenEnrollmentAdminController {
     @Param('id', new ParseUUIDPipe()) id: string,
   ) {
     const actor = await this.requireAdministrator(clientIdentity);
-    return this.service.changeTokenStatus(id, 'suspend', { actor, ipAddress });
+    return this.tokenActions.request(id, 'SUSPEND', { actor, ipAddress });
   }
 
   @Post('tokens/:id/restore')
@@ -168,6 +195,7 @@ export class TokenEnrollmentAdminController {
     @Param('id', new ParseUUIDPipe()) id: string,
   ) {
     const actor = await this.requireAdministrator(clientIdentity);
+    await this.tokenActions.assertNoPending(id);
     return this.service.changeTokenStatus(id, 'restore', { actor, ipAddress });
   }
 
@@ -178,7 +206,17 @@ export class TokenEnrollmentAdminController {
     @Param('id', new ParseUUIDPipe()) id: string,
   ) {
     const actor = await this.requireAdministrator(clientIdentity);
-    return this.service.changeTokenStatus(id, 'revoke', { actor, ipAddress });
+    return this.tokenActions.request(id, 'REVOKE', { actor, ipAddress });
+  }
+
+  @Post('token-actions/:id/cancel')
+  async cancelTokenAction(
+    @ClientIdentity() clientIdentity: string,
+    @Ip() ipAddress: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
+  ) {
+    const actor = await this.requireAdministrator(clientIdentity);
+    return this.tokenActions.cancel(id, { actor, ipAddress });
   }
 
   private async requireAdministrator(
@@ -199,49 +237,9 @@ export class TokenEnrollmentAdminController {
 export class TokenEnrollmentApproverController {
   constructor(
     private readonly service: TokenEnrollmentService,
-    private readonly stationOnboarding: EnrollmentStationOnboardingService,
     private readonly ldapService: LdapService,
+    private readonly tokenActions: HardwareTokenActionRequestService,
   ) {}
-
-  @Get('station-requests')
-  async listStationRequests(@ClientIdentity() clientIdentity: string) {
-    await this.requireApprover(clientIdentity);
-    return this.stationOnboarding.listRequests();
-  }
-
-  @Post('station-requests/:id/approve')
-  async approveStationRequest(
-    @ClientIdentity() clientIdentity: string,
-    @Ip() ipAddress: string,
-    @Param('id', new ParseUUIDPipe()) id: string,
-    @Body() input: EnrollmentStationDecisionDto,
-  ) {
-    const actor = await this.requireApprover(clientIdentity);
-    return this.stationOnboarding.decide(
-      id,
-      'APPROVED',
-      actor,
-      input.comment,
-      ipAddress,
-    );
-  }
-
-  @Post('station-requests/:id/reject')
-  async rejectStationRequest(
-    @ClientIdentity() clientIdentity: string,
-    @Ip() ipAddress: string,
-    @Param('id', new ParseUUIDPipe()) id: string,
-    @Body() input: EnrollmentStationDecisionDto,
-  ) {
-    const actor = await this.requireApprover(clientIdentity);
-    return this.stationOnboarding.decide(
-      id,
-      'REJECTED',
-      actor,
-      input.comment,
-      ipAddress,
-    );
-  }
 
   @Get()
   async list(
@@ -250,6 +248,43 @@ export class TokenEnrollmentApproverController {
   ) {
     await this.requireApprover(clientIdentity);
     return this.service.listRequests(status);
+  }
+
+  @Get('token-actions')
+  async listTokenActions(
+    @ClientIdentity() clientIdentity: string,
+    @Query('status') status?: HardwareTokenActionRequestStatus,
+  ) {
+    await this.requireApprover(clientIdentity);
+    return this.tokenActions.list(status);
+  }
+
+  @Post('token-actions/:id/approve')
+  async approveTokenAction(
+    @ClientIdentity() clientIdentity: string,
+    @Ip() ipAddress: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() input: TokenEnrollmentDecisionDto,
+  ) {
+    const actor = await this.requireApprover(clientIdentity);
+    return this.tokenActions.decide(id, 'APPROVED', input.comment, {
+      actor,
+      ipAddress,
+    });
+  }
+
+  @Post('token-actions/:id/reject')
+  async rejectTokenAction(
+    @ClientIdentity() clientIdentity: string,
+    @Ip() ipAddress: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() input: TokenEnrollmentDecisionDto,
+  ) {
+    const actor = await this.requireApprover(clientIdentity);
+    return this.tokenActions.decide(id, 'REJECTED', input.comment, {
+      actor,
+      ipAddress,
+    });
   }
 
   @Post(':id/approve')
@@ -284,34 +319,5 @@ export class TokenEnrollmentApproverController {
       );
     }
     return identity;
-  }
-}
-
-@Controller('enrollment-station')
-@UseGuards(EnrollmentStationGuard)
-export class EnrollmentStationController {
-  constructor(private readonly service: TokenEnrollmentService) {}
-
-  @Get('jobs/next')
-  async next(@Req() request: EnrollmentStationRequest) {
-    return this.service.nextStationJob(request.enrollmentStationId!);
-  }
-
-  @Post('jobs/:id/csr')
-  async submitCsr(
-    @Req() request: EnrollmentStationRequest,
-    @Param('id', new ParseUUIDPipe()) id: string,
-    @Body() input: SubmitTokenCsrDto,
-  ) {
-    return this.service.submitCsr(id, request.enrollmentStationId!, input);
-  }
-
-  @Post('jobs/:id/proof')
-  async completeProof(
-    @Req() request: EnrollmentStationRequest,
-    @Param('id', new ParseUUIDPipe()) id: string,
-    @Body() input: CompleteTokenProofDto,
-  ) {
-    return this.service.completeProof(id, request.enrollmentStationId!, input);
   }
 }

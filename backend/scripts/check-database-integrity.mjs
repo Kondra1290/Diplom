@@ -71,10 +71,9 @@ try {
     'credential_references',
     'credential_rotation_jobs',
     'user_resource_access_policies',
-    'enrollment_stations',
-    'enrollment_station_requests',
     'hardware_tokens',
     'token_enrollment_requests',
+    'token_setup_challenges',
     'schema_migrations',
   ];
   const missingTables = requiredTables.filter(
@@ -155,8 +154,27 @@ try {
       WHERE table_schema = 'public'
         AND column_name ~* '(password|secret|token|private.?key|credential)'
         AND column_name <> 'credential_reference_id'
+        AND column_name NOT LIKE '%\_hash' ESCAPE '\\'
         AND NOT (
-          table_name = 'token_enrollment_requests'
+          (
+            table_name = 'token_enrollment_requests'
+            AND column_name IN (
+              'enrollment_secret_attempts',
+              'enrollment_secret_expires_at',
+              'enrollment_secret_consumed_at'
+            )
+          )
+          OR (
+            table_name = 'software_certificate_enrollments'
+            AND column_name = 'enrollment_secret_consumed_at'
+          )
+        )
+        AND NOT (
+          table_name IN (
+            'token_enrollment_requests',
+            'token_setup_challenges',
+            'hardware_token_action_requests'
+          )
           AND column_name = 'token_id'
         )
       ORDER BY table_name, column_name`,
@@ -293,6 +311,25 @@ try {
     'separate_demo_and_hardware_certificate_registries',
     mixedCertificateRegistryResult.rows[0].count === 0,
     `${mixedCertificateRegistryResult.rows[0].count} overlapping serial numbers`,
+  );
+
+  const supersededActiveEnrollmentResult = await database.query(
+    `SELECT count(*)::integer AS count
+       FROM token_enrollment_requests AS request
+      WHERE request.status IN ('FIRST_USE_PENDING', 'ACTIVE')
+        AND request.certificate_serial IS NOT NULL
+        AND request.certificate_serial <> ''
+        AND NOT EXISTS (
+          SELECT 1
+            FROM hardware_tokens AS token
+           WHERE token.certificate_serial = request.certificate_serial
+             AND token.status IN ('FIRST_USE_PENDING', 'ACTIVE', 'SUSPENDED')
+        )`,
+  );
+  addCheck(
+    'active_token_enrollments_match_current_binding',
+    supersededActiveEnrollmentResult.rows[0].count === 0,
+    `${supersededActiveEnrollmentResult.rows[0].count} superseded enrollment rows still active`,
   );
 
   const invalidResourceResult = await database.query(

@@ -1,0 +1,237 @@
+export interface AccessAllowedResponse {
+  allowed: true;
+  correlationId: string;
+  resource: string;
+  session: { sessionId: string; expiresAt: string | null; launchUrl: string };
+}
+
+export interface AccessApprovalSummary {
+  id: string;
+  correlationId: string;
+  requesterUsername: string;
+  resourceCode: string;
+  justification: string;
+  status: "PENDING" | "APPROVED" | "REJECTED" | "CONSUMED" | "EXPIRED";
+  requestedAt: string;
+  expiresAt: string;
+  decidedAt: string | null;
+  decidedBy: string | null;
+  decisionComment: string | null;
+}
+
+export type ApprovalFilter = "ALL" | "ACTIVE" | "COMPLETED";
+
+export interface AccessPendingApprovalResponse {
+  allowed: false;
+  pendingApproval: true;
+  correlationId: string;
+  resource: string;
+  approval: AccessApprovalSummary;
+}
+
+export interface ActiveAccessSessionResponse {
+  correlationId: string;
+  resource: string;
+  session: AccessAllowedResponse["session"];
+}
+
+export interface ErrorResponse {
+  correlationId?: string;
+  message?: string | string[];
+  reason?: string;
+}
+
+export interface ResourceSummary {
+  code: string;
+  name: string;
+  description: string | null;
+  allowedAction: string;
+  connectorType: string;
+  sessionTtlSeconds: number;
+  approvalRequired: boolean;
+  approvalTtlSeconds: number;
+  availableNow?: boolean;
+}
+
+export interface CurrentIdentity {
+  username: string;
+  displayName: string;
+  groups: string[];
+  role: "admin" | "user";
+  canManageSystem: boolean;
+  canApproveAccess: boolean;
+}
+
+export type LoginChoiceId =
+  "admin1" | "system-admin" | "approver" | "ivanov" | "petrov";
+
+export interface LoginChoice {
+  id: LoginChoiceId;
+  expectedUsernames: string[];
+  title: string;
+  role: string;
+  hardwareRequired?: boolean;
+}
+
+export interface AuditLogSummary {
+  id: string;
+  createdAt: string;
+  correlationId: string;
+  sessionId: string | null;
+  eventType: string;
+  result: string;
+  actorUsername: string;
+  objectName: string | null;
+}
+
+export interface DemoCertificateRevocationSummary {
+  serialNumber: string;
+  commonName: string | null;
+  certificateKind: "SOFTWARE_DEMO";
+  revocationScope: "LOCAL_PROJECT_ONLY";
+  status: "ACTIVE" | "SUSPENDED" | "REVOKED" | "EXPIRED" | "NOT_YET_VALID";
+  validFrom: string;
+  validTo: string;
+  revokedAt: string | null;
+  restoredAt: string | null;
+}
+
+export type ClientAuthenticationAdministrationMode =
+  "HARDWARE_TOKEN" | "SOFTWARE_DEMO" | "TEST_TOKEN_REBIND";
+
+export interface CredentialReferenceSummary {
+  id: string;
+  label: string;
+  ownerUsername?: string | null;
+}
+
+export type AccessWeekday =
+  | "Monday"
+  | "Tuesday"
+  | "Wednesday"
+  | "Thursday"
+  | "Friday"
+  | "Saturday"
+  | "Sunday";
+
+export interface ResourceAdministrationSummary {
+  code: string;
+  name: string;
+  description: string | null;
+  credentialReference: CredentialReferenceSummary;
+  credentialReferences: CredentialReferenceSummary[];
+  allowedAction: string;
+  connectorType: string;
+  connectorProfileCode: string;
+  connectorConfig: Record<string, string | string[]>;
+  targetUrl: string | null;
+  sessionTtlSeconds: number;
+  approvalRequired: boolean;
+  criticalResource: boolean;
+  approvalPolicyLocked: boolean;
+  approvalTtlSeconds: number;
+  active: boolean;
+  accessAllowedCidrs: string[];
+  accessTimezone: string;
+  accessStartHour: number;
+  accessEndHour: number;
+  accessAllowedWeekdays: AccessWeekday[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SecurityAlertSummary {
+  id: string;
+  eventType: string;
+  severity: string;
+  actorUsername: string;
+  objectName: string | null;
+  message: string | null;
+  status: "OPEN" | "ACKNOWLEDGED";
+  createdAt: string;
+  acknowledgedBy: string | null;
+}
+
+export interface ResourcePolicyChangeSummary {
+  id: string;
+  resourceCode: string;
+  requestedApprovalRequired: boolean;
+  justification: string;
+  status: "PENDING" | "APPROVED" | "REJECTED" | "CANCELLED";
+  requestedBy: string;
+  requestedAt: string;
+  decidedBy: string | null;
+}
+
+export interface ResourceTargetAnalysis {
+  targetUrl: string;
+  connectorType:
+    | "http_basic"
+    | "demo_cookie_proxy"
+    | "grafana_basic_proxy"
+    | "form_cookie_proxy"
+    | "postgres_broker";
+  connectorLabel: string;
+  suggestedConnectorType: ResourceTargetAnalysis["connectorType"];
+  suggestedConnectorLabel: string;
+  credentialReferences: CredentialReferenceSummary[];
+}
+
+export interface ConnectorProfileSummary {
+  code: string;
+  label: string;
+  description: string;
+  connectorType: ResourceTargetAnalysis["connectorType"];
+  supportedConnectorTypes: ResourceTargetAnalysis["connectorType"][];
+  configurable: boolean;
+  supportsCredentialRotation: boolean;
+  supportsResourceActivityAudit: boolean;
+}
+
+export type SessionTtlUnit = "seconds" | "minutes" | "hours";
+
+export interface CredentialRotationSummary {
+  id: string;
+  resourceCode: string;
+  supported: boolean;
+  automatic: boolean;
+  configured: boolean;
+  status:
+    | "NEVER"
+    | "RUNNING"
+    | "SUCCEEDED"
+    | "FAILED"
+    | "RECOVERY_REQUIRED"
+    | "MANUAL_RECOVERY_REQUIRED"
+    | "RECOVERED";
+  actorUsername: string | null;
+  startedAt: string | null;
+  completedAt: string | null;
+  message: string | null;
+}
+
+export interface LdapUserAdministrationSummary {
+  username: string;
+  displayName: string;
+  surname: string;
+  groups: string[];
+  role: "admin" | "user";
+  canManageSystem: boolean;
+  postgresAccess: "none" | "read_only" | "read_write";
+  resourceAccesses: ResourceAccessAssignment[];
+}
+
+export interface ResourceAccessAssignment {
+  resourceCode: string;
+  credentialReferenceId: string;
+  accessLevel: "standard" | "read_only" | "read_write";
+  accessPolicy: UserResourceAccessPolicy;
+}
+
+export interface UserResourceAccessPolicy {
+  allowedCidrs: string[];
+  timezone: string;
+  startHour: number;
+  endHour: number;
+  allowedWeekdays: AccessWeekday[];
+}

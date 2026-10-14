@@ -25,7 +25,6 @@ export interface ActiveAccessSession {
   targetSession: TargetSessionState;
   expiresAt: Date | null;
   authorizationValidUntil: number;
-  authorizationIp: string | null;
 }
 
 export interface AccessSessionSummary {
@@ -75,7 +74,6 @@ export class AccessSessionService implements OnModuleDestroy {
       targetSession,
       expiresAt,
       authorizationValidUntil: 0,
-      authorizationIp: null,
     });
 
     return this.toSummary(this.sessions.get(sessionId)!);
