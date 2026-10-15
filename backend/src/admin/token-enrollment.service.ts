@@ -953,10 +953,7 @@ export class TokenEnrollmentService {
           if (lockedRow.testRebindSourceToken) {
             const lockedSource = await tokenRepository
               .createQueryBuilder('token')
-              .addSelect([
-                'token.certificatePem',
-                'token.certificateChainPem',
-              ])
+              .addSelect(['token.certificatePem', 'token.certificateChainPem'])
               .where('token.id = :id', {
                 id: lockedRow.testRebindSourceToken.id,
               })
@@ -1399,9 +1396,7 @@ export class TokenEnrollmentService {
     token.lastRestoredAt = snapshot.lastRestoredAt
       ? new Date(snapshot.lastRestoredAt)
       : null;
-    token.revokedAt = snapshot.revokedAt
-      ? new Date(snapshot.revokedAt)
-      : null;
+    token.revokedAt = snapshot.revokedAt ? new Date(snapshot.revokedAt) : null;
   }
 
   private async loadSensitiveRequest(
@@ -1674,9 +1669,7 @@ export class TokenEnrollmentService {
       enrollmentSecret,
       expiresAt: row.enrollmentSecretExpiresAt.toISOString(),
       agentApiUrl:
-        process.env.ENROLLMENT_AGENT_PUBLIC_URL ??
-        process.env.STATION_BOOTSTRAP_PUBLIC_URL ??
-        'https://localhost:3443',
+        process.env.ENROLLMENT_AGENT_PUBLIC_URL ?? 'https://localhost:3443',
     };
   }
 

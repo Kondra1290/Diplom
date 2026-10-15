@@ -336,9 +336,7 @@ describe('DemoCertificateAdministrationService', () => {
   it('rejects demo certificate issuance for a hardware-token owner', async () => {
     hardwareTokens.hasBoundTokenForOwner.mockResolvedValueOnce(true);
 
-    await expect(
-      service.assertIssuanceAllowed('ivanov'),
-    ).rejects.toThrow(
+    await expect(service.assertIssuanceAllowed('ivanov')).rejects.toThrow(
       'Для пользователя уже зарегистрирован аппаратный токен',
     );
     expect(hardwareTokens.hasBoundTokenForOwner).toHaveBeenCalledWith('ivanov');

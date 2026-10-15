@@ -25,7 +25,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, Repository } from 'typeorm';
+import { Repository } from 'typeorm';
 
 import { AuditService, type AuditEventTypeCode } from '../audit/audit.service';
 import { normalizeCertificateSerialNumber } from '../auth/certificate-serial';
@@ -66,7 +66,6 @@ export class SoftwareCertificateEnrollmentService {
   constructor(
     @InjectRepository(SoftwareCertificateEnrollment)
     private readonly enrollments: Repository<SoftwareCertificateEnrollment>,
-    private readonly dataSource: DataSource,
     private readonly ldapService: LdapService,
     private readonly trustedDevices: TrustedDeviceService,
     private readonly certificates: DemoCertificateAdministrationService,

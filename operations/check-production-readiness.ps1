@@ -70,10 +70,10 @@ foreach ($name in @(
   Require-ProductionSetting -Name $name
 }
 
-if (-not (($settings.ENROLLMENT_AGENT_PORT) -or ($settings.STATION_BOOTSTRAP_PORT))) {
+if (-not $settings.ENROLLMENT_AGENT_PORT) {
   Add-ReadinessIssue 'Required production setting is missing: ENROLLMENT_AGENT_PORT'
 }
-if (-not (($settings.ENROLLMENT_AGENT_PUBLIC_URL) -or ($settings.STATION_BOOTSTRAP_PUBLIC_URL))) {
+if (-not $settings.ENROLLMENT_AGENT_PUBLIC_URL) {
   Add-ReadinessIssue 'Required production setting is missing: ENROLLMENT_AGENT_PUBLIC_URL'
 }
 

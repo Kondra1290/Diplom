@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { constants as cryptoConstants } from 'node:crypto';
+import { TLSSocket } from 'node:tls';
 
 import { Logger, ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
@@ -131,7 +132,7 @@ async function bootstrap(): Promise<void> {
   );
 
   const server = await app.listen(port);
-  server.on('tlsClientError', (error, socket) => {
+  server.on('tlsClientError', (error: Error, socket: TLSSocket) => {
     Logger.warn(
       `TLS client handshake failed from ${socket.remoteAddress ?? 'unknown'}: ${error.message}`,
       'Bootstrap',
@@ -145,11 +146,7 @@ async function bootstrap(): Promise<void> {
     ) => callback(null, null),
   );
 
-  const enrollmentAgentPort = Number(
-    process.env.ENROLLMENT_AGENT_PORT ??
-      process.env.STATION_BOOTSTRAP_PORT ??
-      '0',
-  );
+  const enrollmentAgentPort = Number(process.env.ENROLLMENT_AGENT_PORT ?? '0');
   if (enrollmentAgentPort > 0) {
     if (!httpsOptions) {
       throw new Error(
@@ -158,10 +155,7 @@ async function bootstrap(): Promise<void> {
     }
     app.get(EnrollmentAgentLifecycleService).start({
       port: enrollmentAgentPort,
-      host:
-        process.env.ENROLLMENT_AGENT_HOST?.trim() ||
-        process.env.STATION_BOOTSTRAP_HOST?.trim() ||
-        undefined,
+      host: process.env.ENROLLMENT_AGENT_HOST?.trim() || undefined,
       key: httpsOptions.key,
       cert: httpsOptions.cert,
     });

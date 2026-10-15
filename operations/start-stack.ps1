@@ -239,11 +239,7 @@ if (-not (Test-TcpPort -HostName 'localhost' -Port 3000)) {
 
     $backendSettings = Import-EnvironmentSettings -Path (Join-Path $backendRoot '.env')
     $agentPort = 0
-    $configuredAgentPort = if ($backendSettings.ContainsKey('ENROLLMENT_AGENT_PORT')) {
-      $backendSettings.ENROLLMENT_AGENT_PORT
-    } else {
-      $backendSettings.STATION_BOOTSTRAP_PORT
-    }
+    $configuredAgentPort = $backendSettings.ENROLLMENT_AGENT_PORT
     if (
       [int]::TryParse($configuredAgentPort, [ref]$agentPort) -and
       $agentPort -gt 0
