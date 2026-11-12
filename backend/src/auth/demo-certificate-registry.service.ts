@@ -7,18 +7,43 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 
 import { normalizeCertificateSerialNumber } from './certificate-serial';
+import { extractPamUserIdentityFromSubjectAltName } from './certificate-identity';
 import { DemoCertificateRevocation } from './demo-certificate-revocation.entity';
 import {
+  type HardwareCertificateEnvironment,
   isConfiguredHardwareAdminCertificate,
-  isTestAdminDemoCertificateAllowed,
 } from './hardware-admin-certificate-policy';
 
 export interface KnownDemoCertificate {
   sourceFilename: string;
   serialNumber: string;
-  commonName: string | null;
+  commonName: string;
   validFrom: Date;
   validTo: Date;
+}
+
+interface SoftwareCertificateRegistryCandidate {
+  sourceFilename: string;
+  serialNumber: string;
+  commonName: string | null;
+}
+
+export function isExcludedFromSoftwareCertificateRegistry(
+  candidate: SoftwareCertificateRegistryCandidate,
+  environment: HardwareCertificateEnvironment = process.env,
+): boolean {
+  const normalizedCommonName = candidate.commonName?.trim().toLowerCase() ?? '';
+
+  return (
+    normalizedCommonName.startsWith('password-manager-backend-') ||
+    normalizedCommonName.startsWith('pam-enrollment-station-') ||
+    candidate.sourceFilename.toLowerCase().includes('-rutoken-') ||
+    isConfiguredHardwareAdminCertificate(
+      normalizedCommonName,
+      candidate.serialNumber,
+      environment,
+    )
+  );
 }
 
 @Injectable()
@@ -51,36 +76,19 @@ export class DemoCertificateRegistryService {
           }
 
           const commonName =
-            certificate.subject
-              .split(/\r?\n/)
-              .find((part) => part.startsWith('CN='))
-              ?.slice(3)
-              .trim() ?? null;
+            extractPamUserIdentityFromSubjectAltName(
+              certificate.subjectAltName,
+            ) ?? null;
+          if (!commonName) return undefined;
           const serialNumber = normalizeCertificateSerialNumber(
             certificate.serialNumber,
           );
-          const normalizedCommonName = commonName?.toLowerCase() ?? '';
-          const protectedUsername =
-            process.env.ADMIN_HARDWARE_USERNAME?.trim().toLowerCase() ||
-            'admin1';
-          const hardwareCertificateRequired =
-            process.env.ADMIN_HARDWARE_CERTIFICATE_REQUIRED?.trim().toLowerCase() ===
-            'true';
-
           if (
-            normalizedCommonName.startsWith('password-manager-backend-') ||
-            normalizedCommonName.startsWith('pam-enrollment-station-') ||
-            entry.name.toLowerCase().includes('-rutoken-') ||
-            isConfiguredHardwareAdminCertificate(
-              normalizedCommonName,
+            isExcludedFromSoftwareCertificateRegistry({
+              sourceFilename: entry.name,
               serialNumber,
-            ) ||
-            (hardwareCertificateRequired &&
-              normalizedCommonName === protectedUsername &&
-              !isTestAdminDemoCertificateAllowed(
-                normalizedCommonName,
-                serialNumber,
-              ))
+              commonName,
+            })
           ) {
             return undefined;
           }
@@ -110,7 +118,7 @@ export class DemoCertificateRegistryService {
       ];
     } catch {
       throw new ServiceUnavailableException(
-        'Не удалось получить реестр демонстрационных программных сертификатов',
+        'Не удалось получить реестр программных сертификатов',
       );
     }
   }
@@ -141,13 +149,13 @@ export class DemoCertificateRegistryService {
       return certificates.some((certificate) => {
         const record = recordsBySerial.get(certificate.serialNumber);
 
-        // A suspended certificate remains assigned to the demo method so that
+        // A suspended certificate remains assigned to the software method so that
         // restoring it cannot silently create two authentication methods.
         return !(record?.active && record.lifecycleStatus === 'REVOKED');
       });
     } catch {
       throw new ServiceUnavailableException(
-        'Проверка привязки демонстрационного сертификата временно недоступна',
+        'Проверка привязки программного сертификата временно недоступна',
       );
     }
   }

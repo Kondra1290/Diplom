@@ -50,6 +50,35 @@ export class LdapService {
     );
   }
 
+  async checkHealth(): Promise<void> {
+    const client = this.createClient();
+    try {
+      await this.bindServiceAccount(client);
+      const usersDn = this.configService.getOrThrow<string>('LDAP_USERS_DN');
+      await client.search(usersDn, {
+        scope: 'base',
+        filter: '(objectClass=*)',
+        attributes: ['dn'],
+        sizeLimit: 1,
+      });
+    } finally {
+      await client.unbind().catch(() => undefined);
+    }
+  }
+
+  async withReadClient<T>(
+    operation: (client: Client) => Promise<T>,
+  ): Promise<T> {
+    const client = this.createClient();
+
+    try {
+      await this.bindServiceAccount(client);
+      return await operation(client);
+    } finally {
+      await client.unbind().catch(() => undefined);
+    }
+  }
+
   async findIdentity(certificateIdentity: string): Promise<LdapUserIdentity> {
     const identity = certificateIdentity.trim();
 

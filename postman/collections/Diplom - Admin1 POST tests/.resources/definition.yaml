@@ -1,0 +1,9 @@
+$kind: collection
+description: POST-проверки администратора. Диагностические запросы безопасны. Запросы с префиксом MUTATION/CLEANUP выполняются только при allowMutations=true.
+scripts:
+  - type: http:beforeRequest
+    code: |-
+      if (!pm.environment.get('testRunId')) { pm.environment.set('testRunId', Date.now().toString()); }
+      const guarded = /^\[(MUTATION|CLEANUP)\]/.test(pm.info.requestName);
+      if (guarded && pm.environment.get('allowMutations') !== 'true') { pm.execution.skipRequest(); }
+    language: text/javascript

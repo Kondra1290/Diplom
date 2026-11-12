@@ -14,13 +14,9 @@ import {
 import type { Response } from 'express';
 
 import { ClientCertificateGuard } from '../auth/client-certificate.guard';
-import {
-  ClientCertificateSerialNumber,
-  ClientIdentity,
-} from '../auth/client-identity.decorator';
+import { ClientIdentity } from '../auth/client-identity.decorator';
 import { LdapService, LdapUserIdentity } from '../ldap/ldap.service';
 import {
-  CreateTestTokenRebindDto,
   CreateTokenEnrollmentDto,
   DownloadTokenEnrollmentScriptDto,
   TokenEnrollmentDecisionDto,
@@ -63,56 +59,6 @@ export class TokenEnrollmentAdminController {
   ) {
     await this.requireAdministrator(clientIdentity);
     return this.tokenActions.list(status);
-  }
-
-  @Get('test-rebind/configuration')
-  async testRebindConfiguration(@ClientIdentity() clientIdentity: string) {
-    await this.requireAdministrator(clientIdentity);
-    return this.service.getTestRebindConfiguration();
-  }
-
-  @Post('test-rebind')
-  async createTestRebind(
-    @ClientIdentity() clientIdentity: string,
-    @ClientCertificateSerialNumber() certificateSerial: string,
-    @Ip() ipAddress: string,
-    @Body() input: CreateTestTokenRebindDto,
-  ) {
-    const actor = await this.requireAdministrator(clientIdentity);
-    return this.service.createTestRebind(input, {
-      actor,
-      ipAddress,
-      certificateSerial,
-    });
-  }
-
-  @Post('test-rebind/download-script')
-  async downloadTestRebindScript(
-    @ClientIdentity() clientIdentity: string,
-    @ClientCertificateSerialNumber() certificateSerial: string,
-    @Ip() ipAddress: string,
-    @Body() input: CreateTestTokenRebindDto,
-    @Res({ passthrough: true }) response: Response,
-  ): Promise<string> {
-    const actor = await this.requireAdministrator(clientIdentity);
-    const ticket = await this.service.createTestRebind(input, {
-      actor,
-      ipAddress,
-      certificateSerial,
-    });
-    if (!ticket.deviceSerial) {
-      throw new ForbiddenException(
-        'Для скачивания скрипта отсутствует серийный номер токена',
-      );
-    }
-    response.setHeader('Content-Type', 'application/x-msdos-program');
-    response.setHeader(
-      'Content-Disposition',
-      `attachment; filename="token-rebind-${ticket.enrollment.username}.cmd"`,
-    );
-    response.setHeader('Cache-Control', 'no-store, max-age=0');
-    response.setHeader('Pragma', 'no-cache');
-    return this.enrollmentScripts.render(ticket, ticket.deviceSerial);
   }
 
   @Post()
@@ -168,16 +114,6 @@ export class TokenEnrollmentAdminController {
     return this.service.cancelRequest(id, { actor, ipAddress });
   }
 
-  @Post(':id/test-rollback')
-  async rollbackTestRebind(
-    @ClientIdentity() clientIdentity: string,
-    @Ip() ipAddress: string,
-    @Param('id', new ParseUUIDPipe()) id: string,
-  ) {
-    const actor = await this.requireAdministrator(clientIdentity);
-    return this.service.rollbackTestRebind(id, { actor, ipAddress });
-  }
-
   @Post('tokens/:id/suspend')
   async suspend(
     @ClientIdentity() clientIdentity: string,
@@ -195,8 +131,7 @@ export class TokenEnrollmentAdminController {
     @Param('id', new ParseUUIDPipe()) id: string,
   ) {
     const actor = await this.requireAdministrator(clientIdentity);
-    await this.tokenActions.assertNoPending(id);
-    return this.service.changeTokenStatus(id, 'restore', { actor, ipAddress });
+    return this.tokenActions.request(id, 'RESTORE', { actor, ipAddress });
   }
 
   @Post('tokens/:id/revoke')

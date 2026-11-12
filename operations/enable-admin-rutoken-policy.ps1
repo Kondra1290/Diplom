@@ -30,8 +30,22 @@ if ($null -eq $certificate) {
   throw "Certificate $normalizedThumbprint was not found in Cert:\CurrentUser\My. Insert Rutoken and install its public certificate first."
 }
 
-if ($certificate.Subject -notmatch "(^|,\s*)CN=$([regex]::Escape($AdminUsername))($|,)") {
-  throw "The selected certificate subject '$($certificate.Subject)' does not belong to CN=$AdminUsername."
+function Get-PamUserSanIdentity($candidate) {
+  $san = $candidate.Extensions |
+    Where-Object { $_.Oid.Value -eq '2.5.29.17' } |
+    Select-Object -First 1
+  if (-not $san) { return $null }
+  $matches = [regex]::Matches(
+    $san.Format($false),
+    'urn:pam:user:([a-z0-9][a-z0-9._-]{0,63})',
+    [Text.RegularExpressions.RegexOptions]::IgnoreCase
+  )
+  if ($matches.Count -ne 1) { return $null }
+  return $matches[0].Groups[1].Value.ToLowerInvariant()
+}
+
+if ((Get-PamUserSanIdentity $certificate) -ne $AdminUsername.ToLowerInvariant()) {
+  throw "The selected certificate does not contain the required URI SAN urn:pam:user:$AdminUsername."
 }
 
 if (-not $certificate.HasPrivateKey) {

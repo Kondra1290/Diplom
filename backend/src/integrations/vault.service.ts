@@ -183,6 +183,16 @@ export class VaultService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  async checkHealth(): Promise<void> {
+    await firstValueFrom(
+      this.httpService.get(`${this.vaultAddress}/v1/sys/health`, {
+        httpsAgent: this.httpsAgent,
+        timeout: 3_000,
+        validateStatus: (status) => [200, 429, 472, 473].includes(status),
+      }),
+    );
+  }
+
   async signAuditCheckpoint(
     checkpoint: Buffer,
     keyName = 'pam-audit-checkpoint',

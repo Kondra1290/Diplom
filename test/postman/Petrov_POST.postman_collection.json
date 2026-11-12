@@ -1,0 +1,33 @@
+{
+  "info": {
+    "_postman_id": "9e71caf4-43a2-459b-897f-9e00ac186f84",
+    "name": "Diplom - Petrov POST tests",
+    "description": "Создаёт тестовый запрос доступа petrov и сохраняет sessionId либо accessApprovalId. По умолчанию запросы пропускаются; установите allowMutations=true.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "event": [{ "listen": "prerequest", "script": { "type": "text/javascript", "exec": ["if (pm.environment.get('allowMutations') !== 'true') pm.execution.skipRequest();"] } }],
+  "item": [
+    {
+      "name": "[MUTATION] Открыть тестовую сессию",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "Accept", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\n  \"resource\": \"{{resourceCode}}\",\n  \"action\": \"open_session\",\n  \"justification\": \"Postman integration testing\"\n}" },
+        "url": "{{baseUrl}}/access/request"
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('Запрос обработан', () => pm.expect(pm.response.code).to.be.oneOf([200, 201]));",
+        "const body = pm.response.json(); if (body.session && body.session.sessionId) pm.environment.set('sessionId', body.session.sessionId); if (body.approval && body.approval.id) pm.environment.set('accessApprovalId', body.approval.id);",
+        "pm.test('Создана сессия или заявка', () => pm.expect(Boolean(pm.environment.get('sessionId') || pm.environment.get('accessApprovalId'))).to.eql(true));"
+      ] } }]
+    },
+    {
+      "name": "[CLEANUP] Закрыть тестовую сессию",
+      "request": { "method": "DELETE", "header": [{ "key": "Accept", "value": "application/json" }], "url": "{{baseUrl}}/access/sessions/{{sessionId}}" },
+      "event": [
+        { "listen": "prerequest", "script": { "type": "text/javascript", "exec": ["if (!pm.environment.get('sessionId')) pm.execution.skipRequest();"] } },
+        { "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Сессия закрыта', () => pm.response.to.have.status(204)); pm.environment.unset('sessionId');"] } }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "info": {
+    "_postman_id": "47eb0f7d-e61b-425f-ac48-c66d4b434c4a",
+    "name": "Diplom - Approver1 POST tests",
+    "description": "Шаблоны решений согласующего. По умолчанию пропускаются. Укажите ID тестовой заявки, decision=reject|approve и allowMutations=true.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "event": [{
+    "listen": "prerequest",
+    "script": { "type": "text/javascript", "exec": [
+      "if (pm.environment.get('allowMutations') !== 'true') pm.execution.skipRequest();",
+      "if (!['approve', 'reject'].includes(pm.environment.get('decision'))) throw new Error('decision должен быть approve или reject');"
+    ] }
+  }],
+  "item": [
+    { "name": "Решение по изменению политики ресурса", "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"comment\":\"Postman testing decision\"}" }, "url": "{{baseUrl}}/approver/resource-policy-changes/{{resourcePolicyChangeId}}/{{decision}}" }, "event": [{ "listen": "prerequest", "script": { "type": "text/javascript", "exec": ["if (!pm.environment.get('resourcePolicyChangeId')) pm.execution.skipRequest();"] } }, { "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Решение принято', () => pm.expect(pm.response.code).to.be.oneOf([200, 201]));"] } }] },
+    { "name": "Решение по заявке на доступ", "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"comment\":\"Postman testing decision\"}" }, "url": "{{baseUrl}}/approver/access-approvals/{{accessApprovalId}}/{{decision}}" }, "event": [{ "listen": "prerequest", "script": { "type": "text/javascript", "exec": ["if (!pm.environment.get('accessApprovalId')) pm.execution.skipRequest();"] } }, { "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Решение принято', () => pm.expect(pm.response.code).to.be.oneOf([200, 201]));"] } }] },
+    { "name": "Решение по регистрации токена", "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"comment\":\"Postman testing decision\"}" }, "url": "{{baseUrl}}/approver/token-enrollments/{{tokenEnrollmentId}}/{{decision}}" }, "event": [{ "listen": "prerequest", "script": { "type": "text/javascript", "exec": ["if (!pm.environment.get('tokenEnrollmentId')) pm.execution.skipRequest();"] } }, { "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Решение принято', () => pm.expect(pm.response.code).to.be.oneOf([200, 201]));"] } }] },
+    { "name": "Решение по доверенному устройству", "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"comment\":\"Postman testing rejection\"}" }, "url": "{{baseUrl}}/approver/trusted-devices/enrollment-requests/{{trustedDeviceEnrollmentId}}/{{decision}}" }, "event": [{ "listen": "prerequest", "script": { "type": "text/javascript", "exec": ["if (!pm.environment.get('trustedDeviceEnrollmentId')) pm.execution.skipRequest();"] } }, { "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Решение принято', () => pm.expect(pm.response.code).to.be.oneOf([200, 201]));"] } }] },
+    { "name": "Решение по программному сертификату", "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"comment\":\"Postman testing decision\"}" }, "url": "{{baseUrl}}/approver/software-certificate-enrollments/{{softwareCertificateEnrollmentId}}/{{decision}}" }, "event": [{ "listen": "prerequest", "script": { "type": "text/javascript", "exec": ["if (!pm.environment.get('softwareCertificateEnrollmentId')) pm.execution.skipRequest();"] } }, { "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Решение принято', () => pm.expect(pm.response.code).to.be.oneOf([200, 201]));"] } }] },
+    { "name": "Решение по действию над токеном", "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"comment\":\"Postman testing decision\"}" }, "url": "{{baseUrl}}/approver/token-enrollments/token-actions/{{tokenActionId}}/{{decision}}" }, "event": [{ "listen": "prerequest", "script": { "type": "text/javascript", "exec": ["if (!pm.environment.get('tokenActionId')) pm.execution.skipRequest();"] } }, { "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Решение принято', () => pm.expect(pm.response.code).to.be.oneOf([200, 201]));"] } }] }
+  ]
+}

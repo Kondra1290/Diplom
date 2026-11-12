@@ -1,5 +1,9 @@
 import { Buffer } from 'node:buffer';
 import type { Client } from 'pg';
+import type {
+  Client as SshClient,
+  ClientChannel as SshClientChannel,
+} from 'ssh2';
 
 export interface ProxiedResourceResponse {
   body: Buffer;
@@ -34,7 +38,25 @@ export interface PostgresSessionState {
   serverHost?: string;
   serverPort?: number;
   databaseName?: string;
-  jitLeaseId?: string;
+}
+
+export interface SshSessionState {
+  kind: 'ssh-client';
+  client: SshClient;
+  shell?: SshClientChannel;
+  username: string;
+  serverHost: string;
+  serverPort: number;
+}
+
+export interface MailSessionState {
+  kind: 'mail-client';
+  provider: 'microsoft';
+  mailbox: string;
+  displayName: string;
+  accessToken: Buffer;
+  refreshToken: Buffer;
+  accessTokenExpiresAt: number;
 }
 
 export type TargetSessionState =
@@ -42,7 +64,9 @@ export type TargetSessionState =
   | GrafanaCookieSessionState
   | DemoCookieSessionState
   | FormCookieSessionState
-  | PostgresSessionState;
+  | PostgresSessionState
+  | SshSessionState
+  | MailSessionState;
 
 export async function disposeTargetSessionState(
   state: TargetSessionState | undefined,
@@ -68,6 +92,20 @@ export async function disposeTargetSessionState(
     ).connectionParameters;
     parameters.password = null;
     await state.client.end().catch(() => undefined);
+    return;
+  }
+
+  if (state.kind === 'ssh-client') {
+    state.shell?.end();
+    state.shell?.destroy();
+    state.client.end();
+    return;
+  }
+
+  if (state.kind === 'mail-client') {
+    state.accessToken.fill(0);
+    state.refreshToken.fill(0);
+    state.accessTokenExpiresAt = 0;
     return;
   }
 

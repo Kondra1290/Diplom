@@ -112,8 +112,8 @@ try {
     Invoke-LoggedNative `
       -WorkingDirectory $backendRoot `
       -Executable 'npm.cmd' `
-      -Arguments @('run', 'test:approval-jit') `
-      -Description 'Approval and PostgreSQL JIT account lifecycle'
+      -Arguments @('run', 'test:approval') `
+      -Description 'Approval and personal PostgreSQL account session'
 
     Invoke-LoggedNative `
       -WorkingDirectory $backendRoot `

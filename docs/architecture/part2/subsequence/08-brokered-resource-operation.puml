@@ -1,0 +1,73 @@
+@startuml
+!include _sequence-style.puml
+title Выполнение операции через посредник целевого ресурса
+autonumber
+
+actor "Пользователь" as User
+boundary "Браузер" as Browser
+control "ClientCertificateGuard" as Guard
+control "Ресурсный контроллер" as Controller
+control "AccessSessionService" as Sessions
+control "ResourceOperationService" as Operations
+control "Веб-соединитель" as WebConnector
+control "PostgreSQL-соединитель" as PgConnector
+control "SSH-шлюз" as SshGateway
+control "Почтовый соединитель" as MailConnector
+participant "Целевой веб-ресурс" as WebTarget
+database "Целевая PostgreSQL" as PgTarget
+participant "SSH-узел" as SshTarget
+participant "Microsoft Graph" as Graph
+control "AuditService" as Audit
+database "PostgreSQL PAM" as DB
+
+User -> Browser : Выполнить действие в открытом ресурсе
+Browser -> Guard : Запрос с sessionId и сертификатной идентичностью
+Guard -> DB : Проверить сертификат или доверенную сессию
+DB --> Guard : Владелец запроса подтверждён
+Guard -> Controller : Передать аутентифицированную операцию
+Controller -> Sessions : Найти сеанс по sessionId и владельцу
+
+alt Сеанс отсутствует, принадлежит другому владельцу или истёк
+  Sessions --> Controller : Сеанс недоступен
+  Controller --> Browser : 404 без раскрытия чужого сеанса
+else Сеанс действителен
+  Sessions --> Controller : Ресурс и состояние соединителя
+  Controller -> Operations : Проверить допустимость операции
+
+  alt Веб-ресурс, Grafana или форма с cookie
+    Operations -> WebConnector : Выполнить разрешённый HTTP-запрос
+    WebConnector -> WebTarget : HTTPS через проверяемую конечную точку
+    WebTarget --> WebConnector : Ответ и серверное состояние сеанса
+    WebConnector --> Operations : Очищенный ответ без целевого cookie
+  else PostgreSQL
+    Operations -> PgConnector : Выполнить разрешённую операцию SQL
+    PgConnector -> PgTarget : PostgreSQL поверх TLS verify-full
+    PgTarget --> PgConnector : Структурированный результат
+    PgConnector --> Operations : Разрешённые строки и метаданные
+  else SSH
+    Operations -> SshGateway : Создать одноразовый билет терминала
+    SshGateway -> DB : Сохранить хэш билета на 30 секунд
+    Browser -> SshGateway : WebSocket с одноразовым билетом
+    SshGateway -> Sessions : Проверить владельца и сеанс
+    SshGateway -> SshTarget : SSH с проверкой отпечатка ключа узла
+    SshTarget --> SshGateway : Поток терминала
+    SshGateway --> Browser : Байты терминала WebSocket
+  else Почтовый ресурс
+    Operations -> MailConnector : Выполнить разрешённую почтовую операцию
+    MailConnector -> Graph : HTTPS к фиксированной конечной точке v1.0
+    Graph --> MailConnector : Почтовые данные
+    MailConnector --> Operations : Очищенное представление данных
+  end
+
+  Operations -> Audit : Записать тип операции, результат и длительность
+  Audit -> DB : Добавить событие с sessionId
+  Operations --> Controller : Безопасный результат
+  Controller --> Browser : Ответ операции
+end
+
+note over Browser,Graph
+  Браузер получает только результат разрешённой операции.
+  Пароли, маркеры Vault и реквизиты целевой системы не передаются.
+end note
+@enduml
+

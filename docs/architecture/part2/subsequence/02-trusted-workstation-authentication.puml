@@ -1,0 +1,69 @@
+@startuml
+!include _sequence-style.puml
+title Вход через доверенное рабочее место
+autonumber
+
+actor "Пользователь" as User
+boundary "Браузер" as Browser
+participant "Локальный агент\n127.0.0.1:3446" as Agent
+collections "Системное хранилище\nсертификатов и TPM" as Store
+boundary "Контур устройства\nHTTPS 3445" as DeviceEndpoint
+control "TrustedDeviceAccessService" as Trusted
+database "PostgreSQL" as DB
+boundary "Временный пользовательский\nmTLS-слушатель" as UserEndpoint
+boundary "Портал доверенного входа\nHTTPS 3001" as Portal
+control "ClientCertificateGuard" as Guard
+participant "Основной сервер PAM" as Backend
+
+User -> Browser : Начать вход
+Browser -> Agent : GET /device-auth/start
+Agent -> Store : Найти сертификат доверенного устройства
+Store --> Agent : Сертификат и ссылка на неэкспортируемый ключ
+Agent -> DeviceEndpoint : mTLS с сертификатом устройства
+DeviceEndpoint -> Trusted : Выдать одноразовое разрешение
+Trusted -> DB : Проверить устройство, серийный номер,\nотпечаток, состояние и срок сертификата
+DB --> Trusted : Активное доверенное устройство
+Trusted -> DB : Сохранить хэш разрешения, срок и адрес источника
+Trusted --> DeviceEndpoint : Разрешение и адрес входа пользователя
+DeviceEndpoint --> Agent : Адрес временного слушателя и разрешение
+
+Agent -> Store : Получить допустимые пользовательские сертификаты
+Store --> Agent : Перечень сертификатов
+User -> Agent : Выбрать пользовательский сертификат или токен
+Agent -> UserEndpoint : mTLS пользователя и одноразовое разрешение
+UserEndpoint -> Trusted : Потребить разрешение
+Trusted -> DB : Транзакционно заблокировать разрешение
+
+alt Разрешение истекло, использовано или адрес изменился
+  DB --> Trusted : Разрешение недействительно
+  Trusted --> UserEndpoint : Отказать во входе
+  UserEndpoint --> Agent : Безопасная ошибка
+else Разрешение действительно
+  Trusted -> DB : Отметить разрешение использованным\nи создать сессию устройства на 15 минут
+  DB --> Trusted : Идентификатор и одноразовый маркер перехода
+  Trusted --> UserEndpoint : Адрес портала с маркером перехода
+  UserEndpoint --> Agent : Завершить пользовательское mTLS-предъявление
+  Agent -> Browser : Открыть портал доверенного входа
+  Browser -> Portal : Передать одноразовый маркер перехода
+  Portal -> Trusted : Обменять маркер на сеансовый маркер
+  Trusted -> DB : Заблокировать сессию и заменить хэш маркера
+  DB --> Trusted : Обновлённая действующая сессия
+  Trusted --> Portal : Новый сеансовый маркер
+  Portal --> Browser : Set-Cookie HttpOnly; Secure
+
+  Browser -> Backend : Запрос с сеансовым файлом cookie
+  Backend -> Guard : Проверить запрос без прямого браузерного mTLS
+  Guard -> Trusted : Аутентифицировать сессию и адрес источника
+  Trusted -> DB : Прочитать сессию и устройство
+  DB --> Trusted : Пользователь и серийный номер его сертификата
+  Trusted --> Guard : Восстановленная сертификатная идентичность
+  Guard --> Backend : Запрос аутентифицирован
+  Backend --> Browser : Защищённый ответ
+end
+
+note over Trusted,DB
+  Постоянная привязка пользователя к устройству не создаётся.
+  Связь существует только в краткоживущей серверной сессии.
+end note
+@enduml
+

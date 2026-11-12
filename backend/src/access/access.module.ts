@@ -8,11 +8,9 @@ import { LdapModule } from '../ldap/ldap.module';
 import { ResourceModule } from '../resources/resource.module';
 import { AccessRequest } from './access-request.entity';
 import { AccessApproval } from './access-approval.entity';
-import { JitAccountLease } from './jit-account-lease.entity';
 import { AccessApprovalService } from './access-approval.service';
 import { AccessApprovalAdminController } from './access-approval-admin.controller';
 import { AccessApprovalApproverController } from './access-approval-approver.controller';
-import { PostgresJitAccountService } from './postgres-jit-account.service';
 import { AccessRequestService } from './access-request.service';
 import { AccessSessionService } from './access-session.service';
 import { AccessController } from './access.controller';
@@ -34,10 +32,18 @@ import { ResourceOperationService } from './resource-operation.service';
 import { PostgresSessionOperationService } from './postgres-session-operation.service';
 import { PostgresManagedAccountService } from './postgres-managed-account.service';
 import { AccessRequestOrchestratorService } from './access-request-orchestrator.service';
+import { SshResourceConnectorService } from './ssh-resource-connector.service';
+import {
+  SshResourceController,
+  SshTerminalAssetController,
+} from './ssh-resource.controller';
+import { SshTerminalGatewayService } from './ssh-terminal-gateway.service';
+import { MailResourceConnectorService } from './mail-resource-connector.service';
+import { MailResourceController } from './mail-resource.controller';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([AccessRequest, AccessApproval, JitAccountLease]),
+    TypeOrmModule.forFeature([AccessRequest, AccessApproval]),
     AuditModule,
     AuthModule,
     IntegrationsModule,
@@ -50,6 +56,9 @@ import { AccessRequestOrchestratorService } from './access-request-orchestrator.
     GrafanaProxyController,
     FormCookieProxyController,
     PostgresResourceController,
+    SshResourceController,
+    SshTerminalAssetController,
+    MailResourceController,
     AccessApprovalAdminController,
     AccessApprovalApproverController,
     SessionAccountabilityAdminController,
@@ -67,11 +76,13 @@ import { AccessRequestOrchestratorService } from './access-request-orchestrator.
     ConnectorProfileRegistryService,
     FormCookieConnectorService,
     AccessApprovalService,
-    PostgresJitAccountService,
     ResourceOperationService,
     PostgresSessionOperationService,
     PostgresManagedAccountService,
     AccessRequestOrchestratorService,
+    SshResourceConnectorService,
+    SshTerminalGatewayService,
+    MailResourceConnectorService,
   ],
   exports: [
     AccessSessionService,
@@ -82,6 +93,8 @@ import { AccessRequestOrchestratorService } from './access-request-orchestrator.
     TargetMtlsHttpService,
     ConnectorProfileRegistryService,
     FormCookieConnectorService,
+    SshResourceConnectorService,
+    MailResourceConnectorService,
   ],
 })
 export class AccessModule {}

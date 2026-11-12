@@ -1,0 +1,6 @@
+$kind: collection
+description: Безопасные проверочные запросы к Lightweight PAM. Коллекция не содержит паролей, закрытых ключей и изменяющих состояние запросов.
+scripts:
+  - type: http:beforeRequest
+    code: 'pm.request.headers.upsert({ key: "Cache-Control", value: "no-cache" });'
+    language: text/javascript

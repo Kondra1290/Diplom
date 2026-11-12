@@ -25,7 +25,6 @@ export function UserAccessDetailsModal({
       >
         <div className="access-details-heading">
           <div>
-            <p className="eyebrow">Назначенные ресурсы</p>
             <h2 id="access-details-title">
               Права пользователя {accessDetailsUser.username}
             </h2>

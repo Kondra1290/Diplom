@@ -1,0 +1,73 @@
+@startuml
+!include _sequence-style.puml
+title Выпуск программного сертификата пользователя
+autonumber
+
+actor "Администратор" as Admin
+participant "Консоль управления" as Console
+control "SoftwareCertificateEnrollmentService" as Enrollment
+control "CertificateAdministrationService" as Certificates
+control "TrustedDeviceService" as Devices
+control "LdapService" as LdapService
+database "OpenLDAP" as LDAP
+database "PostgreSQL" as DB
+participant "Одноразовый установочный пакет" as Package
+collections "TPM и системный\nкриптографический поставщик" as TPM
+control "Серверная служба\nподписи сертификатов" as CA
+control "AuditService" as Audit
+
+Admin -> Console : Выбрать пользователя и доверенное устройство
+Console -> Enrollment : Создать заявку выпуска
+Enrollment -> LdapService : Проверить пользователя
+LdapService -> LDAP : Найти uid и атрибуты
+LDAP --> LdapService : Пользователь существует
+Enrollment -> Certificates : Проверить допустимость нового способа аутентификации
+Certificates -> DB : Проверить активные токены и сертификаты
+DB --> Certificates : Выпуск разрешён
+Enrollment -> Devices : Проверить устройство, платформу и уровень TPM
+Devices -> DB : Прочитать доверенное устройство
+DB --> Devices : ACTIVE, WINDOWS или LINUX, TPM_DECLARED
+Enrollment -> DB : Сохранить READY, хэш секрета\nи challenge устройства
+Enrollment -> Audit : Записать подготовку одноразового файла
+Audit -> DB : Сохранить событие
+Enrollment --> Console : Пакет со сроком действия 15 минут
+
+Admin -> Package : Передать пакет выбранному устройству
+Package -> TPM : Подписать challenge сертификатом устройства
+TPM --> Package : Подпись устройства
+Package -> Enrollment : Claim: секрет, challenge и подпись
+Enrollment -> Devices : Проверить доказательство рабочего места
+Devices -> DB : Получить открытый ключ устройства
+DB --> Devices : Действующий сертификат устройства
+Devices --> Enrollment : Доказательство подтверждено
+Enrollment -> DB : Атомарно погасить исходный секрет\nи сохранить хэш рабочего секрета
+Enrollment --> Package : Краткоживущий рабочий секрет
+
+Package -> TPM : Создать отдельный неэкспортируемый ключ пользователя
+TPM --> Package : Открытый ключ пользователя
+Package -> Package : Сформировать CSR PKCS#10
+Package -> Enrollment : Передать CSR и декларацию защиты ключа
+Enrollment -> LdapService : Повторно проверить пользователя
+LdapService -> LDAP : Найти uid
+LDAP --> LdapService : Пользователь существует
+Enrollment -> Certificates : Повторно проверить допустимость выпуска
+Enrollment -> CA : Подписать CSR
+CA --> Enrollment : Сертификат и цепочка
+Enrollment -> DB : Сохранить CERTIFICATE_ISSUED\nи хэш challenge владения ключом
+Enrollment --> Package : Сертификат, цепочка и challenge
+Package -> TPM : Установить сертификат и подписать challenge
+TPM --> Package : Подпись ключом пользователя
+Package -> Enrollment : Complete: challenge и подпись
+Enrollment -> Enrollment : Проверить подпись открытым ключом сертификата
+Enrollment -> Certificates : Зарегистрировать публичный сертификат
+Certificates -> DB : Сохранить действующий сертификат пользователя
+Enrollment -> DB : Сохранить COMPLETED и удалить рабочие секреты
+Enrollment -> Audit : Записать успешное завершение
+Audit -> DB : Сохранить событие
+
+note over Package,TPM
+  Файл PFX не выпускается. Закрытый ключ пользователя
+  создаётся на выбранном доверенном рабочем месте и не экспортируется.
+end note
+@enduml
+

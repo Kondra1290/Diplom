@@ -3,7 +3,10 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
+  OnModuleDestroy,
+  OnModuleInit,
   UnauthorizedException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -29,12 +32,10 @@ import { VaultService } from '../integrations/vault.service';
 import { LdapService, LdapUserIdentity } from '../ldap/ldap.service';
 import {
   CompleteTokenProofDto,
-  CreateTestTokenRebindDto,
   CreateTokenEnrollmentDto,
   SubmitTokenCsrDto,
 } from './dto/token-enrollment.dto';
 import {
-  HardwareTokenBindingSnapshot,
   TokenEnrollmentRequest,
   TokenEnrollmentStatus,
 } from './token-enrollment.entity';
@@ -42,7 +43,6 @@ import {
 interface AdministrationContext {
   actor: LdapUserIdentity;
   ipAddress?: string;
-  certificateSerial?: string;
 }
 
 const SUPPORTED_TOKEN_ADAPTERS = new Map([
@@ -67,6 +67,7 @@ export interface TokenEnrollmentSummary {
   requestedValidityDays: number;
   decidedBy: string | null;
   decidedAt: string | null;
+  activationExpiresAt: string | null;
   decisionComment: string | null;
   enrollmentTicketExpiresAt: string | null;
   manufacturer: string | null;
@@ -79,9 +80,6 @@ export interface TokenEnrollmentSummary {
   tokenId: string | null;
   failureCode: string | null;
   failureMessage: string | null;
-  testRebindSourceTokenId: string | null;
-  testRebindSourceOwner: string | null;
-  testRebindSourceCertificateSerial: string | null;
 }
 
 export interface EnrollmentTicketResult {
@@ -98,16 +96,11 @@ export interface EnrollmentRunResult {
   expiresAt: string;
 }
 
-export interface TestTokenRebindConfiguration {
-  enabled: boolean;
-  configuredAdministratorTokens: Array<{
-    ownerUsername: string;
-    certificateSerial: string;
-  }>;
-}
-
 @Injectable()
-export class TokenEnrollmentService {
+export class TokenEnrollmentService implements OnModuleInit, OnModuleDestroy {
+  private readonly logger = new Logger(TokenEnrollmentService.name);
+  private expirationTimer?: NodeJS.Timeout;
+
   constructor(
     @InjectRepository(TokenEnrollmentRequest)
     private readonly requests: Repository<TokenEnrollmentRequest>,
@@ -121,16 +114,30 @@ export class TokenEnrollmentService {
     private readonly demoCertificates: DemoCertificateRegistryService,
   ) {}
 
+  onModuleInit(): void {
+    this.expirationTimer = setInterval(() => {
+      void this.expireRequests().catch((error: unknown) => {
+        this.logger.error(
+          `Не удалось завершить просроченные регистрации токенов: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+      });
+    }, 15_000);
+    this.expirationTimer.unref();
+  }
+
+  onModuleDestroy(): void {
+    if (this.expirationTimer) clearInterval(this.expirationTimer);
+    this.expirationTimer = undefined;
+  }
+
   async listRequests(
     status?: TokenEnrollmentStatus,
   ): Promise<TokenEnrollmentSummary[]> {
     await this.expireRequests();
     const query = this.requests
       .createQueryBuilder('request')
-      .leftJoinAndSelect(
-        'request.testRebindSourceToken',
-        'testRebindSourceToken',
-      )
       .orderBy('request.requested_at', 'DESC')
       .take(250);
     if (status) query.andWhere('request.status = :status', { status });
@@ -140,171 +147,6 @@ export class TokenEnrollmentService {
 
   async listTokens(): Promise<HardwareToken[]> {
     return this.tokens.find({ order: { createdAt: 'DESC' } });
-  }
-
-  async getTestRebindConfiguration(): Promise<TestTokenRebindConfiguration> {
-    if (!this.isTestRebindEnabled()) {
-      return { enabled: false, configuredAdministratorTokens: [] };
-    }
-
-    const registeredSerials = new Set(
-      (await this.tokens.find({ select: { certificateSerial: true } })).map(
-        (token) => token.certificateSerial,
-      ),
-    );
-    const ownerUsername =
-      process.env.ADMIN_HARDWARE_USERNAME?.trim().toLowerCase() || 'admin1';
-    const configuredAdministratorTokens = this.configuredAdminSerials()
-      .filter((certificateSerial) => !registeredSerials.has(certificateSerial))
-      .map((certificateSerial) => ({ ownerUsername, certificateSerial }));
-
-    return { enabled: true, configuredAdministratorTokens };
-  }
-
-  async createTestRebind(
-    input: CreateTestTokenRebindDto,
-    context: AdministrationContext,
-  ): Promise<EnrollmentTicketResult> {
-    this.requireTestRebindEnabled();
-    const username = input.username.trim().toLowerCase();
-    await this.ldapService.findIdentity(username);
-    await this.expireRequests();
-
-    if (!!input.sourceTokenId === !!input.sourceConfiguredCertificateSerial) {
-      throw new BadRequestException(
-        'Нужно выбрать ровно одну исходную привязку токена',
-      );
-    }
-
-    let sourceToken: HardwareToken | null = null;
-    let sourceOwner: string;
-    let sourceCertificateSerial: string;
-    let sourceDeviceSerial: string;
-
-    if (input.sourceTokenId) {
-      sourceToken = await this.tokens.findOneBy({ id: input.sourceTokenId });
-      if (!sourceToken) {
-        throw new NotFoundException('Исходный аппаратный токен не найден');
-      }
-      const sameOwnerPendingRenewal =
-        sourceToken.status === 'FIRST_USE_PENDING' &&
-        sourceToken.ownerUsername === username;
-      if (sourceToken.status !== 'ACTIVE' && !sameOwnerPendingRenewal) {
-        throw new ConflictException(
-          'Передать другому владельцу можно только активный токен',
-        );
-      }
-      if (!sourceToken.deviceSerial) {
-        throw new ConflictException(
-          'Для исходного токена отсутствует серийный номер устройства',
-        );
-      }
-      sourceOwner = sourceToken.ownerUsername;
-      sourceCertificateSerial = sourceToken.certificateSerial;
-      sourceDeviceSerial = sourceToken.deviceSerial;
-    } else {
-      sourceCertificateSerial = normalizeCertificateSerialNumber(
-        input.sourceConfiguredCertificateSerial!,
-      );
-      if (!this.configuredAdminSerials().includes(sourceCertificateSerial)) {
-        throw new ForbiddenException(
-          'Сертификат не входит в разрешённый список аппаратных сертификатов администратора',
-        );
-      }
-      if (!input.sourceDeviceSerial) {
-        throw new BadRequestException(
-          'Для исходного токена admin1 требуется серийный номер устройства',
-        );
-      }
-      sourceOwner =
-        process.env.ADMIN_HARDWARE_USERNAME?.trim().toLowerCase() || 'admin1';
-      sourceDeviceSerial = input.sourceDeviceSerial.trim();
-    }
-
-    const existingSourceOwners = await this.ldapService.findExistingUsernames([
-      sourceOwner,
-    ]);
-    if (!existingSourceOwners.has(sourceOwner)) {
-      throw new ConflictException(
-        'Нельзя перепривязать токен: его текущий владелец отсутствует в OpenLDAP',
-      );
-    }
-
-    const sameOwnerRenewal = sourceOwner === username;
-    if (!sameOwnerRenewal && (await this.hardwareBindingExists(username))) {
-      throw new ConflictException(
-        'У нового владельца уже есть активная аппаратная привязка',
-      );
-    }
-    const openForTarget = sameOwnerRenewal
-      ? false
-      : await this.requests.exists({
-          where: {
-            username,
-            status: In(this.openEnrollmentStatuses()),
-          },
-        });
-    if (openForTarget) {
-      throw new ConflictException(
-        'Для нового владельца уже существует незавершённая регистрация токена',
-      );
-    }
-    const openForSource = await this.requests.exists({
-      where: {
-        testRebindSourceCertificateSerial: sourceCertificateSerial,
-        status: In(this.openEnrollmentStatuses()),
-      },
-    });
-    if (openForSource) {
-      throw new ConflictException(
-        'Для исходного токена уже выполняется тестовая перепривязка',
-      );
-    }
-
-    const row = await this.requests.save({
-      username,
-      operation: 'REPLACE',
-      status: 'APPROVED',
-      requestedBy: context.actor.username,
-      expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
-      requestedValidityDays: input.validityDays ?? 365,
-      decidedBy: 'test-rebind-mode',
-      decidedAt: new Date(),
-      decisionComment: sameOwnerRenewal
-        ? 'Изолированное тестовое перевыпускание аппаратного сертификата'
-        : 'Изолированная тестовая перепривязка',
-      enrollmentSecretHash: null,
-      enrollmentSecretExpiresAt: null,
-      enrollmentSecretAttempts: 0,
-      enrollmentSecretConsumedAt: null,
-      testRebindSourceToken: sourceToken,
-      testRebindSourceOwner: sourceOwner,
-      testRebindSourceCertificateSerial: sourceCertificateSerial,
-      testRebindSourceDeviceSerial: sourceDeviceSerial,
-      completedAt: null,
-      failureCode: null,
-      failureMessage: null,
-    });
-    await this.auditService.record({
-      correlationId: row.id,
-      eventTypeCode: 'TOKEN_ENROLLMENT_REQUESTED',
-      resultCode: 'SUCCESS',
-      severityCode: 'WARN',
-      actionCode: 'enroll_hardware_token',
-      objectTypeCode: 'TOKEN_ENROLLMENT',
-      actorUsername: context.actor.username,
-      actorRole: context.actor.role,
-      actorGroups: context.actor.groups,
-      objectName: username,
-      ipAddress: context.ipAddress,
-      message: sameOwnerRenewal
-        ? `Создано тестовое перевыпускание аппаратного сертификата ${username}`
-        : `Создана тестовая перепривязка токена ${sourceOwner} -> ${username}`,
-    });
-    return {
-      ...(await this.activateEnrollmentTicket(row, context)),
-      deviceSerial: sourceDeviceSerial,
-    };
   }
 
   async createRequest(
@@ -341,6 +183,7 @@ export class TokenEnrollmentService {
       requestedValidityDays: input.validityDays ?? 365,
       decidedBy: null,
       decidedAt: null,
+      activationExpiresAt: null,
       decisionComment: null,
       enrollmentSecretHash: null,
       enrollmentSecretExpiresAt: null,
@@ -408,6 +251,10 @@ export class TokenEnrollmentService {
     row.status = decision;
     row.decidedBy = approver.username;
     row.decidedAt = new Date();
+    row.activationExpiresAt =
+      decision === 'APPROVED'
+        ? new Date(row.decidedAt.getTime() + 3 * 60 * 1000)
+        : null;
     row.decisionComment = comment?.trim() || null;
     const saved = await this.requests.save(row);
     await this.auditService.record({
@@ -433,22 +280,33 @@ export class TokenEnrollmentService {
     id: string,
     context: AdministrationContext,
   ): Promise<EnrollmentTicketResult> {
-    const row = await this.loadSensitiveRequest(id);
-    if (!row)
-      throw new NotFoundException('Заявка регистрации токена не найдена');
-    if (!['APPROVED', 'FAILED'].includes(row.status)) {
-      throw new ConflictException(
-        'Одноразовый билет можно выпустить только после согласования',
-      );
-    }
-    if (
-      row.requestedBy.toLowerCase() !== context.actor.username.toLowerCase()
-    ) {
-      throw new ForbiddenException(
-        'Выпустить билет может только создавший заявку администратор',
-      );
-    }
-    return this.activateEnrollmentTicket(row, context);
+    await this.expireRequests();
+    return this.dataSource.transaction(async (manager) => {
+      const row = await manager
+        .getRepository(TokenEnrollmentRequest)
+        .createQueryBuilder('request')
+        .leftJoinAndSelect('request.token', 'token')
+        .addSelect(['request.enrollmentSecretHash'])
+        .where('request.id = :id', { id })
+        .setLock('pessimistic_write', undefined, ['request'])
+        .getOne();
+      if (!row) {
+        throw new NotFoundException('Заявка регистрации токена не найдена');
+      }
+      if (row.status !== 'APPROVED') {
+        throw new ConflictException(
+          'Скрипт можно скачать только один раз после согласования заявки',
+        );
+      }
+      if (
+        row.requestedBy.toLowerCase() !== context.actor.username.toLowerCase()
+      ) {
+        throw new ForbiddenException(
+          'Скачать скрипт может только создавший заявку администратор',
+        );
+      }
+      return this.activateEnrollmentTicket(row, context, manager);
+    });
   }
 
   async claimEnrollmentRun(
@@ -456,6 +314,7 @@ export class TokenEnrollmentService {
     enrollmentSecret: string,
     ipAddress?: string,
   ): Promise<EnrollmentRunResult> {
+    await this.expireRequests();
     const executionSecret = randomBytes(32).toString('base64url');
     const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
     let saved: TokenEnrollmentRequest;
@@ -465,10 +324,6 @@ export class TokenEnrollmentService {
       const row = await repository
         .createQueryBuilder('request')
         .leftJoinAndSelect('request.token', 'token')
-        .leftJoinAndSelect(
-          'request.testRebindSourceToken',
-          'testRebindSourceToken',
-        )
         .addSelect(['request.enrollmentSecretHash'])
         .where('request.id = :id', { id })
         .setLock('pessimistic_write', undefined, ['request'])
@@ -570,34 +425,70 @@ export class TokenEnrollmentService {
       );
     }
     if (
-      !['PENDING_APPROVAL', 'APPROVED', 'READY_FOR_ENROLLMENT'].includes(
-        row.status,
-      )
+      ![
+        'PENDING_APPROVAL',
+        'APPROVED',
+        'READY_FOR_ENROLLMENT',
+        'FIRST_USE_PENDING',
+      ].includes(row.status)
     ) {
       throw new ConflictException('Эту заявку уже нельзя безопасно отменить');
     }
-    row.status = 'CANCELLED';
-    row.enrollmentSecretHash = null;
-    row.enrollmentSecretExpiresAt = null;
-    row.enrollmentSecretConsumedAt = new Date();
-    row.enrollmentRunSecretHash = null;
-    row.enrollmentRunExpiresAt = null;
-    row.completedAt = new Date();
-    const saved = await this.requests.save(row);
-    await this.auditService.record({
-      correlationId: row.id,
-      eventTypeCode: 'TOKEN_ENROLLMENT_CANCELLED',
-      resultCode: 'SUCCESS',
-      severityCode: 'WARN',
-      actionCode: 'enroll_hardware_token',
-      objectTypeCode: 'TOKEN_ENROLLMENT',
-      actorUsername: context.actor.username,
-      actorRole: context.actor.role,
-      actorGroups: context.actor.groups,
-      objectName: row.username,
-      ipAddress: context.ipAddress,
+    return this.dataSource.transaction(async (manager) => {
+      const repository = manager.getRepository(TokenEnrollmentRequest);
+      const locked = await repository
+        .createQueryBuilder('request')
+        .leftJoinAndSelect('request.token', 'token')
+        .where('request.id = :id', { id })
+        .setLock('pessimistic_write', undefined, ['request'])
+        .getOne();
+      if (
+        !locked ||
+        ![
+          'PENDING_APPROVAL',
+          'APPROVED',
+          'READY_FOR_ENROLLMENT',
+          'FIRST_USE_PENDING',
+        ].includes(locked.status)
+      ) {
+        throw new ConflictException('Эту заявку уже нельзя безопасно отменить');
+      }
+      if (locked.token?.status === 'FIRST_USE_PENDING') {
+        locked.token.status = 'REVOKED';
+        locked.token.revokedAt = new Date();
+        await manager.getRepository(HardwareToken).save(locked.token);
+      }
+      locked.status = 'CANCELLED';
+      locked.enrollmentSecretHash = null;
+      locked.enrollmentSecretExpiresAt = null;
+      locked.enrollmentSecretConsumedAt = new Date();
+      locked.enrollmentRunSecretHash = null;
+      locked.enrollmentRunExpiresAt = null;
+      locked.completedAt = new Date();
+      locked.failureCode = 'ENROLLMENT_CANCELLED';
+      locked.failureMessage =
+        locked.token?.status === 'REVOKED'
+          ? 'Регистрация отменена до первого входа владельца'
+          : null;
+      const saved = await repository.save(locked);
+      await this.auditService.record(
+        {
+          correlationId: locked.id,
+          eventTypeCode: 'TOKEN_ENROLLMENT_CANCELLED',
+          resultCode: 'SUCCESS',
+          severityCode: 'WARN',
+          actionCode: 'enroll_hardware_token',
+          objectTypeCode: 'TOKEN_ENROLLMENT',
+          actorUsername: context.actor.username,
+          actorRole: context.actor.role,
+          actorGroups: context.actor.groups,
+          objectName: locked.username,
+          ipAddress: context.ipAddress,
+        },
+        manager,
+      );
+      return this.toSummary(saved);
     });
-    return this.toSummary(saved);
   }
 
   async getAgentJob(
@@ -621,11 +512,10 @@ export class TokenEnrollmentService {
     challenge: string;
     enrollment: TokenEnrollmentSummary;
   }> {
+    await this.expireRequests();
     const row = await this.loadSensitiveRequest(id);
     this.requireEnrollmentRun(row, enrollmentSecret);
-    const testRebind = Boolean(row.testRebindSourceCertificateSerial);
-    if (testRebind) this.requireTestRebindEnabled();
-    else await this.assertHardwareAuthenticationCanBeAssigned(row.username);
+    await this.assertHardwareAuthenticationCanBeAssigned(row.username);
     const csr = input.csrPem.trim();
     if (
       !/^-----BEGIN (?:NEW )?CERTIFICATE REQUEST-----[\s\S]+-----END (?:NEW )?CERTIFICATE REQUEST-----$/.test(
@@ -666,32 +556,17 @@ export class TokenEnrollmentService {
     }
     if (input.deviceSerial) {
       const deviceSerial = input.deviceSerial.trim();
-      const occupied = await this.tokens.findOne({
-        where: {
+      const occupied = await this.tokens
+        .createQueryBuilder('token')
+        .where('lower(token.manufacturer) = lower(:manufacturer)', {
           manufacturer: input.manufacturer.trim(),
-          deviceSerial,
-        },
-      });
-      if (testRebind) {
-        if (deviceSerial !== row.testRebindSourceDeviceSerial) {
-          throw new ConflictException(
-            'Служба регистрации аппаратных токенов подключена не к тому физическому токену, который выбран для тестовой перепривязки',
-          );
-        }
-        if (
-          row.testRebindSourceToken &&
-          (!occupied || occupied.id !== row.testRebindSourceToken.id)
-        ) {
-          throw new ConflictException(
-            'Активная привязка исходного токена изменилась после подготовки теста',
-          );
-        }
-        if (!row.testRebindSourceToken && occupied) {
-          throw new ConflictException(
-            'Физический токен уже зарегистрирован в общем реестре; обновите список и выберите найденную привязку',
-          );
-        }
-      } else if (occupied && row.operation === 'NEW') {
+        })
+        .andWhere('token.device_serial = :deviceSerial', { deviceSerial })
+        .andWhere('token.status IN (:...statuses)', {
+          statuses: ['FIRST_USE_PENDING', 'ACTIVE', 'SUSPENDED'],
+        })
+        .getOne();
+      if (occupied && row.operation === 'NEW') {
         throw new ConflictException(
           'Этот физический токен уже зарегистрирован; используйте перевыпуск или замену',
         );
@@ -821,10 +696,9 @@ export class TokenEnrollmentService {
     input: CompleteTokenProofDto,
     ipAddress?: string,
   ): Promise<TokenEnrollmentSummary> {
+    await this.expireRequests();
     const row = await this.loadSensitiveRequest(id);
     this.requireEnrollmentRun(row, enrollmentSecret);
-    const testRebind = Boolean(row.testRebindSourceCertificateSerial);
-    if (testRebind) this.requireTestRebindEnabled();
     if (!row.proofExpiresAt || row.proofExpiresAt.getTime() <= Date.now()) {
       throw new UnauthorizedException(
         'Срок proof-of-possession challenge истёк',
@@ -863,9 +737,8 @@ export class TokenEnrollmentService {
       throw new ConflictException('Метаданные аппаратного токена неполны');
     }
 
-    const replacedTokens = testRebind
-      ? []
-      : row.operation === 'NEW'
+    const replacedTokens =
+      row.operation === 'NEW'
         ? []
         : await this.tokens.find({
             where: {
@@ -875,10 +748,6 @@ export class TokenEnrollmentService {
           });
     const ownersToClose = new Set<string>();
     if (replacedTokens.length > 0) ownersToClose.add(row.username);
-    if (testRebind) {
-      ownersToClose.add(row.username);
-      ownersToClose.add(row.testRebindSourceOwner!);
-    }
     for (const owner of ownersToClose) {
       await this.accessSessions.closeUserSessions(owner);
     }
@@ -889,10 +758,6 @@ export class TokenEnrollmentService {
         const requestRepository = manager.getRepository(TokenEnrollmentRequest);
         const lockedRow = await requestRepository
           .createQueryBuilder('request')
-          .leftJoinAndSelect(
-            'request.testRebindSourceToken',
-            'testRebindSourceToken',
-          )
           .addSelect([
             'request.enrollmentRunSecretHash',
             'request.proofChallengeHash',
@@ -924,107 +789,7 @@ export class TokenEnrollmentService {
         const tokenRepository = manager.getRepository(HardwareToken);
         const lockedReplacedTokens: HardwareToken[] = [];
         let tokenToReuse: HardwareToken | null = null;
-        if (lockedRow.testRebindSourceCertificateSerial) {
-          const activeTargetBinding = await tokenRepository
-            .createQueryBuilder('token')
-            .where('token.owner_username = :username', {
-              username: lockedRow.username,
-            })
-            .andWhere('token.status IN (:...statuses)', {
-              statuses: ['FIRST_USE_PENDING', 'ACTIVE', 'SUSPENDED'],
-            })
-            .andWhere(
-              lockedRow.testRebindSourceToken
-                ? 'token.id <> :sourceTokenId'
-                : '1 = 1',
-              lockedRow.testRebindSourceToken
-                ? { sourceTokenId: lockedRow.testRebindSourceToken.id }
-                : {},
-            )
-            .setLock('pessimistic_write')
-            .getOne();
-          if (activeTargetBinding) {
-            throw new ConflictException(
-              'У нового владельца появилась другая активная аппаратная привязка',
-            );
-          }
-
-          let sourceToken: HardwareToken;
-          if (lockedRow.testRebindSourceToken) {
-            const lockedSource = await tokenRepository
-              .createQueryBuilder('token')
-              .addSelect(['token.certificatePem', 'token.certificateChainPem'])
-              .where('token.id = :id', {
-                id: lockedRow.testRebindSourceToken.id,
-              })
-              .setLock('pessimistic_write')
-              .getOne();
-            if (
-              !lockedSource ||
-              !(
-                lockedSource.status === 'ACTIVE' ||
-                (lockedSource.status === 'FIRST_USE_PENDING' &&
-                  lockedRow.testRebindSourceOwner === lockedRow.username)
-              ) ||
-              lockedSource.ownerUsername !== lockedRow.testRebindSourceOwner ||
-              lockedSource.certificateSerial !==
-                lockedRow.testRebindSourceCertificateSerial ||
-              lockedSource.deviceSerial !==
-                lockedRow.testRebindSourceDeviceSerial
-            ) {
-              throw new ConflictException(
-                'Исходная привязка токена изменилась после подготовки теста',
-              );
-            }
-            sourceToken = lockedSource;
-          } else {
-            const existingSource = await tokenRepository.findOneBy({
-              certificateSerial: lockedRow.testRebindSourceCertificateSerial,
-            });
-            if (existingSource) {
-              throw new ConflictException(
-                'Исходный сертификат уже появился в общем реестре токенов',
-              );
-            }
-            const legacyFingerprint = createHash('sha256')
-              .update(
-                `legacy-admin:${lockedRow.testRebindSourceCertificateSerial}`,
-              )
-              .digest('base64url');
-            sourceToken = await tokenRepository.save({
-              ownerUsername: lockedRow.testRebindSourceOwner!,
-              manufacturer: lockedRow.manufacturer!,
-              model: lockedRow.model!,
-              deviceSerial: lockedRow.testRebindSourceDeviceSerial,
-              providerName: lockedRow.providerName!,
-              containerId: `legacy-admin:${lockedRow.testRebindSourceCertificateSerial}`,
-              publicKeyFingerprint: legacyFingerprint,
-              certificateSerial: lockedRow.testRebindSourceCertificateSerial,
-              certificateFingerprint: createHash('sha256')
-                .update(
-                  `legacy-certificate:${lockedRow.testRebindSourceCertificateSerial}`,
-                )
-                .digest('hex')
-                .toUpperCase(),
-              certificateNotAfter: new Date('9999-12-31T23:59:59.000Z'),
-              certificatePem: '',
-              certificateChainPem: '',
-              setupChallengeHash: null,
-              setupChallengeExpiresAt: null,
-              assuranceLevel: 'UNKNOWN',
-              status: 'ACTIVE',
-              firstUsedAt: new Date(),
-              suspendedAt: null,
-              lastSuspendedAt: null,
-              lastRestoredAt: null,
-              revokedAt: null,
-            });
-            lockedRow.testRebindSourceToken = sourceToken;
-          }
-          lockedRow.testRebindSourceSnapshot =
-            this.snapshotHardwareToken(sourceToken);
-          tokenToReuse = sourceToken;
-        } else if (lockedRow.operation !== 'NEW') {
+        if (lockedRow.operation !== 'NEW') {
           tokenToReuse = await tokenRepository
             .createQueryBuilder('token')
             .where('lower(token.manufacturer) = lower(:manufacturer)', {
@@ -1032,6 +797,9 @@ export class TokenEnrollmentService {
             })
             .andWhere('token.device_serial = :deviceSerial', {
               deviceSerial: lockedRow.deviceSerial,
+            })
+            .andWhere('token.status IN (:...statuses)', {
+              statuses: ['FIRST_USE_PENDING', 'ACTIVE', 'SUSPENDED'],
             })
             .setLock('pessimistic_write')
             .getOne();
@@ -1166,6 +934,14 @@ export class TokenEnrollmentService {
   ): Promise<HardwareToken> {
     const token = await this.tokens.findOneBy({ id: tokenId });
     if (!token) throw new NotFoundException('Аппаратный токен не найден');
+    if (
+      token.ownerUsername.trim().toLowerCase() ===
+      context.actor.username.trim().toLowerCase()
+    ) {
+      throw new ConflictException(
+        'Администратор не может изменять состояние собственного аппаратного токена',
+      );
+    }
     if (action === 'restore' && token.status !== 'SUSPENDED') {
       throw new ConflictException(
         'Восстановить можно только приостановленный токен',
@@ -1235,180 +1011,12 @@ export class TokenEnrollmentService {
     });
   }
 
-  async rollbackTestRebind(
-    id: string,
-    context: AdministrationContext,
-  ): Promise<TokenEnrollmentSummary> {
-    this.requireTestRebindEnabled();
-    const row = await this.loadSensitiveRequest(id);
-    if (!row.testRebindSourceCertificateSerial) {
-      throw new BadRequestException(
-        'Заявка не является тестовой перепривязкой токена',
-      );
-    }
-    if (
-      row.requestedBy.toLowerCase() !== context.actor.username.toLowerCase()
-    ) {
-      throw new ForbiddenException(
-        'Откатить тестовую перепривязку может только создавший её администратор',
-      );
-    }
-    if (
-      row.status !== 'FIRST_USE_PENDING' ||
-      !row.token ||
-      !row.testRebindSourceSnapshot
-    ) {
-      throw new ConflictException(
-        'Откат доступен только до первого успешного входа нового владельца',
-      );
-    }
-
-    await this.accessSessions.closeUserSessions(row.username);
-    const saved = await this.dataSource.transaction(async (manager) => {
-      const requestRepository = manager.getRepository(TokenEnrollmentRequest);
-      const lockedRow = await requestRepository
-        .createQueryBuilder('request')
-        .leftJoinAndSelect('request.token', 'token')
-        .leftJoinAndSelect(
-          'request.testRebindSourceToken',
-          'testRebindSourceToken',
-        )
-        .where('request.id = :id', { id })
-        // The joined token relations are optional, so only the request row may
-        // be named in FOR UPDATE. Both token rows are locked explicitly below.
-        .setLock('pessimistic_write', undefined, ['request'])
-        .getOne();
-      if (
-        !lockedRow ||
-        lockedRow.status !== 'FIRST_USE_PENDING' ||
-        !lockedRow.token ||
-        !lockedRow.testRebindSourceToken ||
-        !lockedRow.testRebindSourceSnapshot ||
-        lockedRow.token.id !== lockedRow.testRebindSourceToken.id
-      ) {
-        throw new ConflictException(
-          'Состояние перепривязки изменилось; откат больше недоступен',
-        );
-      }
-
-      const tokenRepository = manager.getRepository(HardwareToken);
-      const token = await tokenRepository
-        .createQueryBuilder('token')
-        .where('token.id = :id', { id: lockedRow.token.id })
-        .setLock('pessimistic_write')
-        .getOne();
-      if (!token || token.status !== 'FIRST_USE_PENDING') {
-        throw new ConflictException(
-          'Токен уже использован или его состояние было изменено',
-        );
-      }
-
-      const now = new Date();
-      this.restoreHardwareTokenSnapshot(
-        token,
-        lockedRow.testRebindSourceSnapshot,
-      );
-      await tokenRepository.save(token);
-
-      lockedRow.status = 'CANCELLED';
-      lockedRow.completedAt = now;
-      lockedRow.failureCode = 'TEST_REBIND_ROLLED_BACK';
-      lockedRow.failureMessage =
-        'Тестовая перепривязка отменена до первого входа нового владельца';
-      const updated = await requestRepository.save(lockedRow);
-      await this.auditService.record(
-        {
-          correlationId: lockedRow.id,
-          eventTypeCode: 'TOKEN_ENROLLMENT_CANCELLED',
-          resultCode: 'SUCCESS',
-          severityCode: 'WARN',
-          actionCode: 'manage_hardware_token',
-          objectTypeCode: 'HARDWARE_TOKEN',
-          actorUsername: context.actor.username,
-          actorRole: context.actor.role,
-          actorGroups: context.actor.groups,
-          objectName: lockedRow.testRebindSourceOwner!,
-          ipAddress: context.ipAddress,
-          message: `Тестовая перепривязка ${lockedRow.testRebindSourceOwner} -> ${lockedRow.username} отменена`,
-        },
-        manager,
-      );
-      return updated;
-    });
-    return this.toSummary(saved);
-  }
-
-  private snapshotHardwareToken(
-    token: HardwareToken,
-  ): HardwareTokenBindingSnapshot {
-    return {
-      ownerUsername: token.ownerUsername,
-      manufacturer: token.manufacturer,
-      model: token.model,
-      deviceSerial: token.deviceSerial,
-      providerName: token.providerName,
-      containerId: token.containerId,
-      publicKeyFingerprint: token.publicKeyFingerprint,
-      certificateSerial: token.certificateSerial,
-      certificateFingerprint: token.certificateFingerprint,
-      certificateNotAfter: token.certificateNotAfter.toISOString(),
-      certificatePem: token.certificatePem ?? '',
-      certificateChainPem: token.certificateChainPem ?? '',
-      assuranceLevel: token.assuranceLevel,
-      status: token.status,
-      firstUsedAt: token.firstUsedAt?.toISOString() ?? null,
-      suspendedAt: token.suspendedAt?.toISOString() ?? null,
-      lastSuspendedAt: token.lastSuspendedAt?.toISOString() ?? null,
-      lastRestoredAt: token.lastRestoredAt?.toISOString() ?? null,
-      revokedAt: token.revokedAt?.toISOString() ?? null,
-    };
-  }
-
-  private restoreHardwareTokenSnapshot(
-    token: HardwareToken,
-    snapshot: HardwareTokenBindingSnapshot,
-  ): void {
-    token.ownerUsername = snapshot.ownerUsername;
-    token.manufacturer = snapshot.manufacturer;
-    token.model = snapshot.model;
-    token.deviceSerial = snapshot.deviceSerial;
-    token.providerName = snapshot.providerName;
-    token.containerId = snapshot.containerId;
-    token.publicKeyFingerprint = snapshot.publicKeyFingerprint;
-    token.certificateSerial = snapshot.certificateSerial;
-    token.certificateFingerprint = snapshot.certificateFingerprint;
-    token.certificateNotAfter = new Date(snapshot.certificateNotAfter);
-    token.certificatePem = snapshot.certificatePem;
-    token.certificateChainPem = snapshot.certificateChainPem;
-    token.setupChallengeHash = null;
-    token.setupChallengeExpiresAt = null;
-    token.assuranceLevel = snapshot.assuranceLevel;
-    token.status = snapshot.status;
-    token.firstUsedAt = snapshot.firstUsedAt
-      ? new Date(snapshot.firstUsedAt)
-      : null;
-    token.suspendedAt = snapshot.suspendedAt
-      ? new Date(snapshot.suspendedAt)
-      : null;
-    token.lastSuspendedAt = snapshot.lastSuspendedAt
-      ? new Date(snapshot.lastSuspendedAt)
-      : null;
-    token.lastRestoredAt = snapshot.lastRestoredAt
-      ? new Date(snapshot.lastRestoredAt)
-      : null;
-    token.revokedAt = snapshot.revokedAt ? new Date(snapshot.revokedAt) : null;
-  }
-
   private async loadSensitiveRequest(
     id: string,
   ): Promise<TokenEnrollmentRequest> {
     const row = await this.requests
       .createQueryBuilder('request')
       .leftJoinAndSelect('request.token', 'token')
-      .leftJoinAndSelect(
-        'request.testRebindSourceToken',
-        'testRebindSourceToken',
-      )
       .addSelect([
         'request.csrPem',
         'request.certificatePem',
@@ -1437,6 +1045,14 @@ export class TokenEnrollmentService {
     if (row.status !== expected) {
       throw new ConflictException(
         `Операция недоступна в состоянии ${row.status}`,
+      );
+    }
+    if (
+      !row.activationExpiresAt ||
+      row.activationExpiresAt.getTime() <= Date.now()
+    ) {
+      throw new UnauthorizedException(
+        'Срок активации аппаратного токена истёк',
       );
     }
     if (
@@ -1496,6 +1112,14 @@ export class TokenEnrollmentService {
       );
     }
     if (
+      !row.activationExpiresAt ||
+      row.activationExpiresAt.getTime() <= Date.now()
+    ) {
+      throw new UnauthorizedException(
+        'Срок активации аппаратного токена истёк',
+      );
+    }
+    if (
       !row.enrollmentRunSecretHash ||
       !row.enrollmentRunExpiresAt ||
       row.enrollmentRunExpiresAt.getTime() <= Date.now() ||
@@ -1519,20 +1143,74 @@ export class TokenEnrollmentService {
       },
       { status: 'EXPIRED', completedAt: now },
     );
-    await this.requests
-      .createQueryBuilder()
-      .update()
-      .set({
-        status: 'APPROVED',
-        enrollmentSecretHash: null,
-        enrollmentSecretExpiresAt: null,
-        enrollmentSecretConsumedAt: new Date(),
-        enrollmentRunSecretHash: null,
-        enrollmentRunExpiresAt: null,
-      })
-      .where('status = :status', { status: 'READY_FOR_ENROLLMENT' })
-      .andWhere('enrollment_secret_expires_at <= :now', { now })
-      .execute();
+    const activationExpired = await this.requests.find({
+      where: {
+        status: In([
+          'APPROVED',
+          'READY_FOR_ENROLLMENT',
+          'CSR_RECEIVED',
+          'CERTIFICATE_ISSUED',
+          'FIRST_USE_PENDING',
+        ]),
+        activationExpiresAt: LessThanOrEqual(now),
+      },
+    });
+    for (const candidate of activationExpired) {
+      await this.dataSource.transaction(async (manager) => {
+        const repository = manager.getRepository(TokenEnrollmentRequest);
+        const row = await repository
+          .createQueryBuilder('request')
+          .leftJoinAndSelect('request.token', 'token')
+          .where('request.id = :id', { id: candidate.id })
+          .setLock('pessimistic_write', undefined, ['request'])
+          .getOne();
+        if (
+          !row?.activationExpiresAt ||
+          row.activationExpiresAt.getTime() > Date.now() ||
+          ![
+            'APPROVED',
+            'READY_FOR_ENROLLMENT',
+            'CSR_RECEIVED',
+            'CERTIFICATE_ISSUED',
+            'FIRST_USE_PENDING',
+          ].includes(row.status)
+        ) {
+          return;
+        }
+        if (row.token?.status === 'FIRST_USE_PENDING') {
+          row.token.status = 'REVOKED';
+          row.token.revokedAt = now;
+          await manager.getRepository(HardwareToken).save(row.token);
+        }
+        row.status = 'EXPIRED';
+        row.completedAt = now;
+        row.failureCode = 'FIRST_USE_TIMEOUT';
+        row.failureMessage =
+          'Токен не был активирован первым входом в течение трёх минут после согласования';
+        row.enrollmentSecretHash = null;
+        row.enrollmentSecretExpiresAt = null;
+        row.enrollmentSecretConsumedAt = now;
+        row.enrollmentRunSecretHash = null;
+        row.enrollmentRunExpiresAt = null;
+        row.proofChallengeHash = null;
+        row.proofExpiresAt = null;
+        await repository.save(row);
+        await this.auditService.record(
+          {
+            correlationId: row.id,
+            eventTypeCode: 'TOKEN_ENROLLMENT_ACTIVATION_EXPIRED',
+            resultCode: 'DENY',
+            severityCode: 'WARN',
+            actionCode: 'enroll_hardware_token',
+            objectTypeCode: 'HARDWARE_TOKEN',
+            actorUsername: 'system',
+            objectName: row.username,
+            message: row.failureMessage,
+          },
+          manager,
+        );
+      });
+    }
     const expiredProofs = await this.requests.find({
       where: {
         status: 'CERTIFICATE_ISSUED',
@@ -1594,6 +1272,7 @@ export class TokenEnrollmentService {
       requestedValidityDays: row.requestedValidityDays,
       decidedBy: row.decidedBy,
       decidedAt: row.decidedAt?.toISOString() ?? null,
+      activationExpiresAt: row.activationExpiresAt?.toISOString() ?? null,
       decisionComment: row.decisionComment,
       enrollmentTicketExpiresAt:
         row.status === 'READY_FOR_ENROLLMENT'
@@ -1609,16 +1288,13 @@ export class TokenEnrollmentService {
       tokenId: row.token?.id ?? null,
       failureCode: row.failureCode,
       failureMessage: row.failureMessage,
-      testRebindSourceTokenId: row.testRebindSourceToken?.id ?? null,
-      testRebindSourceOwner: row.testRebindSourceOwner ?? null,
-      testRebindSourceCertificateSerial:
-        row.testRebindSourceCertificateSerial ?? null,
     };
   }
 
   private async activateEnrollmentTicket(
     row: TokenEnrollmentRequest,
     context: AdministrationContext,
+    manager = this.dataSource.manager,
   ): Promise<EnrollmentTicketResult> {
     const enrollmentSecret = randomBytes(32).toString('base64url');
     row.enrollmentSecretHash = this.hashSecret(enrollmentSecret);
@@ -1647,79 +1323,32 @@ export class TokenEnrollmentService {
     row.proofChallengeHash = null;
     row.proofExpiresAt = null;
     row.status = 'READY_FOR_ENROLLMENT';
-    const saved = await this.requests.save(row);
-    await this.auditService.record({
-      correlationId: row.id,
-      eventTypeCode: 'TOKEN_ENROLLMENT_TICKET_ISSUED',
-      resultCode: 'SUCCESS',
-      severityCode: 'INFO',
-      actionCode: 'enroll_hardware_token',
-      objectTypeCode: 'TOKEN_ENROLLMENT',
-      actorUsername: context.actor.username,
-      actorRole: context.actor.role,
-      actorGroups: context.actor.groups,
-      objectName: row.username,
-      ipAddress: context.ipAddress,
-      message: row.testRebindSourceCertificateSerial
-        ? 'Выпущен одноразовый билет для тестовой перепривязки токена'
-        : 'Выпущен одноразовый билет службы регистрации аппаратных токенов на 10 минут',
-    });
+    const saved = await manager.getRepository(TokenEnrollmentRequest).save(row);
+    await this.auditService.record(
+      {
+        correlationId: row.id,
+        eventTypeCode: 'TOKEN_ENROLLMENT_TICKET_ISSUED',
+        resultCode: 'SUCCESS',
+        severityCode: 'INFO',
+        actionCode: 'enroll_hardware_token',
+        objectTypeCode: 'TOKEN_ENROLLMENT',
+        actorUsername: context.actor.username,
+        actorRole: context.actor.role,
+        actorGroups: context.actor.groups,
+        objectName: row.username,
+        ipAddress: context.ipAddress,
+        message:
+          'Выпущен одноразовый билет службы регистрации аппаратных токенов на 10 минут',
+      },
+      manager,
+    );
     return {
       enrollment: this.toSummary(saved),
       enrollmentSecret,
       expiresAt: row.enrollmentSecretExpiresAt.toISOString(),
       agentApiUrl:
-        process.env.ENROLLMENT_AGENT_PUBLIC_URL ?? 'https://localhost:3443',
+        process.env.ENROLLMENT_AGENT_PUBLIC_URL ?? 'https://localhost:3543',
     };
-  }
-
-  private isTestRebindEnabled(): boolean {
-    return (
-      process.env.PAM_LOCAL_DEVELOPMENT_MODE?.trim().toLowerCase() === 'true' &&
-      process.env.HARDWARE_TOKEN_REBIND_TEST_ENABLED?.trim().toLowerCase() ===
-        'true'
-    );
-  }
-
-  private requireTestRebindEnabled(): void {
-    if (!this.isTestRebindEnabled()) {
-      throw new NotFoundException(
-        'Тестовая перепривязка аппаратных токенов отключена',
-      );
-    }
-  }
-
-  private configuredAdminSerials(): string[] {
-    if (
-      process.env.ADMIN_HARDWARE_CERTIFICATE_REQUIRED?.trim().toLowerCase() !==
-      'true'
-    ) {
-      return [];
-    }
-    return (process.env.ADMIN_HARDWARE_CERTIFICATE_SERIALS ?? '')
-      .split(',')
-      .map((serial) => normalizeCertificateSerialNumber(serial))
-      .filter(Boolean);
-  }
-
-  private openEnrollmentStatuses(): TokenEnrollmentStatus[] {
-    return [
-      'PENDING_APPROVAL',
-      'APPROVED',
-      'READY_FOR_ENROLLMENT',
-      'CSR_RECEIVED',
-      'CERTIFICATE_ISSUED',
-      'FIRST_USE_PENDING',
-    ];
-  }
-
-  private async hardwareBindingExists(username: string): Promise<boolean> {
-    return this.tokens.exists({
-      where: {
-        ownerUsername: username,
-        status: In(['FIRST_USE_PENDING', 'ACTIVE', 'SUSPENDED']),
-      },
-    });
   }
 
   private async assertHardwareAuthenticationCanBeAssigned(
@@ -1727,7 +1356,7 @@ export class TokenEnrollmentService {
   ): Promise<void> {
     if (await this.demoCertificates.hasBoundCertificateForUser(username)) {
       throw new ConflictException(
-        'Для пользователя уже действует программный демонстрационный сертификат; перед активацией аппаратного токена его необходимо отозвать',
+        'Для пользователя уже действует программный сертификат; перед активацией аппаратного токена его необходимо отозвать',
       );
     }
   }

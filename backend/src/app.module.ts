@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { APP_FILTER } from '@nestjs/core';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
 
@@ -13,6 +14,9 @@ import { ResourceModule } from './resources/resource.module';
 import { createPostgresTlsOptions } from './config/postgres-tls';
 import { HealthController } from './health.controller';
 import { RuntimeModule } from './runtime.module';
+import { DiagnosticsModule } from './diagnostics/diagnostics.module';
+import { CsrfController } from './security/csrf.controller';
+import { AuthorizationDenialAuditFilter } from './audit/authorization-denial-audit.filter';
 
 @Module({
   imports: [
@@ -56,8 +60,15 @@ import { RuntimeModule } from './runtime.module';
     AuditModule,
     LdapModule,
     ResourceModule,
+    DiagnosticsModule,
   ],
-  controllers: [AppController, HealthController],
-  providers: [AppService],
+  controllers: [AppController, HealthController, CsrfController],
+  providers: [
+    AppService,
+    {
+      provide: APP_FILTER,
+      useClass: AuthorizationDenialAuditFilter,
+    },
+  ],
 })
 export class AppModule {}

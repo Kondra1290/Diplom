@@ -22,10 +22,6 @@ path "secret/data/postgres-demo/ivanov" {
   capabilities = ["read"]
 }
 
-path "secret/data/postgres-demo/jit-manager" {
-  capabilities = ["read"]
-}
-
 # Accounts created through the privileged PostgreSQL broker are selected per
 # PAM user. The policy exposes values only to the backend, never to browsers.
 path "secret/data/postgres-demo/managed/*" {
@@ -62,4 +58,8 @@ path "pki_int/sign/pam-enrollment-station" {
 # keeps only a renewable periodic service token in memory afterwards.
 path "auth/token/renew-self" {
   capabilities = ["update"]
+}
+
+path "secret/data/resources/84ba0da8-02ab-4a7f-8acd-b6c0e9ede926" {
+  capabilities = ["read"]
 }

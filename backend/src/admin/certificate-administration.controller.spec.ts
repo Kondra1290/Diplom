@@ -1,10 +1,15 @@
-import { BadRequestException, ForbiddenException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  GoneException,
+} from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 
 import { DemoCertificateRevocationService } from '../auth/demo-certificate-revocation.service';
 import { LdapService } from '../ldap/ldap.service';
 import { CertificateAdministrationController } from './certificate-administration.controller';
 import { DemoCertificateAdministrationService } from './certificate-administration.service';
+import { ClientCertificateActionRequestService } from './client-certificate-action-request.service';
 
 describe('CertificateAdministrationController', () => {
   const administrationService = {
@@ -18,6 +23,12 @@ describe('CertificateAdministrationController', () => {
   };
   const ldapService = {
     findIdentity: jest.fn(),
+  };
+  const certificateActions = {
+    list: jest.fn(),
+    request: jest.fn(),
+    cancel: jest.fn(),
+    decide: jest.fn(),
   };
   let controller: CertificateAdministrationController;
 
@@ -34,6 +45,10 @@ describe('CertificateAdministrationController', () => {
         {
           provide: LdapService,
           useValue: ldapService,
+        },
+        {
+          provide: ClientCertificateActionRequestService,
+          useValue: certificateActions,
         },
         {
           provide: DemoCertificateRevocationService,
@@ -122,6 +137,35 @@ describe('CertificateAdministrationController', () => {
         serialNumber: '01ABCD',
       }),
     ).rejects.toBeInstanceOf(BadRequestException);
+    expect(certificateActions.request).not.toHaveBeenCalled();
+  });
+
+  it('creates an approval request instead of revoking another certificate directly', async () => {
+    const actor = {
+      username: 'admin1',
+      role: 'user' as const,
+      groups: ['admins'],
+      canManageSystem: true,
+    };
+    ldapService.findIdentity.mockResolvedValue(actor);
+    certificateActions.request.mockResolvedValue({
+      id: '8e2f0ab0-2f12-4fa6-b383-a40af020ed33',
+      certificateSerial: '02ABCD',
+      ownerUsername: 'admin2',
+      action: 'REVOKE',
+      status: 'PENDING',
+    });
+
+    await expect(
+      controller.revoke('admin1', '01ABCD', '127.0.0.1', {
+        serialNumber: '02ABCD',
+      }),
+    ).resolves.toEqual(expect.objectContaining({ status: 'PENDING' }));
+    expect(certificateActions.request).toHaveBeenCalledWith(
+      '02ABCD',
+      'REVOKE',
+      { actor, ipAddress: '127.0.0.1' },
+    );
     expect(administrationService.revoke).not.toHaveBeenCalled();
   });
 
@@ -138,45 +182,50 @@ describe('CertificateAdministrationController', () => {
         serialNumber: '01ABCD',
       }),
     ).rejects.toBeInstanceOf(BadRequestException);
-    expect(administrationService.suspend).not.toHaveBeenCalled();
+    expect(certificateActions.request).not.toHaveBeenCalled();
   });
 
-  it('issues a PFX only after verifying the LDAP user', async () => {
+  it('creates an approval request instead of restoring a certificate directly', async () => {
     const actor = {
       username: 'admin1',
       role: 'user' as const,
       groups: ['admins'],
       canManageSystem: true,
     };
-    const send = jest.fn();
-    const setHeader = jest.fn();
-    ldapService.findIdentity
-      .mockResolvedValueOnce(actor)
-      .mockResolvedValueOnce({ username: 'petrov' });
-    administrationService.issue.mockResolvedValue({
-      filename: 'petrov.pfx',
-      serialNumber: 'ABC123',
-      pfx: Buffer.from('pfx'),
+    ldapService.findIdentity.mockResolvedValue(actor);
+    certificateActions.request.mockResolvedValue({
+      id: 'b1020553-e0cb-41b8-a920-5008eed6da7f',
+      certificateSerial: '02ABCD',
+      ownerUsername: 'admin2',
+      action: 'RESTORE',
+      status: 'PENDING',
     });
-    const body = {
-      username: 'petrov',
-      pfxPassword: 'strong-password',
-      validityDays: 365,
-    };
 
-    await controller.issue('admin1', '127.0.0.1', body, {
-      setHeader,
-      send,
-    } as never);
-
-    expect(ldapService.findIdentity).toHaveBeenNthCalledWith(2, 'petrov');
-    expect(administrationService.issue).toHaveBeenCalledWith(
-      'petrov',
-      'strong-password',
-      365,
+    await expect(
+      controller.restore('admin1', '127.0.0.1', {
+        serialNumber: '02ABCD',
+      }),
+    ).resolves.toEqual(expect.objectContaining({ status: 'PENDING' }));
+    expect(certificateActions.request).toHaveBeenCalledWith(
+      '02ABCD',
+      'RESTORE',
       { actor, ipAddress: '127.0.0.1' },
     );
-    expect(send).toHaveBeenCalledWith(Buffer.from('pfx'));
-    expect(body.pfxPassword).toBe('');
+    expect(administrationService.restore).not.toHaveBeenCalled();
+  });
+
+  it('rejects the legacy transferable PFX issuance route', async () => {
+    const actor = {
+      username: 'admin1',
+      role: 'user' as const,
+      groups: ['admins'],
+      canManageSystem: true,
+    };
+    ldapService.findIdentity.mockResolvedValue(actor);
+
+    await expect(controller.issue('admin1')).rejects.toBeInstanceOf(
+      GoneException,
+    );
+    expect(administrationService.issue).not.toHaveBeenCalled();
   });
 });

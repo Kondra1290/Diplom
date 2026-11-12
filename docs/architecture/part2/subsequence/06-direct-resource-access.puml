@@ -1,0 +1,79 @@
+@startuml
+!include _sequence-style.puml
+title Прямой доступ к защищаемому ресурсу
+autonumber
+
+actor "Пользователь" as User
+boundary "Браузер" as Browser
+control "ClientCertificateGuard" as Guard
+control "AccessRequestOrchestratorService" as Access
+control "ResourceService" as Resources
+control "LdapService" as LdapService
+database "OpenLDAP" as LDAP
+participant "OPA" as OPA
+collections "Vault KV v2" as Vault
+control "Соединитель ресурса" as Connector
+participant "Целевой ресурс" as Target
+control "AccessSessionService" as Sessions
+control "AuditService" as Audit
+database "PostgreSQL" as DB
+
+User -> Browser : Запросить доступ к выбранному ресурсу
+Browser -> Guard : POST /access/request с сертификатом\nили сессией доверенного устройства
+Guard -> DB : Проверить сертификат или серверную сессию
+DB --> Guard : Подтверждённая идентичность и серийный номер
+Guard -> Access : Передать аутентифицированный запрос
+Access -> Resources : Найти активный ресурс по коду
+Resources -> DB : Прочитать ресурс и допустимое действие
+DB --> Resources : Конфигурация ресурса
+Resources --> Access : Активный ресурс
+Access -> DB : Создать устойчивый запрос PENDING
+Access -> Audit : Записать ACCESS_REQUEST_CREATED
+Audit -> DB : Добавить неизменяемую запись
+
+Access -> LdapService : Получить актуальную идентичность
+LdapService -> LDAP : Найти uid, роль, группы и атрибуты
+LDAP --> LdapService : LdapUserIdentity
+LdapService --> Access : Подтверждённая идентичность
+Access -> Resources : Получить общую и индивидуальную политику
+Resources -> DB : Прочитать условия пользователя и ресурса
+DB --> Resources : Группы, время и ограничения адресов
+Resources --> Access : Политический контекст
+Access -> OPA : Вычислить решение для действия
+
+alt OPA запретил действие или недоступен
+  OPA --> Access : deny или ошибка
+  Access -> DB : Сохранить DENIED или ERROR
+  Access -> Audit : Записать OPA_DENY или OPA_ERROR
+  Audit -> DB : Добавить событие
+  Access --> Browser : Отказ с идентификатором корреляции
+else OPA разрешил действие
+  OPA --> Access : allow
+  Access -> Resources : Повторно проверить активность ресурса
+  Resources -> DB : Прочитать актуальное состояние
+  DB --> Resources : Ресурс активен, согласование не требуется
+  Access -> DB : Сохранить ALLOWED
+  Access -> Resources : Найти назначенную ссылку на реквизит
+  Resources -> DB : Прочитать CredentialReference
+  DB --> Resources : Mount, path и тип соединителя
+  Resources --> Access : Непрозрачная ссылка на реквизит
+  Access -> Vault : Прочитать назначенный секрет
+  Vault --> Access : Управляемый реквизит в памяти сервера
+  Access -> Connector : Создать целевое соединение
+  Connector -> Target : Аутентифицироваться серверным реквизитом
+  Target --> Connector : Целевая сессия создана
+  Connector --> Access : Состояние соединителя без секрета
+  Access -> Access : Очистить контролируемые буферы реквизита
+  Access -> Sessions : Закрыть прежний сеанс того же ресурса\nи создать новый сеанс
+  Sessions -> DB : Перевести запрос в ACTIVE\nи сохранить идентификатор сеанса
+  Access -> Audit : Записать SESSION_OPENED
+  Audit -> DB : Добавить событие с correlationId и sessionId
+  Access --> Browser : allowed, sessionId, expiresAt и launchUrl
+end
+
+note over Browser,Target
+  Значение секрета не передаётся браузеру, OpenLDAP или OPA.
+  Доступ к цели создаётся серверным соединителем.
+end note
+@enduml
+

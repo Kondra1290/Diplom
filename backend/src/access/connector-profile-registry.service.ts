@@ -9,7 +9,9 @@ export type ConnectorProfileCode =
   | 'http-basic-static-v1'
   | 'grafana-v1'
   | 'generic-json-cookie-v1'
-  | 'postgres-v1';
+  | 'postgres-v1'
+  | 'ssh-v1'
+  | 'outlook-mail-v1';
 
 export interface ConnectorProfileField {
   name: string;
@@ -146,6 +148,30 @@ const PROFILE_DEFINITIONS: readonly ConnectorProfileSummary[] = [
     supportsResourceActivityAudit: true,
     fields: [],
   },
+  {
+    code: 'ssh-v1',
+    label: 'SSH broker',
+    description:
+      'Управляемая SSH-сессия с web-terminal; реквизиты остаются на backend.',
+    connectorType: 'ssh_broker',
+    supportedConnectorTypes: ['ssh_broker'],
+    configurable: false,
+    supportsCredentialRotation: false,
+    supportsResourceActivityAudit: true,
+    fields: [],
+  },
+  {
+    code: 'outlook-mail-v1',
+    label: 'Outlook Mail broker',
+    description:
+      'Управляемый почтовый клиент Microsoft Graph; OAuth-токены остаются на backend.',
+    connectorType: 'mail_broker',
+    supportedConnectorTypes: ['mail_broker'],
+    configurable: false,
+    supportsCredentialRotation: false,
+    supportsResourceActivityAudit: true,
+    fields: [],
+  },
 ] as const;
 
 const DEFAULT_PROFILES: Record<ConnectorType, ConnectorProfileCode> = {
@@ -154,6 +180,8 @@ const DEFAULT_PROFILES: Record<ConnectorType, ConnectorProfileCode> = {
   grafana_basic_proxy: 'grafana-v1',
   form_cookie_proxy: 'generic-json-cookie-v1',
   postgres_broker: 'postgres-v1',
+  ssh_broker: 'ssh-v1',
+  mail_broker: 'outlook-mail-v1',
 };
 
 @Injectable()

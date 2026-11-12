@@ -1,0 +1,6 @@
+$kind: collection
+description: Безопасные GET-запросы для проверки mTLS-сертификата admin1-testing. Коллекция не содержит PFX, пароля или закрытого ключа. Перед запуском выберите окружение `Diplom - admin1 testing` и добавьте admin1-testing.pfx для хоста diplom.demo.test, порта 3000 в Settings -> Certificates.
+scripts:
+  - type: http:beforeRequest
+    code: if (!pm.environment.get('baseUrl')) { throw new Error('Выберите окружение Diplom - admin1 testing'); }
+    language: text/javascript

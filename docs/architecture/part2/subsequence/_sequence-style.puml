@@ -1,0 +1,18 @@
+skinparam style strictuml
+skinparam shadowing false
+skinparam roundcorner 0
+skinparam monochrome true
+skinparam defaultFontName Arial
+skinparam defaultFontSize 12
+skinparam ArrowColor Black
+skinparam sequenceArrowThickness 1
+skinparam sequenceMessageAlign center
+skinparam ParticipantPadding 22
+skinparam BoxPadding 12
+skinparam maxMessageSize 90
+skinparam NoteBackgroundColor White
+skinparam NoteBorderColor Black
+skinparam SequenceGroupBorderColor Black
+skinparam SequenceGroupHeaderFontStyle bold
+hide footbox
+

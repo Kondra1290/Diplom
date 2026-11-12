@@ -62,7 +62,7 @@ export class ResourceController {
             decisionInputs.map((input) => this.opaService.isAllowed(input)),
           );
 
-    return resources.flatMap((resource, index) => {
+    const availableResources = resources.flatMap((resource, index) => {
       const availableNow = decisions[index];
 
       if (!availableNow && !userPolicies.has(resource.code)) {
@@ -70,6 +70,20 @@ export class ResourceController {
       }
 
       return [{ ...resource, availableNow }];
+    });
+    const operationalHealth = await this.resourceService.listOperationalHealth(
+      availableResources.map((resource) => resource.code),
+    );
+
+    return availableResources.map((resource) => {
+      const health = operationalHealth.get(resource.code);
+      return {
+        ...resource,
+        operationalStatus: health?.status ?? 'UNKNOWN',
+        operationalMessage:
+          health?.message ?? 'Техническая проверка ещё не выполнялась',
+        operationalCheckedAt: health?.checkedAt ?? null,
+      };
     });
   }
 }

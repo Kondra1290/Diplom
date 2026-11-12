@@ -1,7 +1,7 @@
 ﻿param(
   [ValidateRange(1024, 65535)]
-  [int]$Port = 3443,
-  [string]$PublicUrl = 'https://localhost:3443'
+  [int]$Port = 3543,
+  [string]$PublicUrl = 'https://localhost:3543'
 )
 
 $ErrorActionPreference = 'Stop'

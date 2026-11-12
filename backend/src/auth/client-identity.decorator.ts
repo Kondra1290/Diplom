@@ -5,7 +5,12 @@ export interface AuthenticatedRequest extends Request {
   clientIdentity?: string;
   clientCertificateSerialNumber?: string;
   clientCertificateKind?:
-    'SOFTWARE_DEMO' | 'REGISTERED_HARDWARE_TOKEN' | 'CONFIGURED_ADMIN_TOKEN';
+    | 'SOFTWARE_DEMO'
+    | 'TESTING_EXPORTABLE'
+    | 'REGISTERED_HARDWARE_TOKEN'
+    | 'CONFIGURED_ADMIN_TOKEN';
+  trustedDeviceId?: string;
+  trustedDeviceName?: string;
 }
 
 export const ClientIdentity = createParamDecorator(

@@ -15,6 +15,8 @@ describe('TrustedDeviceApproverController', () => {
     const controller = new TrustedDeviceApproverController(
       service as never,
       ldapService as never,
+      {} as never,
+      {} as never,
     );
 
     await expect(controller.list('approver1')).resolves.toEqual([
@@ -35,6 +37,8 @@ describe('TrustedDeviceApproverController', () => {
     const controller = new TrustedDeviceApproverController(
       service as never,
       ldapService as never,
+      {} as never,
+      {} as never,
     );
 
     await expect(controller.list('admin1')).rejects.toBeInstanceOf(

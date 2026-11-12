@@ -1,0 +1,22 @@
+skinparam shadowing false
+skinparam roundcorner 0
+skinparam monochrome true
+skinparam defaultFontName Arial
+skinparam defaultFontSize 12
+skinparam componentStyle uml2
+skinparam linetype ortho
+skinparam ArrowColor Black
+skinparam ArrowThickness 1
+skinparam packageStyle rectangle
+skinparam packageBorderColor Black
+skinparam packageBackgroundColor White
+skinparam componentBorderColor Black
+skinparam componentBackgroundColor White
+skinparam interfaceBorderColor Black
+skinparam interfaceBackgroundColor White
+skinparam noteBorderColor Black
+skinparam noteBackgroundColor White
+skinparam nodesep 28
+skinparam ranksep 42
+skinparam wrapWidth 180
+

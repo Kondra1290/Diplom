@@ -1,4 +1,6 @@
 import type { ResourcePolicyChangeSummary } from "./app-model";
+import { ScrollableTable, TablePagination } from "./TablePagination";
+import { usePaginatedRows } from "./useTablePagination";
 
 interface ResourcePolicyChangesPanelProps {
   isApproverConsole: boolean;
@@ -24,11 +26,12 @@ export function ResourcePolicyChangesPanel({
   decidePolicyChange,
   cancelPolicyChange,
 }: ResourcePolicyChangesPanelProps) {
+  const policyChangePages = usePaginatedRows(resourcePolicyChanges);
+
   return (
     <section className="admin-panel" id="resource-policy-changes">
       <div className="audit-heading">
         <div>
-          <p className="eyebrow">Разделение полномочий</p>
           <h2>Изменения политики согласования</h2>
         </div>
         <button
@@ -50,7 +53,11 @@ export function ResourcePolicyChangesPanel({
           Обновить
         </button>
       </div>
-      <div className="audit-table-wrapper">
+      <ScrollableTable
+        className="audit-table-wrapper"
+        ariaLabel="Изменения политики согласования"
+        resetKey={`${policyChangePages.currentPage}:${resourcePolicyChanges.length}`}
+      >
         <table>
           <thead>
             <tr>
@@ -63,7 +70,7 @@ export function ResourcePolicyChangesPanel({
             </tr>
           </thead>
           <tbody>
-            {resourcePolicyChanges.map((change) => (
+            {policyChangePages.pageRows.map((change) => (
               <tr key={change.id}>
                 <td>
                   <code>{change.resourceCode}</code>
@@ -124,7 +131,13 @@ export function ResourcePolicyChangesPanel({
             )}
           </tbody>
         </table>
-      </div>
+      </ScrollableTable>
+      <TablePagination
+        ariaLabel="Страницы изменений политики согласования"
+        currentPage={policyChangePages.currentPage}
+        pageCount={policyChangePages.pageCount}
+        onPageChange={policyChangePages.setPage}
+      />
     </section>
   );
 }

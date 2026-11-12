@@ -52,7 +52,6 @@ export function EditLdapUserModal({
       >
         <div className="access-details-heading">
           <div>
-            <p className="eyebrow">Изменение прав доступа</p>
             <h2 id="user-access-title">Пользователь {editingUsername}</h2>
           </div>
           <button

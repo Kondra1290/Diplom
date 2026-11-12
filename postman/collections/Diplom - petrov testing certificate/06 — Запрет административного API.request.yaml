@@ -1,0 +1,11 @@
+$kind: http-request
+description: "Негативная проверка: ожидается 403 Forbidden."
+url: "{{baseUrl}}/admin/users"
+method: GET
+headers:
+  Accept: application/json
+scripts:
+  - type: afterResponse
+    code: pm.test('Административный API запрещён', () => { pm.response.to.have.status(403); pm.expect(pm.response.json().error).to.eql('Forbidden'); });
+    language: text/javascript
+order: 6000

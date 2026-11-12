@@ -1,0 +1,22 @@
+$kind: http-request
+name: "[MUTATION] Создать заявку изменения политики"
+url: "{{baseUrl}}/admin/resource-policy-changes/{{resourceCode}}"
+method: POST
+headers:
+  Content-Type: application/json
+  Accept: application/json
+body:
+  type: text
+  content: |-
+    {
+      "approvalRequired": {{requestedApprovalRequired}},
+      "justification": "Postman testing request {{testRunId}}"
+    }
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Заявка создана', () => pm.expect(pm.response.code).to.be.oneOf([200, 201]));
+      const body = pm.response.json(); if (body.id) pm.environment.set('resourcePolicyChangeId', body.id);
+      pm.test('ID заявки сохранён', () => pm.expect(pm.environment.get('resourcePolicyChangeId')).to.match(/^[0-9a-f-]{36}$/i));
+    language: text/javascript
+order: 3000

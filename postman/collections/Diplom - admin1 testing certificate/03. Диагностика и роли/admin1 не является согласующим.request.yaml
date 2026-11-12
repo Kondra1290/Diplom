@@ -1,0 +1,11 @@
+$kind: http-request
+description: Негативная проверка разделения ролей. Ожидается 403.
+url: "{{baseUrl}}/approver/access-approvals"
+method: GET
+headers:
+  Accept: application/json
+scripts:
+  - type: afterResponse
+    code: pm.test('Доступ согласующего запрещён', () => pm.response.to.have.status(403));
+    language: text/javascript
+order: 2000

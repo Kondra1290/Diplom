@@ -1,0 +1,15 @@
+$kind: http-request
+description: Проверяет, что серверный процесс запущен и обрабатывает запросы.
+url: "{{baseUrl}}/health/live"
+method: GET
+headers:
+  Accept: application/json
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test("Процесс приложения работает", function () {
+          pm.response.to.have.status(200);
+          pm.expect(pm.response.json().status).to.eql("ok");
+      });
+    language: text/javascript
+order: 2000

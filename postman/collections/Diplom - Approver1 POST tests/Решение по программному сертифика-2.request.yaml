@@ -1,0 +1,20 @@
+$kind: http-request
+name: Решение по программному сертификату_негативный тест
+url: "{{baseUrl}}/approver/software-certificate-enrollments/{{softwareCertifica\
+  teEnrollmentId}}/{{decision}}"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: text
+  content: ""
+scripts:
+  - type: beforeRequest
+    code: if (!pm.environment.get('softwareCertificateEnrollmentId'))
+      pm.execution.skipRequest();
+    language: text/javascript
+  - type: afterResponse
+    code: pm.test('Обычный пользователь не может согласовать заявку', () =>
+      pm.expect(pm.response.code).to.be.oneOf([403, 404]));
+    language: text/javascript
+order: 9000

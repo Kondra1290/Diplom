@@ -7,8 +7,13 @@ import { AuthModule } from '../auth/auth.module';
 import { IntegrationsModule } from '../integrations/integrations.module';
 import { LdapModule } from '../ldap/ldap.module';
 import { ResourceModule } from '../resources/resource.module';
-import { CertificateAdministrationController } from './certificate-administration.controller';
+import {
+  CertificateActionApproverController,
+  CertificateAdministrationController,
+} from './certificate-administration.controller';
 import { DemoCertificateAdministrationService } from './certificate-administration.service';
+import { ClientCertificateActionRequest } from './client-certificate-action-request.entity';
+import { ClientCertificateActionRequestService } from './client-certificate-action-request.service';
 import { ResourceAdministrationController } from './resource-administration.controller';
 import { ResourceAdministrationService } from './resource-administration.service';
 import { UserAdministrationController } from './user-administration.controller';
@@ -44,7 +49,17 @@ import { TrustedDeviceService } from './trusted-device.service';
 import { SoftwareCertificateEnrollment } from './software-certificate-enrollment.entity';
 import { SoftwareCertificateEnrollmentService } from './software-certificate-enrollment.service';
 import { SoftwareCertificateEnrollmentScriptService } from './software-certificate-enrollment-script.service';
-import { SoftwareCertificateEnrollmentController } from './software-certificate-enrollment.controller';
+import {
+  SoftwareCertificateEnrollmentApproverController,
+  SoftwareCertificateEnrollmentController,
+} from './software-certificate-enrollment.controller';
+import { TrustedDeviceEnrollment } from './trusted-device-enrollment.entity';
+import { TrustedDeviceEnrollmentService } from './trusted-device-enrollment.service';
+import { TrustedDeviceDeletionRequest } from './trusted-device-deletion-request.entity';
+import { TrustedDeviceDeletionRequestService } from './trusted-device-deletion-request.service';
+import { TrustedDeviceEnrollmentRequest } from './trusted-device-enrollment-request.entity';
+import { TrustedDeviceEnrollmentRequestService } from './trusted-device-enrollment-request.service';
+import { TrustedDeviceEnrollmentPackageService } from './trusted-device-enrollment-package.service';
 
 @Module({
   imports: [
@@ -53,10 +68,14 @@ import { SoftwareCertificateEnrollmentController } from './software-certificate-
       ResourcePolicyChange,
       HardwareToken,
       HardwareTokenActionRequest,
+      ClientCertificateActionRequest,
       TokenEnrollmentRequest,
       TokenSetupChallenge,
       TrustedDevice,
       SoftwareCertificateEnrollment,
+      TrustedDeviceEnrollment,
+      TrustedDeviceDeletionRequest,
+      TrustedDeviceEnrollmentRequest,
     ]),
     AuthModule,
     LdapModule,
@@ -67,6 +86,7 @@ import { SoftwareCertificateEnrollmentController } from './software-certificate-
   ],
   controllers: [
     CertificateAdministrationController,
+    CertificateActionApproverController,
     ResourceAdministrationController,
     UserAdministrationController,
     ResourcePolicyChangeAdminController,
@@ -76,9 +96,11 @@ import { SoftwareCertificateEnrollmentController } from './software-certificate-
     TrustedDeviceController,
     TrustedDeviceApproverController,
     SoftwareCertificateEnrollmentController,
+    SoftwareCertificateEnrollmentApproverController,
   ],
   providers: [
     DemoCertificateAdministrationService,
+    ClientCertificateActionRequestService,
     ResourceAdministrationService,
     UserAdministrationService,
     CredentialRotationService,
@@ -92,6 +114,10 @@ import { SoftwareCertificateEnrollmentController } from './software-certificate-
     TrustedDeviceService,
     SoftwareCertificateEnrollmentService,
     SoftwareCertificateEnrollmentScriptService,
+    TrustedDeviceEnrollmentService,
+    TrustedDeviceDeletionRequestService,
+    TrustedDeviceEnrollmentRequestService,
+    TrustedDeviceEnrollmentPackageService,
   ],
   exports: [TokenEnrollmentService, EnrollmentAgentLifecycleService],
 })

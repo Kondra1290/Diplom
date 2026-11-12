@@ -13,7 +13,6 @@ import { GrafanaConnectorService } from './grafana-connector.service';
 import { PostgresResourceConnectorService } from './postgres-resource-connector.service';
 import { WebResourceConnectorService } from './web-resource-connector.service';
 import { AccessApprovalService } from './access-approval.service';
-import { PostgresJitAccountService } from './postgres-jit-account.service';
 import { VaultRotationService } from '../integrations/vault-rotation.service';
 import { DataSource } from 'typeorm';
 import { FormCookieConnectorService } from './form-cookie-connector.service';
@@ -111,9 +110,6 @@ describe('AccessService', () => {
     create: jest.fn(),
     consume: jest.fn(),
   };
-  const postgresJitAccountService = {
-    create: jest.fn(),
-  };
   const vaultRotationService = {
     writeCredential: jest.fn(),
     deleteCredential: jest.fn(),
@@ -191,10 +187,6 @@ describe('AccessService', () => {
         {
           provide: AccessApprovalService,
           useValue: accessApprovalService,
-        },
-        {
-          provide: PostgresJitAccountService,
-          useValue: postgresJitAccountService,
         },
         {
           provide: VaultRotationService,
@@ -822,7 +814,16 @@ describe('AccessService', () => {
         resource: 'test-app',
         action: 'open_session',
       }),
-    ).rejects.toThrow('authentication failed');
+    ).rejects.toMatchObject({
+      status: 502,
+      response: {
+        code: 'RESOURCE_AUTH_FAILED',
+        scope: 'RESOURCE',
+        retryable: false,
+        resource: 'test-app',
+        message: 'Ресурс доступен, но отклонил служебную аутентификацию',
+      },
+    });
 
     expect(accessSessionService.create).not.toHaveBeenCalled();
     expect(accessRequestService.setStatus).toHaveBeenCalledWith(

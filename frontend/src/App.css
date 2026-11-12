@@ -110,6 +110,16 @@
   max-width: 700px;
 }
 
+.login-session-notice {
+  margin: 20px 0;
+  padding: 12px 14px;
+  border: 1px solid #ead59b;
+  border-radius: 12px;
+  background: #fff8e5;
+  color: #71551a;
+  font-weight: 700;
+}
+
 .header {
   display: flex;
   align-items: center;
@@ -167,36 +177,35 @@
 
 .admin-navigation {
   display: block;
-  margin-bottom: 22px;
-  padding: 22px 24px;
-  border: 1px solid #b7e4cb;
-  border-radius: 16px;
-  background: #f1fff7;
-  box-shadow: 0 12px 36px rgb(18 27 45 / 5%);
-}
-
-.admin-navigation h2 {
-  margin: 6px 0 8px;
-  font-size: 22px;
-  letter-spacing: -0.025em;
+  margin: 0;
+  padding: 0;
 }
 
 .admin-navigation nav {
   position: fixed;
   z-index: 20;
-  top: 24px;
+  top: 124px;
   left: 24px;
   display: grid;
   grid-template-columns: 1fr;
   gap: 9px;
   width: 220px;
-  max-height: calc(100vh - 48px);
+  max-height: calc(100vh - 148px);
   padding: 14px;
   overflow-y: auto;
   border: 1px solid #b7e4cb;
   border-radius: 16px;
   background: #f1fff7;
   box-shadow: 0 12px 36px rgb(18 27 45 / 12%);
+  transition:
+    opacity 140ms ease,
+    visibility 140ms ease;
+}
+
+.admin-navigation nav.is-viewport-hidden {
+  visibility: hidden;
+  pointer-events: none;
+  opacity: 0;
 }
 
 .admin-navigation a {
@@ -218,13 +227,20 @@
   background: #e6faef;
 }
 
+.admin-navigation a[aria-current="page"] {
+  border-color: #17633a;
+  color: #fff;
+  background: #17633a;
+  box-shadow: 0 6px 18px rgb(23 99 58 / 20%);
+}
+
 .admin-shell {
   width: min(1480px, calc(100% - 294px));
   margin-right: 24px;
   margin-left: 270px;
 }
 
-.approver-shell {
+.admin-shell.console-navigation-collapsed {
   width: min(1480px, calc(100% - 48px));
   margin-right: auto;
   margin-left: auto;
@@ -235,15 +251,64 @@
   scroll-margin-top: 18px;
 }
 
+.diagnostics-panel h3 {
+  margin: 26px 0 12px;
+}
+
+.diagnostics-summary {
+  margin: 0 0 18px;
+}
+
+.diagnostic-status {
+  display: inline-block;
+  padding: 5px 9px;
+  border-radius: 999px;
+  font: 700 11px/1.1 var(--mono);
+  white-space: nowrap;
+}
+
+.diagnostic-status-ok {
+  color: #17633a;
+  background: #e5f8ed;
+}
+
+.diagnostic-status-unknown {
+  color: #5a6473;
+  background: #edf0f4;
+}
+
+.diagnostic-status-failed {
+  color: #8b2c24;
+  background: #ffebe8;
+}
+
+.diagnostics-table-wrap td > small,
+.diagnostics-table-wrap td > code {
+  display: block;
+  margin-top: 5px;
+}
+
+.diagnostics-table-wrap code {
+  max-width: 310px;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
 .content-grid {
   display: grid;
+  grid-template-areas:
+    "request result"
+    "status status";
   grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+  align-items: start;
   gap: 20px;
 }
 
 .content-grid.result-hidden {
-  grid-template-columns: minmax(0, 560px);
-  justify-content: center;
+  grid-template-areas:
+    "request"
+    "status";
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .panel {
@@ -338,8 +403,10 @@ button:disabled {
 }
 
 .result-panel {
+  grid-area: result;
   display: flex;
   flex-direction: column;
+  min-height: 342px;
 }
 
 .empty-state {
@@ -409,6 +476,52 @@ button:disabled {
   background: #fff9e8;
   font-size: 13px;
   line-height: 1.45;
+}
+
+.user-access-primary-column {
+  display: contents;
+}
+
+.user-access-primary-column > .panel {
+  width: 100%;
+  min-width: 0;
+}
+
+.user-access-primary-column > .panel:first-child {
+  grid-area: request;
+  min-height: 342px;
+}
+
+.content-grid.result-hidden .user-access-primary-column > .panel:first-child {
+  width: min(560px, 100%);
+  justify-self: center;
+}
+
+.user-resource-status-panel {
+  grid-area: status;
+  min-height: 446px;
+}
+
+.user-resource-status-heading {
+  margin-top: 0;
+}
+
+.user-resource-status-heading h3 {
+  margin: 0 0 6px;
+}
+
+.user-resource-status-heading p {
+  margin: 0 0 14px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.user-resource-status-table {
+  width: 100%;
+  max-width: 100%;
+  min-height: 320px;
+  margin-top: 0;
 }
 
 .success-message {
@@ -484,6 +597,10 @@ footer {
   align-items: end;
   gap: 14px;
   margin-bottom: 22px;
+}
+
+.admin-form .full-width-field {
+  grid-column: 1 / -2;
 }
 
 .resource-form {
@@ -1542,7 +1659,9 @@ footer {
 
 .admin-shell:not(.approver-shell) td > code,
 .admin-shell:not(.approver-shell) td > small,
-.admin-shell:not(.approver-shell) td > span:not(.approval-status):not(.result-tag):not(.registry-entry-kind) {
+.admin-shell:not(.approver-shell)
+  td
+  > span:not(.approval-status):not(.result-tag):not(.registry-entry-kind) {
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1729,36 +1848,23 @@ th {
   }
 
   .content-grid {
+    grid-template-areas:
+      "request"
+      "result"
+      "status";
     grid-template-columns: 1fr;
   }
 
   .admin-shell {
-    width: calc(100% - 156px);
-    margin-right: 12px;
-    margin-left: 144px;
+    width: calc(100% - 294px);
+    margin-right: 24px;
+    margin-left: 270px;
   }
 
-  .approver-shell {
+  .admin-shell.console-navigation-collapsed {
     width: calc(100% - 24px);
     margin-right: auto;
     margin-left: auto;
-  }
-
-  .admin-navigation nav {
-    top: 12px;
-    left: 12px;
-    grid-template-columns: 1fr;
-    width: 112px;
-    max-height: calc(100vh - 24px);
-    padding: 8px;
-    gap: 7px;
-    border-radius: 12px;
-  }
-
-  .admin-navigation a {
-    padding: 9px 7px;
-    font-size: 10px;
-    line-height: 1.25;
   }
 
   .panel {
@@ -1766,8 +1872,14 @@ th {
     padding: 22px;
   }
 
+  .user-access-primary-column > .panel:first-child,
   .result-panel {
-    min-height: 370px;
+    min-height: auto;
+  }
+
+  .user-resource-status-panel,
+  .user-resource-status-table {
+    min-height: 0;
   }
 
   .audit-panel {

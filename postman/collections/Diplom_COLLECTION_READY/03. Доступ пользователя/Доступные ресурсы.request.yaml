@@ -1,0 +1,15 @@
+$kind: http-request
+description: Получает ресурсы, видимые текущему пользователю после проверки политик доступа.
+url: "{{baseUrl}}/resources"
+method: GET
+headers:
+  Accept: application/json
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test("Список ресурсов получен", function () {
+          pm.response.to.have.status(200);
+          pm.expect(pm.response.json()).to.be.an("array");
+      });
+    language: text/javascript
+order: 1000

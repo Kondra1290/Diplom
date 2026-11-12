@@ -64,7 +64,6 @@ export function CreateLdapUserModal({
       >
         <div className="access-details-heading">
           <div>
-            <p className="eyebrow">Пользователи</p>
             <h2 id="user-create-title">Добавить пользователя</h2>
           </div>
           <button

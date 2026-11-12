@@ -1,0 +1,10 @@
+$kind: http-request
+url: "{{baseUrl}}/operations/diagnostics/refresh"
+method: POST
+headers:
+  Accept: application/json
+scripts:
+  - type: afterResponse
+    code: pm.test('Диагностика обновлена', () => { pm.expect(pm.response.code).to.be.oneOf([200, 201]); pm.expect(pm.response.json().status).to.eql('HEALTHY'); });
+    language: text/javascript
+order: 1000

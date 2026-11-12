@@ -10,7 +10,7 @@ import {
 
 import { HardwareToken } from '../auth/hardware-token.entity';
 
-export type HardwareTokenAction = 'SUSPEND' | 'REVOKE';
+export type HardwareTokenAction = 'SUSPEND' | 'RESTORE' | 'REVOKE';
 export type HardwareTokenActionRequestStatus =
   'PENDING' | 'APPROVED' | 'REJECTED' | 'CANCELLED';
 

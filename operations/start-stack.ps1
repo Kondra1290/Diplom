@@ -116,6 +116,13 @@ if ($databaseIsLocal) {
 Wait-TcpPort -HostName $databaseSettings.Host -Port $databaseSettings.Port -ServiceName 'PostgreSQL PAM'
 Wait-TcpPort -HostName $resourceDatabaseSettings.Host -Port $resourceDatabaseSettings.Port -ServiceName 'PostgreSQL protected resource'
 
+$schemaScript = Join-Path $script:ProjectRoot 'database\apply-schema.ps1'
+Write-Output 'Checking and applying PostgreSQL schema migrations before backend startup.'
+& $schemaScript -EnvironmentPath (Join-Path $backendRoot '.env')
+if ($LASTEXITCODE -ne 0) {
+  throw "Database schema migration failed with exit code $LASTEXITCODE."
+}
+
 $ldapSettings = Get-LdapRuntimeSettings
 
 if (-not (Test-LdapsEndpoint -Uri $ldapSettings.Url -CaPath $ldapSettings.CaPath -ServerName $ldapSettings.ServerName)) {
@@ -201,6 +208,15 @@ if ($LASTEXITCODE -ne 0) {
   throw "Vault audit configuration failed with exit code $LASTEXITCODE."
 }
 
+# Keep constrained PKI roles and the backend signing policy synchronized with
+# the application version. This operation is idempotent and prevents a newly
+# added certificate workflow from depending on a separate manual Vault step.
+& (Get-Command node.exe).Source (Join-Path $script:ProjectRoot 'vault\configure-client-pki.mjs')
+
+if ($LASTEXITCODE -ne 0) {
+  throw "Vault client PKI configuration failed with exit code $LASTEXITCODE."
+}
+
 $commandProcessor = $env:ComSpec
 
 if (-not (Test-TcpPort -HostName 'localhost' -Port 3000)) {
@@ -238,6 +254,19 @@ if (-not (Test-TcpPort -HostName 'localhost' -Port 3000)) {
     Wait-TcpPort -HostName 'localhost' -Port 3000 -ServiceName 'Backend' -TimeoutSeconds 45
 
     $backendSettings = Import-EnvironmentSettings -Path (Join-Path $backendRoot '.env')
+    $browserPortalPort = 3001
+    $configuredBrowserPortalPort = 0
+    if (
+      [int]::TryParse(
+        $backendSettings['TRUSTED_BROWSER_PORTAL_PORT'],
+        [ref]$configuredBrowserPortalPort
+      ) -and $configuredBrowserPortalPort -gt 0
+    ) { $browserPortalPort = $configuredBrowserPortalPort }
+    Wait-TcpPort `
+      -HostName 'localhost' `
+      -Port $browserPortalPort `
+      -ServiceName 'Портал приложения без браузерного mTLS' `
+      -TimeoutSeconds 45
     $agentPort = 0
     $configuredAgentPort = $backendSettings.ENROLLMENT_AGENT_PORT
     if (
@@ -280,6 +309,40 @@ if (-not $SkipFrontend -and -not (Test-TcpPort -HostName 'localhost' -Port 5173)
     -WorkingDirectory $(if ($Production) { $script:ProjectRoot } else { $frontendRoot }) `
     -ExpectedProcessName 'cmd'
   Wait-TcpPort -HostName 'localhost' -Port 5173 -ServiceName 'Frontend' -TimeoutSeconds 45
+}
+
+$backendSettings = Import-EnvironmentSettings -Path (Join-Path $backendRoot '.env')
+$deviceMtlsPort = 3545
+$configuredDeviceMtlsPort = 0
+if (
+  [int]::TryParse(
+    $backendSettings['DEVICE_MTLS_PORT'],
+    [ref]$configuredDeviceMtlsPort
+  ) -and $configuredDeviceMtlsPort -gt 0
+) { $deviceMtlsPort = $configuredDeviceMtlsPort }
+
+$trustedWorkstationAgentPort = 3546
+if (-not (Test-TcpPort -HostName '127.0.0.1' -Port $trustedWorkstationAgentPort)) {
+  Start-TrackedProcess `
+    -ServiceName 'trusted-workstation-agent' `
+    -FilePath (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') `
+    -ArgumentList @(
+      '-NoProfile',
+      '-ExecutionPolicy', 'Bypass',
+      '-File', (Join-Path $PSScriptRoot 'trusted-workstation-agent.ps1'),
+      '-DeviceMtlsUrl', "https://localhost:$deviceMtlsPort/device-auth/start",
+      '-Port', [string]$trustedWorkstationAgentPort
+    ) `
+    -WorkingDirectory $script:ProjectRoot `
+    -ExpectedProcessName 'powershell'
+  Wait-TcpPort `
+    -HostName '127.0.0.1' `
+    -Port $trustedWorkstationAgentPort `
+    -ServiceName 'Локальный агент доверенного рабочего места' `
+    -TimeoutSeconds 15
+  if (-not (Test-HttpEndpoint -Uri "http://127.0.0.1:$trustedWorkstationAgentPort/health")) {
+    throw 'Локальный агент доверенного рабочего места открыл порт, но не прошёл проверку готовности.'
+  }
 }
 
 Write-StackState `

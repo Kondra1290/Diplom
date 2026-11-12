@@ -1,0 +1,10 @@
+$kind: http-request
+url: "{{baseUrl}}/admin/access-sessions"
+method: GET
+headers:
+  Accept: application/json
+scripts:
+  - type: afterResponse
+    code: pm.test('Список сессий доступен', () => { pm.response.to.have.status(200); pm.expect(pm.response.json()).to.be.an('array'); });
+    language: text/javascript
+order: 6000

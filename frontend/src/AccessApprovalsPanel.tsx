@@ -46,7 +46,6 @@ export function AccessApprovalsPanel({
   changeResourceApproval,
   decideApproval,
 }: AccessApprovalsPanelProps) {
-  const activeResources = adminResources.filter((item) => item.active);
   const pendingPolicyResources = new Set(
     resourcePolicyChanges
       .filter((change) => change.status === "PENDING")
@@ -57,13 +56,7 @@ export function AccessApprovalsPanel({
     <section className="admin-panel" id="access-approvals">
       <div className="audit-heading">
         <div>
-          <p className="eyebrow">Контроль доступа</p>
           <h2>Заявки на согласование</h2>
-          <p className="section-explanation">
-            Заявку создаёт сотрудник при запросе ресурса с обязательным
-            согласованием. После одобрения сотрудник должен активировать
-            разрешение до указанного срока. Статусы обновляются автоматически.
-          </p>
         </div>
         <div className="approval-toolbar">
           <label>
@@ -94,13 +87,9 @@ export function AccessApprovalsPanel({
         <div className="approval-resource-settings">
           <div>
             <strong>Ресурсы с обязательным согласованием</strong>
-            <p>
-              Нажмите на ресурс, чтобы включить или выключить создание заявок
-              для него. Для защищённой политики будет создана отдельная заявка.
-            </p>
           </div>
           <div className="approval-resource-list">
-            {activeResources.map((item) => {
+            {adminResources.map((item) => {
               const hasPendingPolicyChange = pendingPolicyResources.has(
                 item.code,
               );
@@ -118,13 +107,12 @@ export function AccessApprovalsPanel({
                   onClick={() => void changeResourceApproval(item)}
                 >
                   {item.name}: {item.approvalRequired ? "включено" : "выключено"}
+                  {!item.active ? " · ресурс неактивен" : ""}
                   {hasPendingPolicyChange ? " · ожидает согласования" : ""}
                 </button>
               );
             })}
-            {activeResources.length === 0 && (
-              <span>Активных ресурсов нет.</span>
-            )}
+            {adminResources.length === 0 && <span>Ресурсов нет.</span>}
           </div>
         </div>
       )}

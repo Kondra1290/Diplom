@@ -1,0 +1,67 @@
+@startuml
+!include _sequence-style.puml
+title Формирование аудита, контрольной точки и оповещения
+autonumber
+
+participant "Прикладной модуль" as Module
+control "AuditService" as Audit
+database "PostgreSQL\nжурнал и справочники" as DB
+control "SecurityAlertService" as Alerts
+queue "Исходящая очередь" as Outbox
+control "AuditCheckpointService" as Checkpoint
+collections "Vault Transit" as Transit
+participant "Независимый приёмник\nконтрольных точек" as Receiver
+participant "Получатель оповещений" as AlertReceiver
+
+Module -> Audit : record(event, correlationId, sessionId)
+Audit -> DB : Начать транзакцию и загрузить справочные коды
+DB --> Audit : Тип, результат, важность и действие
+Audit -> DB : Получить предыдущую вершину цепочки
+DB --> Audit : previousHash
+Audit -> Audit : Канонизировать поля и вычислить hash
+Audit -> DB : Вставить новую запись audit_logs
+
+alt Событие требует оповещения
+  Audit -> DB : Создать security_alert OPEN
+  Audit -> Outbox : Создать задание PENDING
+end
+Audit -> DB : Зафиксировать транзакцию
+Audit --> Module : Запись подтверждена
+
+loop Периодическая доставка оповещений
+  Alerts -> Outbox : Получить старейшие PENDING
+  Outbox --> Alerts : Задание и безопасная сводка
+  Alerts -> AlertReceiver : POST HTTPS без секретных данных
+  alt Доставка успешна
+    AlertReceiver --> Alerts : 2xx
+    Alerts -> Outbox : Сохранить DELIVERED и deliveredAt
+  else Временная ошибка и попытки не исчерпаны
+    AlertReceiver --> Alerts : Ошибка
+    Alerts -> Outbox : Увеличить attempts и назначить задержку
+  else Пятая попытка неуспешна
+    Alerts -> Outbox : Сохранить FAILED
+  end
+end
+
+loop Периодическая контрольная точка
+  Checkpoint -> DB : Получить вершину цепочки аудита
+  DB --> Checkpoint : Идентификатор, hash и время
+  Checkpoint -> Transit : Подписать каноническую контрольную точку
+  Transit --> Checkpoint : Подпись и версия ключа
+  Checkpoint -> Receiver : POST HTTPS с взаимной проверкой TLS
+  alt Приёмник подтвердил сохранение
+    Receiver --> Checkpoint : 2xx
+    Checkpoint -> Checkpoint : Обновить состояние последней доставки
+  else Приёмник недоступен
+    Receiver --> Checkpoint : Ошибка соединения
+    Checkpoint -> Checkpoint : Сохранить безопасное состояние ошибки
+  end
+end
+
+note over Audit,DB
+  Триггеры PostgreSQL запрещают UPDATE, DELETE и TRUNCATE
+  таблицы журнала. Обязательная ошибка аудита блокирует
+  критическую прикладную операцию.
+end note
+@enduml
+

@@ -1,6 +1,8 @@
 import { NextFunction, Request, Response } from 'express';
 import { TLSSocket } from 'node:tls';
 
+import { extractClientCertificateIdentity } from './certificate-identity';
+
 const ADMINISTRATOR_PATHS = [
   '/admin',
   '/audit',
@@ -34,8 +36,7 @@ export function administratorConnectionIsolationMiddleware(
   let identity: string | undefined;
 
   if (socket instanceof TLSSocket && socket.authorized) {
-    const commonName = socket.getPeerCertificate().subject?.CN;
-    identity = (Array.isArray(commonName) ? commonName[0] : commonName)?.trim();
+    identity = extractClientCertificateIdentity(socket.getPeerCertificate());
   }
 
   if (requiresAdministratorConnectionIsolation(request.path, identity)) {

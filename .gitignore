@@ -4,6 +4,7 @@
 !**/.env.example
 backups/
 .backups/
+/lan-demo-client-kit/
 
 # Local work products
 tmp/
@@ -52,3 +53,11 @@ vault/vault.exe
 .idea/
 .DS_Store
 Thumbs.db
+
+# Playwright
+node_modules/
+/test-results/
+/playwright-report/
+/blob-report/
+/playwright/.cache/
+/playwright/.auth/

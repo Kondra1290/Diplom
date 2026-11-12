@@ -1,0 +1,15 @@
+$kind: http-request
+name: Текущий пользователь по сертификату
+description: Проверяет mTLS, сопоставление CN сертификата с LDAP-пользователем и административную группу.
+url: "{{baseUrl}}/ldap/me"
+method: GET
+headers:
+  Accept: application/json
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Сертификат принят', () => pm.response.to.have.status(200));
+      pm.test('Определён пользователь admin1', () => { const body = pm.response.json(); pm.expect(body.username).to.eql(pm.environment.get('expectedUsername')); });
+      pm.test('Подтверждены права системного администратора', () => { const body = pm.response.json(); pm.expect(body.canManageSystem).to.eql(true); pm.expect(body.groups).to.include('admins'); });
+    language: text/javascript
+order: 1000

@@ -1,15 +1,13 @@
-import { useCallback, useEffect, useState } from "react";
-import type { FormEventHandler } from "react";
+import { useCallback, useState } from "react";
+import type { ReactNode } from "react";
 
 import { TokenEnrollmentPanels } from "./TokenEnrollmentPanels";
-import { TestTokenRebindPanel } from "./TestTokenRebindPanel";
-import { requestJson } from "./api";
+import { csrfFetch, requestJson } from "./api";
 import { ScrollableTable, TablePagination } from "./TablePagination";
 import { usePaginatedRows } from "./useTablePagination";
 import { useVisibilityPolling } from "./useVisibilityPolling";
 import type {
   ClientAuthenticationAdministrationMode,
-  DemoCertificateRevocationSummary,
   LdapUserAdministrationSummary,
 } from "./app-model";
 
@@ -17,22 +15,13 @@ interface ClientAuthenticationPanelProps {
   apiUrl: string;
   currentUsername: string;
   users: LdapUserAdministrationSummary[];
+  usersError?: string;
+  refreshUsers: () => Promise<void>;
   mode: ClientAuthenticationAdministrationMode;
   setMode: (mode: ClientAuthenticationAdministrationMode) => void;
   isLoading: boolean;
-  refreshRevocations: () => void;
-  issueCertificate: FormEventHandler<HTMLFormElement>;
-  certificateUsername: string;
-  setCertificateUsername: (value: string) => void;
-  certificateValidityDays: number;
-  setCertificateValidityDays: (value: number) => void;
-  certificatePfxPassword: string;
-  setCertificatePfxPassword: (value: string) => void;
-  certificatePfxPasswordAgain: string;
-  setCertificatePfxPasswordAgain: (value: string) => void;
   error?: string;
   message?: string;
-  revocations: DemoCertificateRevocationSummary[];
   restoreCertificate: (serialNumber: string) => Promise<void>;
   suspendCertificate: (serialNumber: string) => Promise<void>;
   revokeCertificate: (serialNumber: string) => Promise<void>;
@@ -44,11 +33,36 @@ interface ClientAuthenticationBinding {
   username: string | null;
   serialNumber: string;
   boundAt: string | null;
-  endsAt: string;
+  endsAt: string | null;
   lastSuspendedAt: string | null;
   lastRestoredAt: string | null;
-  status: "VALID" | "SUSPENDED" | "REVOKED";
+  status: "PENDING" | "VALID" | "SUSPENDED" | "REVOKED";
   userExists: boolean;
+}
+
+interface HardwareTokenActionRequest {
+  id: string;
+  tokenId: string;
+  action: "SUSPEND" | "RESTORE" | "REVOKE";
+  status: "PENDING" | "APPROVED" | "REJECTED" | "CANCELLED";
+  requestedBy: string;
+  requestedAt: string;
+  decidedBy: string | null;
+  decidedAt: string | null;
+  decisionComment: string | null;
+}
+
+interface ClientCertificateActionRequest {
+  id: string;
+  certificateSerial: string;
+  ownerUsername: string;
+  action: "SUSPEND" | "RESTORE" | "REVOKE";
+  status: "PENDING" | "APPROVED" | "REJECTED" | "CANCELLED";
+  requestedBy: string;
+  requestedAt: string;
+  decidedBy: string | null;
+  decidedAt: string | null;
+  decisionComment: string | null;
 }
 
 interface TrustedDeviceSummary {
@@ -64,10 +78,27 @@ interface SoftwareCertificateEnrollmentSummary {
   username: string;
   trustedDeviceId: string;
   trustedDeviceName: string;
-  status: string;
+  trustedDevicePlatform: "WINDOWS" | "LINUX";
+  status:
+    | "PENDING_APPROVAL"
+    | "APPROVED"
+    | "REJECTED"
+    | "CANCELLED"
+    | "READY"
+    | "CLAIMED"
+    | "CERTIFICATE_ISSUED"
+    | "COMPLETED"
+    | "FAILED"
+    | "EXPIRED";
   requestedAt: string;
+  requestedBy: string;
+  decidedBy: string | null;
+  decidedAt: string | null;
+  decisionComment: string | null;
   expiresAt: string;
   certificateSerial: string | null;
+  keyProtection: "WINDOWS_TPM" | "LINUX_TPM2" | null;
+  keyAttestationLevel: "TPM_DECLARED" | "TPM_ATTESTED" | null;
   failureMessage: string | null;
 }
 
@@ -75,9 +106,35 @@ const BINDING_STATUS_LABELS: Record<
   ClientAuthenticationBinding["status"],
   string
 > = {
+  PENDING: "Ожидает первого входа",
   VALID: "Действителен",
   SUSPENDED: "Приостановлен",
   REVOKED: "Отозван",
+};
+
+const SOFTWARE_ENROLLMENT_STATUS_LABELS: Record<
+  SoftwareCertificateEnrollmentSummary["status"],
+  string
+> = {
+  PENDING_APPROVAL: "Ожидает согласования",
+  APPROVED: "Согласована — установщик доступен",
+  REJECTED: "Отклонена",
+  CANCELLED: "Отменена",
+  READY: "Файл готов",
+  CLAIMED: "Установка начата",
+  CERTIFICATE_ISSUED: "Сертификат выпущен",
+  COMPLETED: "Установлен",
+  FAILED: "Ошибка",
+  EXPIRED: "Срок истёк",
+};
+
+const AUTHENTICATION_ACTION_LABELS: Record<
+  ClientCertificateActionRequest["action"],
+  string
+> = {
+  SUSPEND: "Приостановление",
+  RESTORE: "Восстановление",
+  REVOKE: "Отзыв",
 };
 
 function formatBindingDate(value: string | null): string {
@@ -89,17 +146,17 @@ function formatBindingDate(value: string | null): string {
 }
 
 function AuthenticationBindingsTable({
-  eyebrow,
   title,
   rows,
   error,
   onRefresh,
+  renderAction,
 }: {
-  eyebrow: string;
   title: string;
   rows: ClientAuthenticationBinding[];
   error?: string;
   onRefresh: () => void;
+  renderAction?: (binding: ClientAuthenticationBinding) => ReactNode;
 }) {
   const pages = usePaginatedRows(rows);
 
@@ -107,7 +164,6 @@ function AuthenticationBindingsTable({
     <div className="client-authentication-mode-content">
       <div className="audit-heading">
         <div>
-          <p className="eyebrow">{eyebrow}</p>
           <h2>{title}</h2>
         </div>
         <button className="secondary" type="button" onClick={onRefresh}>
@@ -131,6 +187,7 @@ function AuthenticationBindingsTable({
               <th>Последняя приостановка</th>
               <th>Последнее возобновление</th>
               <th>Статус</th>
+              {renderAction && <th>Действие</th>}
             </tr>
           </thead>
           <tbody>
@@ -167,11 +224,12 @@ function AuthenticationBindingsTable({
                     {BINDING_STATUS_LABELS[binding.status]}
                   </span>
                 </td>
+                {renderAction && <td>{renderAction(binding)}</td>}
               </tr>
             ))}
             {rows.length === 0 && (
               <tr>
-                <td colSpan={7}>Записи не найдены.</td>
+                <td colSpan={renderAction ? 8 : 7}>Записи не найдены.</td>
               </tr>
             )}
           </tbody>
@@ -191,33 +249,36 @@ export function ClientAuthenticationPanel({
   apiUrl: API_URL,
   currentUsername,
   users: adminUsers,
+  usersError,
+  refreshUsers,
   mode: clientAuthenticationAdministrationMode,
   setMode: setClientAuthenticationAdministrationMode,
   isLoading: isCertificateActionLoading,
-  refreshRevocations,
-  issueCertificate,
-  certificateUsername,
-  setCertificateUsername,
-  certificateValidityDays,
-  setCertificateValidityDays,
-  certificatePfxPassword,
-  setCertificatePfxPassword,
-  certificatePfxPasswordAgain,
-  setCertificatePfxPasswordAgain,
   error: certificateError,
   message: certificateMessage,
-  revocations,
   restoreCertificate,
   suspendCertificate,
   revokeCertificate,
 }: ClientAuthenticationPanelProps) {
-  const [testTokenRebindAvailable, setTestTokenRebindAvailable] =
-    useState(false);
   const [currentBindings, setCurrentBindings] = useState<
     ClientAuthenticationBinding[]
   >([]);
   const [bindings, setBindings] = useState<ClientAuthenticationBinding[]>([]);
   const [bindingsError, setBindingsError] = useState<string>();
+  const [certificateActions, setCertificateActions] = useState<
+    ClientCertificateActionRequest[]
+  >([]);
+  const [tokenActions, setTokenActions] = useState<
+    HardwareTokenActionRequest[]
+  >([]);
+  const [certificateActionRequestError, setCertificateActionRequestError] =
+    useState<string>();
+  const [certificateActionRequestMessage, setCertificateActionRequestMessage] =
+    useState<string>();
+  const [certificateActionRequestLoading, setCertificateActionRequestLoading] =
+    useState(false);
+  const [tokenActionRequestLoading, setTokenActionRequestLoading] =
+    useState(false);
   const [trustedDevices, setTrustedDevices] = useState<TrustedDeviceSummary[]>(
     [],
   );
@@ -230,6 +291,8 @@ export function ClientAuthenticationPanel({
   const [automatedLoading, setAutomatedLoading] = useState(false);
   const [automatedMessage, setAutomatedMessage] = useState<string>();
   const [automatedError, setAutomatedError] = useState<string>();
+  const softwareEnrollmentPages = usePaginatedRows(softwareEnrollments);
+  const certificateActionPages = usePaginatedRows(certificateActions);
 
   const refreshBindings = useCallback(
     async (quiet = false) => {
@@ -262,35 +325,277 @@ export function ClientAuthenticationPanel({
 
   useVisibilityPolling(() => refreshBindings(true), 10_000, true, true);
 
-  const refreshAutomatedEnrollment = useCallback(async (quiet = false) => {
-    try {
-      const [devices, enrollments] = await Promise.all([
-        requestJson<TrustedDeviceSummary[]>(API_URL, "/admin/trusted-devices"),
-        requestJson<SoftwareCertificateEnrollmentSummary[]>(
-          API_URL,
-          "/admin/software-certificate-enrollments",
-        ),
-      ]);
-      setTrustedDevices(
-        devices.filter(
-          (device) =>
-            device.status === "ACTIVE" &&
-            device.platform === "WINDOWS" &&
-            ["TPM_DECLARED", "TPM_ATTESTED"].includes(device.assuranceLevel),
-        ),
-      );
-      setSoftwareEnrollments(enrollments);
-      if (!quiet) setAutomatedError(undefined);
-    } catch (caught) {
-      if (!quiet) {
-        setAutomatedError(
-          caught instanceof Error
-            ? caught.message
-            : "Не удалось загрузить автоматизированные установки",
-        );
+  const refreshCertificateActions = useCallback(
+    async (quiet = false) => {
+      try {
+        const [certificateRequests, tokenRequests] = await Promise.all([
+          requestJson<ClientCertificateActionRequest[]>(
+            API_URL,
+            "/admin/demo-client-certificates/action-requests",
+          ),
+          requestJson<HardwareTokenActionRequest[]>(
+            API_URL,
+            "/admin/token-enrollments/token-actions",
+          ),
+        ]);
+        setCertificateActions(certificateRequests);
+        setTokenActions(tokenRequests);
+        if (!quiet) setCertificateActionRequestError(undefined);
+      } catch (caught) {
+        if (!quiet) {
+          setCertificateActionRequestError(
+            caught instanceof Error
+              ? caught.message
+              : "Не удалось загрузить заявки на изменение сертификатов",
+          );
+        }
       }
+    },
+    [API_URL],
+  );
+
+  useVisibilityPolling(
+    () => refreshCertificateActions(true),
+    5_000,
+    true,
+    true,
+  );
+
+  async function cancelCertificateAction(item: ClientCertificateActionRequest) {
+    setCertificateActionRequestLoading(true);
+    setCertificateActionRequestError(undefined);
+    setCertificateActionRequestMessage(undefined);
+    try {
+      await requestJson(
+        API_URL,
+        `/admin/demo-client-certificates/action-requests/${encodeURIComponent(item.id)}/cancel`,
+        { method: "POST", body: JSON.stringify({}) },
+      );
+      setCertificateActionRequestMessage("Заявка отменена");
+      await refreshCertificateActions(true);
+    } catch (caught) {
+      setCertificateActionRequestError(
+        caught instanceof Error ? caught.message : "Заявка не отменена",
+      );
+    } finally {
+      setCertificateActionRequestLoading(false);
     }
-  }, [API_URL]);
+  }
+
+  function tokenIdFromBinding(binding: ClientAuthenticationBinding): string {
+    return binding.id.replace(/^token:/, "");
+  }
+
+  async function requestTokenAction(
+    binding: ClientAuthenticationBinding,
+    action: "SUSPEND" | "RESTORE" | "REVOKE",
+  ) {
+    if (
+      action === "REVOKE" &&
+      !window.confirm(
+        "Отправить согласующему заявку на окончательный отзыв токена?",
+      )
+    ) {
+      return;
+    }
+    setTokenActionRequestLoading(true);
+    setCertificateActionRequestError(undefined);
+    setCertificateActionRequestMessage(undefined);
+    try {
+      await requestJson(
+        API_URL,
+        `/admin/token-enrollments/tokens/${encodeURIComponent(tokenIdFromBinding(binding))}/${action.toLowerCase()}`,
+        { method: "POST", body: JSON.stringify({}) },
+      );
+      setCertificateActionRequestMessage(
+        action === "SUSPEND"
+          ? "Заявка на приостановление токена отправлена согласующему"
+          : action === "RESTORE"
+            ? "Заявка на восстановление токена отправлена согласующему"
+            : "Заявка на отзыв токена отправлена согласующему",
+      );
+      await Promise.all([
+        refreshCertificateActions(true),
+        refreshBindings(true),
+      ]);
+    } catch (caught) {
+      setCertificateActionRequestError(
+        caught instanceof Error ? caught.message : "Заявка не создана",
+      );
+    } finally {
+      setTokenActionRequestLoading(false);
+    }
+  }
+
+  async function cancelTokenAction(item: HardwareTokenActionRequest) {
+    setTokenActionRequestLoading(true);
+    setCertificateActionRequestError(undefined);
+    setCertificateActionRequestMessage(undefined);
+    try {
+      await requestJson(
+        API_URL,
+        `/admin/token-enrollments/token-actions/${encodeURIComponent(item.id)}/cancel`,
+        { method: "POST", body: JSON.stringify({}) },
+      );
+      setCertificateActionRequestMessage("Заявка изменения токена отменена");
+      await refreshCertificateActions(true);
+    } catch (caught) {
+      setCertificateActionRequestError(
+        caught instanceof Error ? caught.message : "Заявка не отменена",
+      );
+    } finally {
+      setTokenActionRequestLoading(false);
+    }
+  }
+
+  async function requestCertificateAction(
+    binding: ClientAuthenticationBinding,
+    action: "SUSPEND" | "RESTORE" | "REVOKE",
+  ) {
+    if (action === "SUSPEND") {
+      await suspendCertificate(binding.serialNumber);
+    } else if (action === "RESTORE") {
+      await restoreCertificate(binding.serialNumber);
+    } else {
+      await revokeCertificate(binding.serialNumber);
+    }
+    await Promise.all([refreshCertificateActions(true), refreshBindings(true)]);
+  }
+
+  function renderCurrentBindingAction(binding: ClientAuthenticationBinding) {
+    const isOwnBinding =
+      binding.username?.trim().toLowerCase() ===
+      currentUsername.trim().toLowerCase();
+    const pendingAction =
+      binding.kind === "CERTIFICATE"
+        ? certificateActions.find(
+            (item) =>
+              item.certificateSerial === binding.serialNumber &&
+              item.status === "PENDING",
+          )
+        : tokenActions.find(
+            (item) =>
+              item.tokenId === tokenIdFromBinding(binding) &&
+              item.status === "PENDING",
+          );
+    const loading =
+      isCertificateActionLoading ||
+      certificateActionRequestLoading ||
+      tokenActionRequestLoading;
+
+    if (pendingAction) {
+      const canCancel =
+        pendingAction.requestedBy.trim().toLowerCase() ===
+        currentUsername.trim().toLowerCase();
+      return canCancel ? (
+        <button
+          className="secondary table-action"
+          type="button"
+          disabled={loading}
+          onClick={() =>
+            binding.kind === "CERTIFICATE"
+              ? void cancelCertificateAction(
+                  pendingAction as ClientCertificateActionRequest,
+                )
+              : void cancelTokenAction(
+                  pendingAction as HardwareTokenActionRequest,
+                )
+          }
+        >
+          Отменить заявку на{" "}
+          {AUTHENTICATION_ACTION_LABELS[pendingAction.action].toLowerCase()}
+        </button>
+      ) : (
+        <span>Ожидается решение согласующего</span>
+      );
+    }
+
+    if (isOwnBinding) {
+      return <small>Управление текущим средством входа запрещено</small>;
+    }
+
+    if (binding.status === "SUSPENDED") {
+      return (
+        <button
+          className="secondary table-action"
+          type="button"
+          disabled={loading}
+          onClick={() =>
+            binding.kind === "CERTIFICATE"
+              ? void requestCertificateAction(binding, "RESTORE")
+              : void requestTokenAction(binding, "RESTORE")
+          }
+        >
+          Запросить восстановление
+        </button>
+      );
+    }
+
+    return (
+      <div className="table-action-group">
+        <button
+          className="secondary table-action"
+          type="button"
+          disabled={loading}
+          onClick={() =>
+            binding.kind === "CERTIFICATE"
+              ? void requestCertificateAction(binding, "SUSPEND")
+              : void requestTokenAction(binding, "SUSPEND")
+          }
+        >
+          Запросить приостановление
+        </button>
+        <button
+          className="danger table-action"
+          type="button"
+          disabled={loading}
+          onClick={() =>
+            binding.kind === "CERTIFICATE"
+              ? void requestCertificateAction(binding, "REVOKE")
+              : void requestTokenAction(binding, "REVOKE")
+          }
+        >
+          Запросить отзыв
+        </button>
+      </div>
+    );
+  }
+
+  const refreshAutomatedEnrollment = useCallback(
+    async (quiet = false) => {
+      try {
+        const [devices, enrollments] = await Promise.all([
+          requestJson<TrustedDeviceSummary[]>(
+            API_URL,
+            "/admin/trusted-devices",
+          ),
+          requestJson<SoftwareCertificateEnrollmentSummary[]>(
+            API_URL,
+            "/admin/software-certificate-enrollments",
+          ),
+        ]);
+        setTrustedDevices(
+          devices.filter(
+            (device) =>
+              device.status === "ACTIVE" &&
+              ["WINDOWS", "LINUX"].includes(device.platform) &&
+              ["TPM_DECLARED", "TPM_ATTESTED"].includes(device.assuranceLevel),
+          ),
+        );
+        setSoftwareEnrollments(enrollments);
+        if (!quiet) setAutomatedError(undefined);
+      } catch (caught) {
+        if (!quiet) {
+          setAutomatedError(
+            caught instanceof Error
+              ? caught.message
+              : "Не удалось загрузить автоматизированные установки",
+          );
+        }
+      }
+    },
+    [API_URL],
+  );
 
   useVisibilityPolling(
     () => refreshAutomatedEnrollment(true),
@@ -299,23 +604,72 @@ export function ClientAuthenticationPanel({
     true,
   );
 
-  async function downloadAutomatedCertificateInstaller() {
+  async function requestAutomatedCertificateEnrollment() {
     setAutomatedLoading(true);
     setAutomatedError(undefined);
     setAutomatedMessage(undefined);
     try {
-      const response = await fetch(
-        `${API_URL}/admin/software-certificate-enrollments/download-script`,
+      await requestJson(API_URL, "/admin/software-certificate-enrollments", {
+        method: "POST",
+        body: JSON.stringify({
+          username: automatedUsername,
+          trustedDeviceId: automatedDeviceId,
+          validityDays: automatedValidityDays,
+        }),
+      });
+      setAutomatedMessage(
+        "Заявка создана и отправлена отдельному согласующему. Скачать установщик можно только после одобрения.",
+      );
+      await refreshAutomatedEnrollment(true);
+    } catch (caught) {
+      setAutomatedError(
+        caught instanceof Error
+          ? caught.message
+          : "Не удалось создать заявку на выпуск сертификата",
+      );
+    } finally {
+      setAutomatedLoading(false);
+    }
+  }
+
+  async function cancelAutomatedCertificateEnrollment(
+    enrollment: SoftwareCertificateEnrollmentSummary,
+  ) {
+    setAutomatedLoading(true);
+    setAutomatedError(undefined);
+    setAutomatedMessage(undefined);
+    try {
+      await requestJson(
+        API_URL,
+        `/admin/software-certificate-enrollments/${encodeURIComponent(enrollment.id)}/cancel`,
+        { method: "POST", body: JSON.stringify({}) },
+      );
+      setAutomatedMessage(
+        `Заявка на выпуск сертификата для ${enrollment.username} отменена.`,
+      );
+      await refreshAutomatedEnrollment(true);
+    } catch (caught) {
+      setAutomatedError(
+        caught instanceof Error ? caught.message : "Заявка не отменена",
+      );
+    } finally {
+      setAutomatedLoading(false);
+    }
+  }
+
+  async function downloadAutomatedCertificateInstaller(
+    enrollment: SoftwareCertificateEnrollmentSummary,
+  ) {
+    setAutomatedLoading(true);
+    setAutomatedError(undefined);
+    setAutomatedMessage(undefined);
+    try {
+      const response = await csrfFetch(
+        `${API_URL}/admin/software-certificate-enrollments/${encodeURIComponent(enrollment.id)}/download-script`,
         {
           method: "POST",
           credentials: "include",
           cache: "no-store",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            username: automatedUsername,
-            trustedDeviceId: automatedDeviceId,
-            validityDays: automatedValidityDays,
-          }),
         },
       );
       if (!response.ok) {
@@ -328,17 +682,21 @@ export function ClientAuthenticationPanel({
             : payload.message || `HTTP ${response.status}`,
         );
       }
+      const checksum = response.headers.get("X-Package-SHA256") ?? "";
+      const installerPlatform =
+        response.headers.get("X-Installer-Platform") ??
+        enrollment.trustedDevicePlatform;
       const blob = await response.blob();
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
-      link.download = `Установка-сертификата-${automatedUsername}.cmd`;
+      link.download = `Установка-сертификата-${enrollment.username}.${installerPlatform === "LINUX" ? "sh" : "cmd"}`;
       document.body.appendChild(link);
       link.click();
       link.remove();
       URL.revokeObjectURL(url);
       setAutomatedMessage(
-        "Одноразовый файл скачан. Передайте его выбранному пользователю; файл запускается одной командой и удаляет себя после выполнения.",
+        `Автономный одноразовый TPM-установщик для ${installerPlatform === "LINUX" ? "Linux" : "Windows"} скачан. SHA-256: ${checksum || "вычислите контрольную сумму перед передачей"}. Передайте файл на выбранное рабочее место по защищённому каналу и сверьте SHA-256. Закрытый ключ будет создан внутри TPM и не будет передан серверу.`,
       );
       await refreshAutomatedEnrollment(true);
     } catch (caught) {
@@ -352,43 +710,10 @@ export function ClientAuthenticationPanel({
     }
   }
 
-  useEffect(() => {
-    let active = true;
-    void requestJson<{ enabled: boolean }>(
-      API_URL,
-      "/admin/token-enrollments/test-rebind/configuration",
-    )
-      .then((configuration) => {
-        if (!active) return;
-        setTestTokenRebindAvailable(configuration.enabled);
-        if (
-          !configuration.enabled &&
-          clientAuthenticationAdministrationMode === "TEST_TOKEN_REBIND"
-        ) {
-          setClientAuthenticationAdministrationMode("HARDWARE_TOKEN");
-        }
-      })
-      .catch(() => {
-        if (active) setTestTokenRebindAvailable(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [
-    API_URL,
-    clientAuthenticationAdministrationMode,
-    setClientAuthenticationAdministrationMode,
-  ]);
-
   return (
     <section className="admin-panel" id="client-authentication-administration">
       <div className="client-authentication-selector">
         <div>
-          <p className="eyebrow">
-            {testTokenRebindAvailable
-              ? "Основной, дополнительный и тестовый режимы"
-              : "Основной и дополнительный режимы"}
-          </p>
           <h2>Управление клиентской аутентификацией</h2>
         </div>
         <label className="client-authentication-mode-select">
@@ -401,55 +726,46 @@ export function ClientAuthenticationPanel({
               )
             }
           >
-            <option value="HARDWARE_TOKEN">
-              Основной: аппаратные токены
-            </option>
-            <option value="SOFTWARE_DEMO">
-              Дополнительный демо: программные сертификаты
-            </option>
-            {testTokenRebindAvailable && (
-              <option value="TEST_TOKEN_REBIND">
-                Тестовая перепривязка токена
-              </option>
-            )}
+            <option value="HARDWARE_TOKEN">Аппаратные токены</option>
+            <option value="SOFTWARE_DEMO">Программные сертификаты</option>
           </select>
         </label>
       </div>
 
-      <AuthenticationBindingsTable
-        eyebrow="Текущее состояние"
-        title="Актуальные сертификаты и токены пользователей"
-        rows={currentBindings}
-        error={bindingsError}
-        onRefresh={() => void refreshBindings(false)}
-      />
-
-      <AuthenticationBindingsTable
-        eyebrow="История привязок"
-        title="История сертификатов и аппаратных токенов пользователей"
-        rows={bindings}
-        onRefresh={() => void refreshBindings(false)}
-      />
+      {usersError ? (
+        <div className="certificate-feedback error-text">
+          <p>Не удалось загрузить список пользователей: {usersError}</p>
+          <button
+            className="secondary"
+            type="button"
+            onClick={() => void refreshUsers()}
+          >
+            Повторить загрузку пользователей
+          </button>
+        </div>
+      ) : adminUsers.length === 0 ? (
+        <div className="certificate-feedback">
+          <p>Список пользователей пуст или ещё не загружен.</p>
+          <button
+            className="secondary"
+            type="button"
+            onClick={() => void refreshUsers()}
+          >
+            Загрузить пользователей
+          </button>
+        </div>
+      ) : null}
 
       {clientAuthenticationAdministrationMode === "HARDWARE_TOKEN" ? (
         <TokenEnrollmentPanels
           apiUrl={API_URL}
           mode="admin"
-          users={adminUsers.map((user) => ({
-            username: user.username,
-            displayName: user.displayName,
-          }))}
-          embedded
-        />
-      ) : clientAuthenticationAdministrationMode === "TEST_TOKEN_REBIND" ? (
-        <TestTokenRebindPanel
-          apiUrl={API_URL}
+          view="hardware"
           currentUsername={currentUsername}
           users={adminUsers.map((user) => ({
             username: user.username,
             displayName: user.displayName,
           }))}
-          onAvailabilityChange={setTestTokenRebindAvailable}
           embedded
         />
       ) : (
@@ -459,110 +775,12 @@ export function ClientAuthenticationPanel({
         >
           <div className="audit-heading">
             <div>
-              <p className="eyebrow">Только демонстрационный режим диплома</p>
-              <h2>Локальный отзыв программных сертификатов</h2>
+              <h2>Выпуск программных сертификатов</h2>
             </div>
-            <button
-              className="secondary"
-              type="button"
-              onClick={refreshRevocations}
-              disabled={isCertificateActionLoading}
-            >
-              Обновить
-            </button>
           </div>
-
-          <form className="admin-form" onSubmit={issueCertificate}>
-            <label>
-              Пользователь
-              <select
-                value={certificateUsername}
-                onChange={(event) => setCertificateUsername(event.target.value)}
-                disabled={isCertificateActionLoading}
-                required
-              >
-                <option value="">Выберите пользователя</option>
-                {adminUsers.map((user) => (
-                  <option key={user.username} value={user.username}>
-                    {user.displayName} ({user.username})
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              Срок действия, дней
-              <input
-                type="number"
-                min={30}
-                max={825}
-                value={certificateValidityDays}
-                onChange={(event) =>
-                  setCertificateValidityDays(Number(event.target.value))
-                }
-                disabled={isCertificateActionLoading}
-                required
-              />
-            </label>
-            <label>
-              Пароль файла PFX
-              <input
-                type="password"
-                minLength={12}
-                maxLength={128}
-                autoComplete="new-password"
-                value={certificatePfxPassword}
-                onChange={(event) =>
-                  setCertificatePfxPassword(event.target.value)
-                }
-                disabled={isCertificateActionLoading}
-                required
-              />
-            </label>
-            <label>
-              Повторите пароль PFX
-              <input
-                type="password"
-                minLength={12}
-                maxLength={128}
-                autoComplete="new-password"
-                value={certificatePfxPasswordAgain}
-                onChange={(event) =>
-                  setCertificatePfxPasswordAgain(event.target.value)
-                }
-                disabled={isCertificateActionLoading}
-                required
-              />
-            </label>
-            <button
-              className="secondary"
-              type="submit"
-              disabled={isCertificateActionLoading}
-            >
-              Выпустить новый сертификат
-            </button>
-          </form>
-
-          {certificateError && (
-            <p className="certificate-feedback error-text">
-              {certificateError}
-            </p>
-          )}
-          {certificateMessage && (
-            <p className="certificate-feedback success-text">
-              {certificateMessage}
-            </p>
-          )}
 
           <div className="client-authentication-mode-content">
             <div className="audit-heading">
-              <div>
-                <p className="eyebrow">В разработке · дополнительный способ</p>
-                <h3>Автоматическая установка на доверенное рабочее место</h3>
-                <p>
-                  Создаёт одноразовый файл. Закрытый ключ формируется на рабочем
-                  месте и не передаётся администратору или серверу.
-                </p>
-              </div>
               <button
                 className="secondary"
                 type="button"
@@ -577,7 +795,7 @@ export function ClientAuthenticationPanel({
               className="admin-form"
               onSubmit={(event) => {
                 event.preventDefault();
-                void downloadAutomatedCertificateInstaller();
+                void requestAutomatedCertificateEnrollment();
               }}
             >
               <label>
@@ -597,7 +815,7 @@ export function ClientAuthenticationPanel({
                 </select>
               </label>
               <label>
-                Доверенное рабочее место
+                Рабочее место для одноразовой установки
                 <select
                   value={automatedDeviceId}
                   onChange={(event) => setAutomatedDeviceId(event.target.value)}
@@ -607,7 +825,7 @@ export function ClientAuthenticationPanel({
                   <option value="">Выберите устройство</option>
                   {trustedDevices.map((device) => (
                     <option key={device.id} value={device.id}>
-                      {device.name} ({device.assuranceLevel})
+                      {device.name} ({device.platform}, {device.assuranceLevel})
                     </option>
                   ))}
                 </select>
@@ -630,17 +848,15 @@ export function ClientAuthenticationPanel({
                 className="secondary"
                 type="submit"
                 disabled={
-                  automatedLoading ||
-                  !automatedUsername ||
-                  !automatedDeviceId
+                  automatedLoading || !automatedUsername || !automatedDeviceId
                 }
               >
-                Скачать одноразовый файл установки
+                Отправить на согласование
               </button>
             </form>
             {trustedDevices.length === 0 && (
               <p className="certificate-feedback error-text">
-                Нет активного доверенного Windows-устройства с TPM.
+                Нет активного доверенного Windows- или Linux-устройства с TPM.
               </p>
             )}
             {automatedError && (
@@ -654,135 +870,214 @@ export function ClientAuthenticationPanel({
               </p>
             )}
 
-            <div className="audit-table-wrap">
+            <ScrollableTable
+              className="audit-table-wrap"
+              ariaLabel="Автоматизированные установки программных сертификатов"
+              resetKey={`${softwareEnrollmentPages.currentPage}:${softwareEnrollments.length}`}
+            >
               <table>
                 <thead>
                   <tr>
                     <th>Пользователь</th>
-                    <th>Рабочее место</th>
+                    <th>Место установки</th>
                     <th>Состояние</th>
                     <th>Создано</th>
                     <th>Серийный номер</th>
+                    <th>Решение</th>
+                    <th>Действие</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {softwareEnrollments.map((item) => (
+                  {softwareEnrollmentPages.pageRows.map((item) => (
                     <tr key={item.id}>
-                      <td><code>{item.username}</code></td>
-                      <td>{item.trustedDeviceName}</td>
                       <td>
-                        {item.status}
-                        {item.failureMessage && <small>{item.failureMessage}</small>}
+                        <code>{item.username}</code>
+                      </td>
+                      <td>
+                        {item.trustedDeviceName}
+                        <small>
+                          {item.trustedDevicePlatform} ·{" "}
+                          {item.keyProtection ?? "ожидается TPM-ключ"}
+                          {item.keyAttestationLevel
+                            ? ` · ${item.keyAttestationLevel}`
+                            : ""}
+                        </small>
+                      </td>
+                      <td>
+                        <span
+                          className={`approval-status approval-status-${item.status.toLowerCase()}`}
+                        >
+                          {SOFTWARE_ENROLLMENT_STATUS_LABELS[item.status]}
+                        </span>
+                        {["READY", "CLAIMED", "CERTIFICATE_ISSUED"].includes(
+                          item.status,
+                        ) && (
+                          <small>
+                            Действует до {formatBindingDate(item.expiresAt)}
+                          </small>
+                        )}
+                        {item.failureMessage && (
+                          <small>{item.failureMessage}</small>
+                        )}
                       </td>
                       <td>{formatBindingDate(item.requestedAt)}</td>
-                      <td><code>{item.certificateSerial ?? "-"}</code></td>
+                      <td>
+                        <code>{item.certificateSerial ?? "-"}</code>
+                      </td>
+                      <td>
+                        {item.decidedBy ? (
+                          <>
+                            <code>{item.decidedBy}</code>
+                            <small>{formatBindingDate(item.decidedAt)}</small>
+                            {item.decisionComment && (
+                              <small>{item.decisionComment}</small>
+                            )}
+                          </>
+                        ) : (
+                          "—"
+                        )}
+                      </td>
+                      <td>
+                        <div className="table-action-group">
+                          {item.status === "APPROVED" && (
+                            <button
+                              type="button"
+                              className="secondary table-action"
+                              disabled={automatedLoading}
+                              onClick={() =>
+                                void downloadAutomatedCertificateInstaller(item)
+                              }
+                            >
+                              Скачать установщик
+                            </button>
+                          )}
+                          {["PENDING_APPROVAL", "APPROVED", "READY"].includes(
+                            item.status,
+                          ) &&
+                            item.requestedBy.toLowerCase() ===
+                              currentUsername.toLowerCase() && (
+                              <button
+                                type="button"
+                                className="danger table-action"
+                                disabled={automatedLoading}
+                                onClick={() =>
+                                  void cancelAutomatedCertificateEnrollment(
+                                    item,
+                                  )
+                                }
+                              >
+                                Отменить заявку
+                              </button>
+                            )}
+                          {!["PENDING_APPROVAL", "APPROVED", "READY"].includes(
+                            item.status,
+                          ) && "—"}
+                        </div>
+                      </td>
                     </tr>
                   ))}
                   {softwareEnrollments.length === 0 && (
-                    <tr><td colSpan={5}>Заявки ещё не создавались.</td></tr>
+                    <tr>
+                      <td colSpan={7}>Заявки ещё не создавались.</td>
+                    </tr>
                   )}
                 </tbody>
               </table>
-            </div>
+            </ScrollableTable>
+            <TablePagination
+              ariaLabel="Страницы автоматизированных установок программных сертификатов"
+              currentPage={softwareEnrollmentPages.currentPage}
+              pageCount={softwareEnrollmentPages.pageCount}
+              onPageChange={softwareEnrollmentPages.setPage}
+            />
           </div>
 
-          <div className="audit-table-wrap">
+          <h3>Заявки на изменение состояния сертификатов</h3>
+          <ScrollableTable
+            ariaLabel="Заявки на изменение состояния программных сертификатов"
+            resetKey={`${certificateActionPages.currentPage}:${certificateActions.length}`}
+          >
             <table>
               <thead>
                 <tr>
-                  <th>Программный демо-сертификат</th>
-                  <th>Серийный номер</th>
-                  <th>Статус</th>
-                  <th>Действителен до</th>
+                  <th>Пользователь</th>
                   <th>Действие</th>
+                  <th>Инициатор</th>
+                  <th>Состояние</th>
+                  <th>Решение</th>
                 </tr>
               </thead>
               <tbody>
-                {revocations.map((record) => (
-                  <tr key={record.serialNumber}>
+                {certificateActionPages.pageRows.map((item) => (
+                  <tr key={item.id}>
                     <td>
-                      {record.commonName ?? "—"}
-                      <br />
-                      <small>SOFTWARE_DEMO · локальный отзыв</small>
+                      <code>{item.ownerUsername}</code>
+                      <small>{item.certificateSerial}</small>
                     </td>
                     <td>
-                      <code className="serial-number">
-                        {record.serialNumber}
-                      </code>
+                      {AUTHENTICATION_ACTION_LABELS[item.action]}
                     </td>
                     <td>
-                      <span
-                        className={`result-tag ${
-                          record.status === "REVOKED" ||
-                          record.status === "SUSPENDED" ||
-                          record.status === "EXPIRED"
-                            ? "result-DENY"
-                            : "result-SUCCESS"
-                        }`}
-                      >
-                        {record.status}
-                      </span>
+                      <code>{item.requestedBy}</code>
+                      <small>{formatBindingDate(item.requestedAt)}</small>
                     </td>
-                    <td>{new Date(record.validTo).toLocaleString("ru-RU")}</td>
+                    <td>{item.status}</td>
                     <td>
-                      {record.status === "SUSPENDED" ? (
-                        <button
-                          className="secondary table-action"
-                          type="button"
-                          disabled={isCertificateActionLoading}
-                          onClick={() =>
-                            void restoreCertificate(record.serialNumber)
-                          }
-                        >
-                          Восстановить
-                        </button>
-                      ) : record.status === "ACTIVE" ? (
-                        <div className="table-action-group">
-                          <button
-                            className="secondary table-action"
-                            type="button"
-                            disabled={
-                              isCertificateActionLoading ||
-                              record.commonName === currentUsername
-                            }
-                            onClick={() =>
-                              void suspendCertificate(record.serialNumber)
-                            }
-                          >
-                            Приостановить
-                          </button>
-                          <button
-                            className="danger table-action"
-                            type="button"
-                            disabled={
-                              isCertificateActionLoading ||
-                              record.commonName === currentUsername
-                            }
-                            onClick={() =>
-                              void revokeCertificate(record.serialNumber)
-                            }
-                          >
-                            Отозвать
-                          </button>
-                        </div>
+                      {item.decidedBy ? (
+                        <>
+                          <code>{item.decidedBy}</code>
+                          <small>{formatBindingDate(item.decidedAt)}</small>
+                          {item.decisionComment && (
+                            <small>{item.decisionComment}</small>
+                          )}
+                        </>
                       ) : (
-                        "—"
+                        "Ожидается"
                       )}
                     </td>
                   </tr>
                 ))}
-                {revocations.length === 0 && (
+                {certificateActions.length === 0 && (
                   <tr>
-                    <td colSpan={5}>
-                      Демонстрационные программные сертификаты не найдены.
-                    </td>
+                    <td colSpan={5}>Заявки ещё не создавались.</td>
                   </tr>
                 )}
               </tbody>
             </table>
-          </div>
+          </ScrollableTable>
+          <TablePagination
+            ariaLabel="Страницы заявок на изменение сертификатов"
+            currentPage={certificateActionPages.currentPage}
+            pageCount={certificateActionPages.pageCount}
+            onPageChange={certificateActionPages.setPage}
+          />
         </div>
       )}
+
+      {(certificateError || certificateActionRequestError) && (
+        <p className="certificate-feedback error-text">
+          {certificateError ?? certificateActionRequestError}
+        </p>
+      )}
+      {(certificateMessage || certificateActionRequestMessage) && (
+        <p className="certificate-feedback success-text">
+          {certificateMessage ?? certificateActionRequestMessage}
+        </p>
+      )}
+
+      <AuthenticationBindingsTable
+        title="Актуальные сертификаты и токены пользователей"
+        rows={currentBindings}
+        error={bindingsError}
+        onRefresh={() => void refreshBindings(false)}
+        renderAction={renderCurrentBindingAction}
+      />
+
+      <AuthenticationBindingsTable
+        title="История сертификатов и аппаратных токенов пользователей"
+        rows={bindings}
+        onRefresh={() => void refreshBindings(false)}
+      />
     </section>
   );
 }

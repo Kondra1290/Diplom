@@ -20,6 +20,7 @@ import {
 } from '../resources/resource.service';
 import { AccessRequestService } from './access-request.service';
 import {
+  ActiveAccessSession,
   AccessSessionService,
   AccessSessionSummary,
 } from './access-session.service';
@@ -30,7 +31,11 @@ import {
   DemoProxyResponse,
   DemoResourceConnectorService,
 } from './demo-resource-connector.service';
-import { ProxiedResourceResponse } from './target-session-state';
+import {
+  ProxiedResourceResponse,
+  MailSessionState,
+  SshSessionState,
+} from './target-session-state';
 import {
   GrafanaConnectorService,
   GrafanaProxyRequest,
@@ -52,6 +57,7 @@ import {
 import { ResourceOperationService } from './resource-operation.service';
 import { AccessRequestOrchestratorService } from './access-request-orchestrator.service';
 import { AccessResponse } from './access-response';
+import { SshResourceConnectorService } from './ssh-resource-connector.service';
 import {
   ActivePostgresSession,
   PostgresSessionOperationService,
@@ -60,6 +66,7 @@ import {
   CreatedPostgresManagedAccount,
   PostgresManagedAccountService,
 } from './postgres-managed-account.service';
+import { MailResourceConnectorService } from './mail-resource-connector.service';
 
 export interface RestorableAccessSession {
   correlationId: string;
@@ -74,6 +81,14 @@ export interface PostgresSessionCapabilities {
   canManageAccounts: boolean;
 }
 
+export type ActiveSshSession = ActiveAccessSession & {
+  targetSession: SshSessionState;
+};
+
+export type ActiveMailSession = ActiveAccessSession & {
+  targetSession: MailSessionState;
+};
+
 @Injectable()
 export class AccessService {
   private readonly sessionAuthorizationCacheMs: number;
@@ -81,6 +96,7 @@ export class AccessService {
   private readonly postgresSessionOperations: PostgresSessionOperationService;
   private readonly postgresManagedAccounts: PostgresManagedAccountService;
   private readonly accessRequestOrchestrator: AccessRequestOrchestratorService;
+  private readonly mailResourceConnectorService: MailResourceConnectorService;
 
   constructor(
     configService: ConfigService,
@@ -103,7 +119,11 @@ export class AccessService {
     @Optional() postgresSessionOperations?: PostgresSessionOperationService,
     @Optional() postgresManagedAccounts?: PostgresManagedAccountService,
     @Optional() accessRequestOrchestrator?: AccessRequestOrchestratorService,
+    @Optional() mailResourceConnectorService?: MailResourceConnectorService,
   ) {
+    this.mailResourceConnectorService =
+      mailResourceConnectorService ??
+      new MailResourceConnectorService(configService);
     this.resourceOperations =
       resourceOperations ??
       new ResourceOperationService(auditService, accessRequestService);
@@ -137,7 +157,9 @@ export class AccessService {
         demoResourceConnectorService,
         formCookieConnectorService,
         postgresResourceConnectorService,
+        new SshResourceConnectorService(configService),
         accessApprovalService,
+        this.mailResourceConnectorService,
       );
     const configuredCacheMs = Number(
       configService.get<string>(
@@ -423,6 +445,89 @@ export class AccessService {
         session.resource.code === 'postgres-superuser-test' &&
         session.targetSession.databaseRole === 'postgres',
     };
+  }
+
+  async requireSshSession(
+    clientIdentity: string,
+    certificateSerialNumber: string,
+    sessionId: string,
+    ipAddress?: string,
+  ): Promise<ActiveSshSession> {
+    const sessionOwner = createCertificateBoundSessionOwner(
+      clientIdentity,
+      certificateSerialNumber,
+    );
+    const session = await this.accessSessionService.getOwned(
+      sessionId,
+      sessionOwner,
+    );
+    await this.requireActiveSessionAuthorization(
+      session,
+      sessionOwner,
+      clientIdentity,
+      ipAddress,
+    );
+
+    if (session.targetSession.kind !== 'ssh-client') {
+      throw new ForbiddenException('The active session is not an SSH session');
+    }
+
+    return session as ActiveSshSession;
+  }
+
+  async requireMailSession(
+    clientIdentity: string,
+    certificateSerialNumber: string,
+    sessionId: string,
+    ipAddress?: string,
+  ): Promise<ActiveMailSession> {
+    const sessionOwner = createCertificateBoundSessionOwner(
+      clientIdentity,
+      certificateSerialNumber,
+    );
+    const session = await this.accessSessionService.getOwned(
+      sessionId,
+      sessionOwner,
+    );
+    await this.requireActiveSessionAuthorization(
+      session,
+      sessionOwner,
+      clientIdentity,
+      ipAddress,
+    );
+
+    if (session.targetSession.kind !== 'mail-client') {
+      throw new ForbiddenException('The active session is not a mail session');
+    }
+
+    return session as ActiveMailSession;
+  }
+
+  async runMailOperation<T>(
+    clientIdentity: string,
+    certificateSerialNumber: string,
+    sessionId: string,
+    method: string,
+    operationName: string,
+    operation: (session: ActiveMailSession) => Promise<T>,
+    ipAddress?: string,
+  ): Promise<T> {
+    const session = await this.requireMailSession(
+      clientIdentity,
+      certificateSerialNumber,
+      sessionId,
+      ipAddress,
+    );
+    return this.resourceOperations.run(
+      session.correlationId,
+      session.id,
+      clientIdentity,
+      session.resource.code,
+      method,
+      `/mail/${operationName}`,
+      ipAddress,
+      () => operation(session),
+    );
   }
 
   async createPostgresManagedAccount(

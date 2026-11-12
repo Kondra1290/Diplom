@@ -1,4 +1,4 @@
-import { UnauthorizedException } from '@nestjs/common';
+import { ConflictException, UnauthorizedException } from '@nestjs/common';
 
 import { TokenEnrollmentService } from './token-enrollment.service';
 import type { TokenEnrollmentRequest } from './token-enrollment.entity';
@@ -16,6 +16,7 @@ describe('TokenEnrollmentService one-time agent ticket', () => {
       requestedValidityDays: 365,
       decidedBy: 'approver1',
       decidedAt: new Date(),
+      activationExpiresAt: new Date(Date.now() + 3 * 60_000),
       decisionComment: null,
       enrollmentSecretHash: null,
       enrollmentSecretExpiresAt: null,
@@ -97,11 +98,24 @@ describe('TokenEnrollmentService one-time agent ticket', () => {
         groups: [],
         role: 'user',
         canManageSystem: true,
+        canApproveAccess: false,
       },
     });
 
     expect(result.enrollmentSecret).toMatch(/^[A-Za-z0-9_-]{43}$/);
     expect(row.enrollmentSecretHash).not.toBe(result.enrollmentSecret);
+    await expect(
+      service.issueEnrollmentTicket(row.id, {
+        actor: {
+          username: 'admin1',
+          displayName: 'Admin',
+          groups: [],
+          role: 'user',
+          canManageSystem: true,
+          canApproveAccess: false,
+        },
+      }),
+    ).rejects.toBeInstanceOf(ConflictException);
     await expect(
       service.claimEnrollmentRun(row.id, 'A'.repeat(43)),
     ).rejects.toBeInstanceOf(UnauthorizedException);

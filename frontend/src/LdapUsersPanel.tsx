@@ -48,7 +48,6 @@ export function LdapUsersPanel({
     <section className="admin-panel" id="ldap-users">
       <div className="audit-heading">
         <div>
-          {/* <p className="eyebrow">Только для администратора</p> */}
           <h2>Пользователи</h2>
         </div>
         <div className="catalog-heading-actions">

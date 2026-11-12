@@ -1,0 +1,110 @@
+@startuml
+!include _sequence-style.puml
+title Защищённый отказ при создании доступа
+autonumber
+
+actor "Пользователь" as User
+boundary "Браузер" as Browser
+boundary "TLS" as TLS
+control "ClientCertificateGuard" as Guard
+control "AccessRequestOrchestratorService" as Access
+database "PostgreSQL PAM" as DB
+database "OpenLDAP" as LDAP
+participant "OPA" as OPA
+collections "Vault" as Vault
+control "Соединитель ресурса" as Connector
+participant "Целевой ресурс" as Target
+control "AuditService" as Audit
+
+User -> Browser : Запросить доступ
+Browser -> TLS : Установить защищённое соединение
+
+alt TLS или клиентский сертификат недействителен
+  TLS --> Browser : Прервать запрос до прикладной обработки
+else Транспортная проверка успешна
+  TLS -> Guard : Передать сертификат
+  Guard -> DB : Проверить реестр и состояние сертификата
+
+  alt Сертификат запрещён
+    DB --> Guard : Отозван, приостановлен или в карантине
+    Guard -> Audit : Попытаться записать отказ входа
+    Audit -> DB : Добавить событие
+    Guard --> Browser : 401
+  else Сертификат разрешён
+    DB --> Guard : Идентичность сертификата подтверждена
+    Guard -> Access : Передать запрос
+    Access -> DB : Найти активный ресурс и создать PENDING
+
+    alt Служебная база недоступна или ресурс отключён
+      DB --> Access : Ошибка или неактивный ресурс
+      Access --> Browser : Отказ без обращения к Vault
+    else Ресурс активен
+      DB --> Access : Конфигурация ресурса
+      Access -> LDAP : Получить пользователя и группы
+
+      alt Пользователь отсутствует или LDAP недоступен
+        LDAP --> Access : Нет подтверждённой идентичности
+        Access -> DB : Сохранить DENIED или ERROR
+        Access -> Audit : Записать LDAP_IDENTITY_FAILED
+        Audit -> DB : Добавить событие
+        Access --> Browser : 401 или 503 с correlationId
+      else Идентичность подтверждена
+        LDAP --> Access : Пользователь и группы
+        Access -> OPA : Вычислить решение
+
+        alt OPA запретил действие или недоступен
+          OPA --> Access : deny или ошибка
+          Access -> DB : Сохранить DENIED или ERROR
+          Access -> Audit : Записать OPA_DENY или OPA_ERROR
+          Audit -> DB : Добавить событие
+          Access --> Browser : 403 или 503 без чтения секрета
+        else OPA разрешил действие
+          OPA --> Access : allow
+          Access -> Vault : Прочитать назначенный реквизит
+
+          alt Vault недоступен
+            Vault --> Access : Ошибка чтения
+            Access -> DB : Сохранить ERROR
+            Access -> Audit : Записать VAULT_READ_FAILED
+            Audit -> DB : Добавить событие
+            Access --> Browser : 503 без создания целевого сеанса
+          else Секрет получен
+            Vault --> Access : Реквизит в памяти
+            Access -> Connector : Создать соединение
+            Connector -> Target : Аутентифицироваться
+
+            alt Целевая система недоступна или отклонила вход
+              Target --> Connector : Ошибка или тайм-аут
+              Connector --> Access : Классифицированная ошибка ресурса
+              Access -> Access : Очистить реквизит и состояние соединителя
+              Access -> DB : Сохранить ERROR
+              Access -> Audit : Записать TARGET_AUTH_FAILED
+              Audit -> DB : Добавить событие
+              Access --> Browser : 502 или 504 с correlationId
+            else Целевой сеанс создан
+              Target --> Connector : Сеанс
+              Connector --> Access : Состояние без секрета
+              Access -> Audit : Записать обязательное открытие сеанса
+              alt Аудит не может быть сохранён
+                Audit --> Access : Ошибка обязательной записи
+                Access -> Connector : Немедленно закрыть целевой сеанс
+                Connector -> Target : Завершить соединение
+                Access --> Browser : Отказ без частичной выдачи доступа
+              else Аудит сохранён
+                Audit -> DB : Добавить SESSION_OPENED
+                Access -> DB : Сохранить ACTIVE и sessionId
+                Access --> Browser : Разрешённый сеанс
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+end
+
+note over Guard,Vault
+  Vault вызывается только после сертификата, LDAP, ресурса и OPA.
+  Ошибка обязательной зависимости не заменяется разрешающим значением.
+end note
+@enduml

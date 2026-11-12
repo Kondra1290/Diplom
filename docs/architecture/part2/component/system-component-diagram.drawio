@@ -1,0 +1,278 @@
+<mxfile host="65bd71144e" compressed="false">
+    <diagram id="pam-component-architecture" name="Компоненты">
+        <mxGraphModel dx="1131" dy="547" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1920" pageHeight="1250" math="0" shadow="0">
+            <root>
+                <mxCell id="0"/>
+                <mxCell id="1" parent="0"/>
+                <mxCell id="title" parent="1" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;fontFamily=Arial;fontSize=20;fontStyle=1;fontColor=#000000;" value="Компонентная архитектура системы управления привилегированным доступом" vertex="1">
+                    <mxGeometry height="42" width="865" x="497.5" y="20" as="geometry"/>
+                </mxCell>
+                <mxCell id="pkg-clients" parent="1" style="swimlane;html=1;horizontal=1;startSize=34;container=1;collapsible=0;rounded=0;shadow=0;glass=0;whiteSpace=wrap;fontFamily=Arial;fontSize=14;fontStyle=1;fontColor=#000000;fillColor=#FFFFFF;swimlaneFillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.5;" value="Клиентские компоненты" vertex="1">
+                    <mxGeometry height="317.5" width="270" x="110" y="176.5" as="geometry"/>
+                </mxCell>
+                <mxCell id="cmp-enrollment-client" parent="pkg-clients" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=28;fontFamily=Arial;fontSize=12;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;shadow=0;glass=0;rounded=0;" value="Клиент регистрации&lt;br&gt;доверенного рабочего места,&lt;br&gt;программного сертификата&lt;br&gt;и аппаратного токена" vertex="1">
+                    <mxGeometry height="85" width="250" y="207.5" as="geometry"/>
+                </mxCell>
+                <mxCell id="cmp-frontend" parent="pkg-clients" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=28;fontFamily=Arial;fontSize=12;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;shadow=0;glass=0;rounded=0;" value="Веб-интерфейс&lt;br&gt;&lt;b&gt;React / Vite&lt;/b&gt;" vertex="1">
+                    <mxGeometry height="60" width="210" x="20" y="83.5" as="geometry"/>
+                </mxCell>
+                <mxCell id="pkg-pam" parent="1" style="swimlane;html=1;horizontal=1;startSize=34;container=1;collapsible=0;rounded=0;shadow=0;glass=0;whiteSpace=wrap;fontFamily=Arial;fontSize=14;fontStyle=1;fontColor=#000000;fillColor=#FFFFFF;swimlaneFillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.5;" value="Программный комплекс PAM" vertex="1">
+                    <mxGeometry height="610" width="598" x="590" y="80" as="geometry"/>
+                </mxCell>
+                <mxCell id="cmp-resources" parent="pkg-pam" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=28;fontFamily=Arial;fontSize=12;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;shadow=0;glass=0;rounded=0;" value="Каталог ресурсов и соединители&lt;br&gt;&lt;b&gt;ResourceModule / AccessModule&lt;/b&gt;" vertex="1">
+                    <mxGeometry height="50" width="245" x="259" y="342" as="geometry"/>
+                </mxCell>
+                <mxCell id="cmp-diagnostics" parent="pkg-pam" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=28;fontFamily=Arial;fontSize=12;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;shadow=0;glass=0;rounded=0;" value="Диагностика системы и ресурсов&lt;br&gt;&lt;b&gt;DiagnosticsModule&lt;/b&gt;" vertex="1">
+                    <mxGeometry height="50" width="260" x="220" y="519" as="geometry"/>
+                </mxCell>
+                <mxCell id="edge-diagnostics-resources" edge="1" parent="pkg-pam" source="cmp-diagnostics" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;dashed=1;dashPattern=6 4;strokeColor=#000000;strokeWidth=1.25;endArrow=open;endFill=0;endSize=8;exitX=0.624;exitY=0.007;entryX=0.5;entryY=1;exitDx=0;exitDy=0;exitPerimeter=0;" target="cmp-resources" value="">
+                    <mxGeometry relative="1" x="-0.1292" as="geometry">
+                        <Array as="points"/>
+                    </mxGeometry>
+                </mxCell>
+                <mxCell id="cmp-state-audit" parent="pkg-pam" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=28;fontFamily=Arial;fontSize=12;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;shadow=0;glass=0;rounded=0;" value="Состояние, аудит и фоновые задания&lt;br&gt;&lt;b&gt;TypeORM / AuditModule / RuntimeModule&lt;/b&gt;" vertex="1">
+                    <mxGeometry height="60" width="270" x="60" y="410" as="geometry"/>
+                </mxCell>
+                <mxCell id="edge-diagnostics-state" edge="1" parent="pkg-pam" source="cmp-diagnostics" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;dashed=1;dashPattern=6 4;strokeColor=#000000;strokeWidth=1.25;endArrow=open;endFill=0;endSize=8;exitX=0.3;exitY=0;entryX=0.5;entryY=1;" target="cmp-state-audit" value="">
+                    <mxGeometry relative="1" x="0.1184" as="geometry">
+                        <Array as="points">
+                            <mxPoint x="298" y="500"/>
+                            <mxPoint x="195" y="500"/>
+                        </Array>
+                    </mxGeometry>
+                </mxCell>
+                <mxCell id="cmp-security" parent="pkg-pam" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=28;fontFamily=Arial;fontSize=12;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;shadow=0;glass=0;rounded=0;" value="Политики, секреты, PKI&lt;br&gt;и криптографическая подпись&lt;br&gt;&lt;b&gt;IntegrationsModule&lt;/b&gt;" vertex="1">
+                    <mxGeometry height="65" width="245" x="334" y="205" as="geometry"/>
+                </mxCell>
+                <mxCell id="edge-diagnostics-security" edge="1" parent="pkg-pam" source="cmp-diagnostics" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;dashed=1;dashPattern=6 4;strokeColor=#000000;strokeWidth=1.25;endArrow=open;endFill=0;endSize=8;exitX=1.004;exitY=0.111;exitDx=0;exitDy=0;exitPerimeter=0;" value="">
+                    <mxGeometry relative="1" x="-0.1716" as="geometry">
+                        <mxPoint x="520" y="272.15" as="targetPoint"/>
+                    </mxGeometry>
+                </mxCell>
+                <mxCell id="cmp-identity" parent="pkg-pam" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=28;fontFamily=Arial;fontSize=12;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;shadow=0;glass=0;rounded=0;" value="Сертификатная идентификация&lt;br&gt;и каталог пользователей&lt;br&gt;&lt;b&gt;AuthModule / LdapModule&lt;/b&gt;" vertex="1">
+                    <mxGeometry height="65" width="245" x="45" y="180" as="geometry"/>
+                </mxCell>
+                <mxCell id="edge-diagnostics-identity" edge="1" parent="pkg-pam" source="cmp-diagnostics" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;dashed=1;dashPattern=6 4;strokeColor=#000000;strokeWidth=1.25;endArrow=open;endFill=0;endSize=8;exitX=0;exitY=0.3;entryX=0;entryY=0.8;exitDx=0;exitDy=0;" target="cmp-identity" value="">
+                    <mxGeometry relative="1" x="-0.0901" as="geometry">
+                        <Array as="points">
+                            <mxPoint x="45" y="534"/>
+                        </Array>
+                    </mxGeometry>
+                </mxCell>
+                <mxCell id="pkg-external" parent="1" style="swimlane;html=1;horizontal=1;startSize=34;container=1;collapsible=0;rounded=0;shadow=0;glass=0;whiteSpace=wrap;fontFamily=Arial;fontSize=14;fontStyle=1;fontColor=#000000;fillColor=#FFFFFF;swimlaneFillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.5;" value="Внешние компоненты-поставщики" vertex="1">
+                    <mxGeometry height="610" width="300" x="1419" y="24" as="geometry"/>
+                </mxCell>
+                <mxCell id="ext-openldap" parent="pkg-external" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=28;fontFamily=Arial;fontSize=12;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;shadow=0;glass=0;rounded=0;" value="«external»&lt;br&gt;&lt;b&gt;OpenLDAP&lt;/b&gt;" vertex="1">
+                    <mxGeometry height="50" width="260" x="20" y="77" as="geometry"/>
+                </mxCell>
+                <mxCell id="ext-opa" parent="pkg-external" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=28;fontFamily=Arial;fontSize=12;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;shadow=0;glass=0;rounded=0;" value="«external»&amp;nbsp;&lt;div&gt;&lt;b&gt;OPA&lt;/b&gt;&lt;/div&gt;" vertex="1">
+                    <mxGeometry height="50" width="260" x="20" y="152" as="geometry"/>
+                </mxCell>
+                <mxCell id="ext-targets" parent="pkg-external" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=28;fontFamily=Arial;fontSize=12;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;shadow=0;glass=0;rounded=0;" value="«external»&lt;br&gt;&lt;b&gt;Целевые системы&lt;/b&gt;" vertex="1">
+                    <mxGeometry height="50" width="260" x="20" y="380" as="geometry"/>
+                </mxCell>
+                <mxCell id="ext-postgres" parent="pkg-external" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=28;fontFamily=Arial;fontSize=12;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;shadow=0;glass=0;rounded=0;" value="«external»&amp;nbsp;&lt;div&gt;&lt;b&gt;PostgreSQL&lt;/b&gt;&lt;br&gt;password_manager&lt;/div&gt;" vertex="1">
+                    <mxGeometry height="65" width="260" x="20" y="300" as="geometry"/>
+                </mxCell>
+                <mxCell id="ext-vault" parent="pkg-external" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=28;fontFamily=Arial;fontSize=12;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;shadow=0;glass=0;rounded=0;" value="«external»&amp;nbsp;&lt;div&gt;&lt;b&gt;HashiCorp Vault&lt;/b&gt;&lt;br&gt;KV v2 / AppRole / PKI / Transit&lt;/div&gt;" vertex="1">
+                    <mxGeometry height="60" width="260" x="20" y="221" as="geometry"/>
+                </mxCell>
+                <mxCell id="ext-crypto" parent="pkg-external" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=28;fontFamily=Arial;fontSize=12;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;shadow=0;glass=0;rounded=0;" value="«external»&lt;br&gt;&lt;b&gt;Криптографический поставщик&lt;/b&gt;&lt;br&gt;TPM или аппаратный токен" vertex="1">
+                    <mxGeometry height="65" width="260" x="20" y="444" as="geometry"/>
+                </mxCell>
+                <mxCell id="ext-audit-receivers" parent="pkg-external" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=28;fontFamily=Arial;fontSize=12;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;shadow=0;glass=0;rounded=0;" value="«external, optional»&lt;br&gt;&lt;b&gt;Приёмник контрольных точек&lt;/b&gt;&lt;br&gt;и получатель оповещений" vertex="1">
+                    <mxGeometry height="60" width="260" x="20" y="526" as="geometry"/>
+                </mxCell>
+                <mxCell id="if-pam-api" parent="1" style="whiteSpace=wrap;html=1;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=11;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;shadow=0;glass=0;rounded=0;" value="«interface»&lt;br&gt;&lt;b&gt;IPamApi&lt;/b&gt;&lt;br&gt;HTTPS" vertex="1">
+                    <mxGeometry height="60" width="115" x="437.5" y="253" as="geometry"/>
+                </mxCell>
+                <mxCell id="if-enrollment-api" parent="1" style="whiteSpace=wrap;html=1;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=11;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;shadow=0;glass=0;rounded=0;" value="«interface»&lt;br&gt;&lt;b&gt;IEnrollmentApi&lt;/b&gt;&lt;br&gt;HTTPS" vertex="1">
+                    <mxGeometry height="60" width="122.5" x="433.75" y="396.5" as="geometry"/>
+                </mxCell>
+                <mxCell id="if-diagnostics-api" parent="1" style="whiteSpace=wrap;html=1;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=11;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;shadow=0;glass=0;rounded=0;" value="«interface»&lt;br&gt;&lt;b&gt;IDiagnosticsApi&lt;/b&gt;&lt;br&gt;HTTPS" vertex="1">
+                    <mxGeometry height="65" width="130" x="430" y="607.5" as="geometry"/>
+                </mxCell>
+                <mxCell id="cmp-access-broker" parent="1" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=28;fontFamily=Arial;fontSize=12;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;shadow=0;glass=0;rounded=0;" value="Центральный сервер доступа&amp;nbsp;&lt;b&gt;NestJS&lt;/b&gt;&lt;br&gt;AccessModule / AdminModule" vertex="1">
+                    <mxGeometry height="65" width="320" x="730" y="135" as="geometry"/>
+                </mxCell>
+                <mxCell id="edge-frontend-pam-api" edge="1" parent="1" source="cmp-frontend" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;dashed=1;dashPattern=6 4;strokeColor=#000000;strokeWidth=1.25;endArrow=open;endFill=0;endSize=8;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" target="if-pam-api" value="">
+                    <mxGeometry relative="1" as="geometry">
+                        <Array as="points">
+                            <mxPoint x="340" y="282.5"/>
+                        </Array>
+                    </mxGeometry>
+                </mxCell>
+                <mxCell id="edge-access-pam-api" edge="1" parent="1" source="cmp-access-broker" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;dashed=1;dashPattern=6 4;strokeColor=#000000;strokeWidth=1.25;endArrow=block;endFill=0;endSize=10;exitX=0;exitY=0.45;entryX=1;entryY=0.35;" target="if-pam-api" value="">
+                    <mxGeometry relative="1" x="0.0008" as="geometry">
+                        <Array as="points">
+                            <mxPoint x="730" y="160"/>
+                            <mxPoint x="580" y="160"/>
+                            <mxPoint x="580" y="274"/>
+                        </Array>
+                    </mxGeometry>
+                </mxCell>
+                <mxCell id="edge-enrollment-client-api" edge="1" parent="1" source="cmp-enrollment-client" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;dashed=1;dashPattern=6 4;strokeColor=#000000;strokeWidth=1.25;endArrow=open;endFill=0;endSize=8;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" target="if-enrollment-api" value="">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="edge-access-enrollment-api" edge="1" parent="1" source="cmp-access-broker" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;dashed=1;dashPattern=6 4;strokeColor=#000000;strokeWidth=1.25;endArrow=block;endFill=0;endSize=10;exitX=0;exitY=0.75;entryX=1;entryY=0.5;" target="if-enrollment-api" value="">
+                    <mxGeometry relative="1" x="0.5609" as="geometry">
+                        <Array as="points">
+                            <mxPoint x="600" y="183.8"/>
+                            <mxPoint x="600" y="427.5"/>
+                        </Array>
+                    </mxGeometry>
+                </mxCell>
+                <mxCell id="edge-frontend-diagnostics-api" edge="1" parent="1" source="cmp-frontend" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;dashed=1;dashPattern=6 4;strokeColor=#000000;strokeWidth=1.25;endArrow=open;endFill=0;endSize=8;exitX=1;exitY=0.8;entryX=0;entryY=0.5;" target="if-diagnostics-api" value="">
+                    <mxGeometry relative="1" x="0.8226" as="geometry">
+                        <Array as="points">
+                            <mxPoint x="340" y="309.5"/>
+                            <mxPoint x="410" y="309.5"/>
+                            <mxPoint x="410" y="640"/>
+                        </Array>
+                    </mxGeometry>
+                </mxCell>
+                <mxCell id="edge-diagnostics-api" edge="1" parent="1" source="cmp-diagnostics" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;dashed=1;dashPattern=6 4;strokeColor=#000000;strokeWidth=1.25;endArrow=block;endFill=0;endSize=10;exitX=-0.005;exitY=0.816;entryX=1;entryY=0.5;exitDx=0;exitDy=0;exitPerimeter=0;" target="if-diagnostics-api" value="">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="edge-access-identity" edge="1" parent="1" source="cmp-access-broker" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;dashed=1;dashPattern=6 4;strokeColor=#000000;strokeWidth=1.25;endArrow=open;endFill=0;endSize=8;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;exitX=0.206;exitY=1.013;entryX=0.5;entryY=0;exitDx=0;exitDy=0;exitPerimeter=0;" target="cmp-identity" value="IIdentity">
+                    <mxGeometry relative="1" x="0.2301" as="geometry">
+                        <mxPoint as="offset"/>
+                    </mxGeometry>
+                </mxCell>
+                <mxCell id="edge-access-security" edge="1" parent="1" source="cmp-access-broker" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;dashed=1;dashPattern=6 4;strokeColor=#000000;strokeWidth=1.25;endArrow=open;endFill=0;endSize=8;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;exitX=0.7;exitY=1;entryX=0.5;entryY=0;" target="cmp-security" value="IPolicyAndSecrets">
+                    <mxGeometry relative="1" x="-0.0026" as="geometry">
+                        <Array as="points">
+                            <mxPoint x="954" y="240"/>
+                            <mxPoint x="1046.5" y="240"/>
+                        </Array>
+                    </mxGeometry>
+                </mxCell>
+                <mxCell id="edge-access-state" edge="1" parent="1" source="cmp-access-broker" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;dashed=1;dashPattern=6 4;strokeColor=#000000;strokeWidth=1.25;endArrow=open;endFill=0;endSize=8;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;exitX=0.344;exitY=0.997;entryX=0.5;entryY=0;exitDx=0;exitDy=0;exitPerimeter=0;" target="cmp-state-audit" value="IStateAndAudit">
+                    <mxGeometry relative="1" x="0.4459" as="geometry">
+                        <mxPoint as="offset"/>
+                        <Array as="points">
+                            <mxPoint x="840.1" y="230"/>
+                            <mxPoint x="890" y="230"/>
+                            <mxPoint x="890" y="380"/>
+                            <mxPoint x="785" y="380"/>
+                        </Array>
+                    </mxGeometry>
+                </mxCell>
+                <mxCell id="edge-access-resources" edge="1" parent="1" source="cmp-access-broker" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;dashed=1;dashPattern=6 4;strokeColor=#000000;strokeWidth=1.25;endArrow=open;endFill=0;endSize=8;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;exitX=0.563;exitY=1;entryX=0.5;entryY=0;exitDx=0;exitDy=0;exitPerimeter=0;" target="cmp-resources" value="IResourceAccess">
+                    <mxGeometry relative="1" x="0.6077" as="geometry">
+                        <mxPoint as="offset"/>
+                        <Array as="points">
+                            <mxPoint x="910.2" y="380"/>
+                            <mxPoint x="972.5" y="380"/>
+                        </Array>
+                    </mxGeometry>
+                </mxCell>
+                <mxCell id="edge-identity-ldaps" edge="1" parent="1" source="cmp-identity" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;dashed=1;dashPattern=6 4;strokeColor=#000000;strokeWidth=1.25;endArrow=open;endFill=0;endSize=8;exitX=1;exitY=0.25;entryX=0;entryY=0.5;" target="if-ldaps" value="">
+                    <mxGeometry relative="1" x="-0.0015" as="geometry">
+                        <Array as="points">
+                            <mxPoint x="880" y="260"/>
+                            <mxPoint x="1140" y="260"/>
+                            <mxPoint x="1140" y="125.5"/>
+                        </Array>
+                    </mxGeometry>
+                </mxCell>
+                <mxCell id="edge-security-opa" edge="1" parent="1" source="cmp-security" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;dashed=1;dashPattern=6 4;strokeColor=#000000;strokeWidth=1.25;endArrow=open;endFill=0;endSize=8;exitX=1;exitY=0.25;entryX=0;entryY=0.5;" target="if-opa" value="">
+                    <mxGeometry relative="1" x="-0.0019" as="geometry">
+                        <Array as="points">
+                            <mxPoint x="1180" y="301.3"/>
+                            <mxPoint x="1180" y="201"/>
+                        </Array>
+                    </mxGeometry>
+                </mxCell>
+                <mxCell id="edge-security-vault" edge="1" parent="1" source="cmp-security" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;dashed=1;dashPattern=6 4;strokeColor=#000000;strokeWidth=1.25;endArrow=open;endFill=0;endSize=8;exitX=1;exitY=0.75;entryX=0;entryY=0.5;" target="if-vault" value="">
+                    <mxGeometry relative="1" x="-0.0933" as="geometry">
+                        <Array as="points">
+                            <mxPoint x="1169" y="330"/>
+                            <mxPoint x="1200" y="330"/>
+                            <mxPoint x="1200" y="275"/>
+                        </Array>
+                    </mxGeometry>
+                </mxCell>
+                <mxCell id="edge-state-postgres" edge="1" parent="1" source="cmp-state-audit" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;dashed=1;dashPattern=6 4;strokeColor=#000000;strokeWidth=1.25;endArrow=open;endFill=0;endSize=8;exitX=1;exitY=0.35;entryX=0;entryY=0.5;" target="if-postgres" value="">
+                    <mxGeometry relative="1" x="-0.0749" as="geometry">
+                        <Array as="points">
+                            <mxPoint x="920" y="522.8"/>
+                            <mxPoint x="1140" y="522.8"/>
+                            <mxPoint x="1140" y="356.5"/>
+                        </Array>
+                    </mxGeometry>
+                </mxCell>
+                <mxCell id="edge-resources-target" edge="1" parent="1" source="cmp-resources" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;dashed=1;dashPattern=6 4;strokeColor=#000000;strokeWidth=1.25;endArrow=open;endFill=0;endSize=8;exitX=1;exitY=0.65;entryX=0;entryY=0.5;" target="if-target" value="">
+                    <mxGeometry relative="1" x="0.2656" as="geometry">
+                        <Array as="points">
+                            <mxPoint x="1170" y="454.5"/>
+                            <mxPoint x="1170" y="429"/>
+                        </Array>
+                    </mxGeometry>
+                </mxCell>
+                <mxCell id="edge-enrollment-crypto" edge="1" parent="1" source="cmp-enrollment-client" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;dashed=1;dashPattern=6 4;strokeColor=#000000;strokeWidth=1.25;endArrow=open;endFill=0;endSize=8;exitX=1;exitY=0.85;entryX=0;entryY=0.5;" target="if-local-crypto" value="">
+                    <mxGeometry relative="1" x="-0.0533" as="geometry">
+                        <Array as="points">
+                            <mxPoint x="390" y="456.3"/>
+                            <mxPoint x="390" y="716.5"/>
+                            <mxPoint x="1200" y="716.5"/>
+                            <mxPoint x="1200" y="496"/>
+                        </Array>
+                    </mxGeometry>
+                </mxCell>
+                <mxCell id="edge-state-audit-receiver" edge="1" parent="1" source="cmp-state-audit" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;dashed=1;dashPattern=6 4;strokeColor=#000000;strokeWidth=1.25;endArrow=open;endFill=0;endSize=8;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.8;entryX=0;entryY=0.5;" target="if-audit-receiver" value="необязательная доставка">
+                    <mxGeometry relative="1" x="0.2795" as="geometry">
+                        <mxPoint as="offset"/>
+                        <Array as="points">
+                            <mxPoint x="920" y="540"/>
+                            <mxPoint x="1120" y="540"/>
+                            <mxPoint x="1120" y="580"/>
+                        </Array>
+                    </mxGeometry>
+                </mxCell>
+                <mxCell id="if-target" parent="1" style="whiteSpace=wrap;html=1;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=11;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;shadow=0;glass=0;rounded=0;" value="«interface»&lt;br&gt;&lt;b&gt;ITargetProtocol&lt;/b&gt;" vertex="1">
+                    <mxGeometry height="42" width="170" x="1225" y="408" as="geometry"/>
+                </mxCell>
+                <mxCell id="edge-target-interface" edge="1" parent="1" source="ext-targets" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;dashed=1;dashPattern=6 4;strokeColor=#000000;strokeWidth=1.25;endArrow=block;endFill=0;endSize=10;exitX=0;exitY=0.5;entryX=1;entryY=0.5;" target="if-target" value="">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="if-local-crypto" parent="1" style="whiteSpace=wrap;html=1;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=11;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;shadow=0;glass=0;rounded=0;" value="«interface»&lt;br&gt;&lt;b&gt;ILocalCrypto&lt;/b&gt;" vertex="1">
+                    <mxGeometry height="50" width="170" x="1225" y="471" as="geometry"/>
+                </mxCell>
+                <mxCell id="edge-crypto-interface" edge="1" parent="1" source="ext-crypto" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;dashed=1;dashPattern=6 4;strokeColor=#000000;strokeWidth=1.25;endArrow=block;endFill=0;endSize=10;exitX=0;exitY=0.5;entryX=1;entryY=0.5;" target="if-local-crypto" value="">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="if-audit-receiver" parent="1" style="whiteSpace=wrap;html=1;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=11;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;shadow=0;glass=0;rounded=0;" value="«interface»&lt;br&gt;&lt;b&gt;IAuditReceiver&lt;/b&gt;" vertex="1">
+                    <mxGeometry height="50" width="170" x="1225" y="555" as="geometry"/>
+                </mxCell>
+                <mxCell id="if-vault" parent="1" style="whiteSpace=wrap;html=1;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=11;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;shadow=0;glass=0;rounded=0;" value="«interface»&lt;br&gt;&lt;b&gt;Vault HTTPS&lt;/b&gt;" vertex="1">
+                    <mxGeometry height="50" width="170" x="1225" y="250" as="geometry"/>
+                </mxCell>
+                <mxCell id="edge-vault-interface" edge="1" parent="1" source="ext-vault" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;dashed=1;dashPattern=6 4;strokeColor=#000000;strokeWidth=1.25;endArrow=block;endFill=0;endSize=10;exitX=0;exitY=0.5;entryX=1;entryY=0.5;" target="if-vault" value="">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="if-opa" parent="1" style="whiteSpace=wrap;html=1;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=11;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;shadow=0;glass=0;rounded=0;" value="«interface»&lt;br&gt;&lt;b&gt;OPA REST&lt;/b&gt;" vertex="1">
+                    <mxGeometry height="50" width="170" x="1225" y="176" as="geometry"/>
+                </mxCell>
+                <mxCell id="edge-opa-interface" edge="1" parent="1" source="ext-opa" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;dashed=1;dashPattern=6 4;strokeColor=#000000;strokeWidth=1.25;endArrow=block;endFill=0;endSize=10;exitX=0;exitY=0.5;entryX=1;entryY=0.5;" target="if-opa" value="">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="if-ldaps" parent="1" style="whiteSpace=wrap;html=1;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=11;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;shadow=0;glass=0;rounded=0;" value="«interface»&lt;br&gt;&lt;b&gt;LDAPS&lt;/b&gt;" vertex="1">
+                    <mxGeometry height="42" width="170" x="1225" y="105" as="geometry"/>
+                </mxCell>
+                <mxCell id="edge-openldap-interface" edge="1" parent="1" source="ext-openldap" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;dashed=1;dashPattern=6 4;strokeColor=#000000;strokeWidth=1.25;endArrow=block;endFill=0;endSize=10;exitX=0;exitY=0.5;entryX=1;entryY=0.5;" target="if-ldaps" value="">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="HDvWo6SAwNw8LaZl_dPh-9" edge="1" parent="1" source="ext-audit-receivers" style="edgeStyle=none;html=1;entryX=1;entryY=0.5;entryDx=0;entryDy=0;dashed=1;strokeWidth=1;dashPattern=8 8;" target="if-audit-receiver">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="if-postgres" parent="1" style="whiteSpace=wrap;html=1;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=11;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;shadow=0;glass=0;rounded=0;" value="«interface»&lt;br&gt;&lt;b&gt;PostgreSQL / TLS&lt;/b&gt;" vertex="1">
+                    <mxGeometry height="50" width="170" x="1225" y="331.5" as="geometry"/>
+                </mxCell>
+                <mxCell id="edge-postgres-interface" edge="1" parent="1" source="ext-postgres" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;dashed=1;dashPattern=6 4;strokeColor=#000000;strokeWidth=1.25;endArrow=block;endFill=0;endSize=10;exitX=0;exitY=0.5;entryX=1;entryY=0.5;" target="if-postgres" value="">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+            </root>
+        </mxGraphModel>
+    </diagram>
+</mxfile>

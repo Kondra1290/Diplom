@@ -3,8 +3,11 @@ import type { FormEventHandler } from "react";
 import type {
   AccessAllowedResponse,
   AccessApprovalSummary,
+  OperationalHealthStatus,
   ResourceSummary,
 } from "./app-model";
+import { ScrollableTable, TablePagination } from "./TablePagination";
+import { usePaginatedRows } from "./useTablePagination";
 
 interface UserAccessPanelProps {
   hasRequestedAccess: boolean;
@@ -32,6 +35,30 @@ interface UserAccessPanelProps {
   correlationId?: string;
 }
 
+const RESOURCE_STATUS_LABELS: Record<OperationalHealthStatus, string> = {
+  UNKNOWN: "Ещё не проверен",
+  HEALTHY: "Доступен",
+  DEGRADED: "Нестабилен",
+  UNREACHABLE: "Нет соединения",
+  TIMEOUT: "Тайм-аут",
+  TLS_FAILED: "Ошибка TLS",
+  AUTH_FAILED: "Отказ аутентификации",
+  CONFIGURATION_ERROR: "Ошибка конфигурации",
+  DISABLED: "Отключён",
+};
+
+function resourceStatusClass(status: OperationalHealthStatus): string {
+  return status === "HEALTHY"
+    ? "diagnostic-status-ok"
+    : ["UNKNOWN", "DISABLED"].includes(status)
+      ? "diagnostic-status-unknown"
+      : "diagnostic-status-failed";
+}
+
+function formatResourceStatusDate(value?: string | null): string {
+  return value ? new Date(value).toLocaleString("ru-RU") : "—";
+}
+
 export function UserAccessPanel({
   hasRequestedAccess,
   catalogError,
@@ -57,27 +84,30 @@ export function UserAccessPanel({
   refreshPendingApproval,
   correlationId,
 }: UserAccessPanelProps) {
+  const resourceStatusPages = usePaginatedRows(resources);
+
   return (
     <div
       className={`content-grid ${hasRequestedAccess ? "" : "result-hidden"}`}
     >
-      <section className="panel">
-        <div className="panel-heading">
-          <div>
-            <p className="eyebrow">Новый запрос</p>
-            <h2>Выберите ресурс</h2>
+      <div className="user-access-primary-column">
+        <section className="panel">
+          <div className="panel-heading">
+            <div>
+              <p className="eyebrow">Новый запрос</p>
+              <h2>Выберите ресурс</h2>
+            </div>
+            <span className="step">01</span>
           </div>
-          <span className="step">01</span>
-        </div>
 
-        {catalogError && (
-          <div className="message error-message">
-            <strong>Каталог недоступен</strong>
-            <p>{catalogError}</p>
-          </div>
-        )}
+          {catalogError && (
+            <div className="message error-message">
+              <strong>Каталог недоступен</strong>
+              <p>{catalogError}</p>
+            </div>
+          )}
 
-        <form onSubmit={requestAccess}>
+          <form onSubmit={requestAccess}>
           <label>
             Ресурс
             <select
@@ -104,9 +134,9 @@ export function UserAccessPanel({
 
           {selectedResource?.availableNow === false && (
             <p className="resource-availability-notice" role="status">
-              Ресурс назначен пользователю, но сейчас недоступен по сетевым или
-              временным условиям. Проверьте часы, дни недели, часовой пояс и
-              разрешённые IP-адреса в правах пользователя.
+              Доступ сейчас запрещён политикой. Проверьте часы, дни недели,
+              часовой пояс и разрешённые IP-адреса. Это не означает техническую
+              недоступность ресурса.
             </p>
           )}
 
@@ -144,15 +174,97 @@ export function UserAccessPanel({
             {isLoading
               ? "Обрабатываем запрос…"
               : selectedResource?.availableNow === false
-                ? "Ресурс сейчас недоступен"
+                ? "Доступ запрещён политикой"
                 : hasOpenApprovalForSelectedResource
                   ? "Заявка уже отправлена"
                   : selectedResource?.approvalRequired
                     ? "Отправить заявку"
                     : "Получить доступ"}
           </button>
-        </form>
-      </section>
+          </form>
+        </section>
+
+        <section className="panel user-resource-status-panel">
+          <div className="user-resource-status-heading">
+            <h3>Статусы доступных ресурсов</h3>
+            <p>
+              Статус доступа по правилам и результат последней технической
+              проверки. Данные обновляются автоматически.
+            </p>
+          </div>
+          <ScrollableTable
+            className="audit-table-wrap diagnostics-table-wrap user-resource-status-table"
+            ariaLabel="Статусы доступных пользователю ресурсов"
+            resetKey={`${resourceStatusPages.currentPage}:${resources.length}:${resources.map((item) => `${item.code}-${item.operationalStatus}-${item.availableNow}`).join("|")}`}
+          >
+          <table>
+            <thead>
+              <tr>
+                <th>Ресурс</th>
+                <th>Доступ по правилам</th>
+                <th>Техническое состояние</th>
+                <th>Проверен</th>
+              </tr>
+            </thead>
+            <tbody>
+              {resourceStatusPages.pageRows.map((item) => {
+                const operationalStatus = item.operationalStatus ?? "UNKNOWN";
+                return (
+                  <tr key={item.code}>
+                    <td>
+                      <strong>{item.name}</strong>
+                      <small>{item.code}</small>
+                    </td>
+                    <td>
+                      <span
+                        className={`diagnostic-status ${
+                          item.availableNow === false
+                            ? "diagnostic-status-unknown"
+                            : "diagnostic-status-ok"
+                        }`}
+                      >
+                        {item.availableNow === false
+                          ? "Вне условий доступа"
+                          : "Разрешён"}
+                      </span>
+                    </td>
+                    <td>
+                      <span
+                        className={`diagnostic-status ${resourceStatusClass(operationalStatus)}`}
+                      >
+                        {RESOURCE_STATUS_LABELS[operationalStatus]}
+                      </span>
+                      <small>
+                        {item.operationalMessage ??
+                          "Техническая проверка ещё не выполнялась"}
+                      </small>
+                    </td>
+                    <td>
+                      {formatResourceStatusDate(item.operationalCheckedAt)}
+                    </td>
+                  </tr>
+                );
+              })}
+              {resources.length === 0 && (
+                <tr>
+                  <td colSpan={4}>
+                    {isCatalogLoading
+                      ? "Статусы загружаются…"
+                      : "Доступных ресурсов нет."}
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+          </ScrollableTable>
+          <TablePagination
+            ariaLabel="Страницы статусов доступных ресурсов"
+            currentPage={resourceStatusPages.currentPage}
+            pageCount={resourceStatusPages.pageCount}
+            onPageChange={resourceStatusPages.setPage}
+          />
+        </section>
+      </div>
 
       {hasRequestedAccess && (
         <section className="panel result-panel" aria-live="polite">

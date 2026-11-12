@@ -2,7 +2,7 @@ import { TokenEnrollmentService } from './token-enrollment.service';
 
 describe('TokenEnrollmentService exclusive authentication binding', () => {
   function createService(options?: {
-    demoCertificateBound?: boolean;
+    softwareCertificateBound?: boolean;
     hardwareTokenBound?: boolean;
   }) {
     const queryBuilder = {
@@ -21,6 +21,7 @@ describe('TokenEnrollmentService exclusive authentication binding', () => {
       save: jest.fn(),
       update: jest.fn().mockResolvedValue({ affected: 0 }),
       find: jest.fn().mockResolvedValue([]),
+      findOneBy: jest.fn(),
       createQueryBuilder: jest.fn().mockReturnValue(queryBuilder),
     };
     const tokens = {
@@ -41,7 +42,7 @@ describe('TokenEnrollmentService exclusive authentication binding', () => {
       {
         hasBoundCertificateForUser: jest
           .fn()
-          .mockResolvedValue(options?.demoCertificateBound ?? false),
+          .mockResolvedValue(options?.softwareCertificateBound ?? false),
       } as never,
     );
     return { service, requests, tokens };
@@ -57,9 +58,9 @@ describe('TokenEnrollmentService exclusive authentication binding', () => {
     },
   };
 
-  it('allows a new token request while a demo certificate remains bound', async () => {
+  it('allows a token request to be prepared while a software certificate remains bound', async () => {
     const { service, requests } = createService({
-      demoCertificateBound: true,
+      softwareCertificateBound: true,
     });
     requests.save.mockImplementation((value: object) =>
       Promise.resolve({
@@ -80,7 +81,7 @@ describe('TokenEnrollmentService exclusive authentication binding', () => {
 
   it('keeps an existing hardware binding authoritative during replacement', async () => {
     const { service, requests } = createService({
-      demoCertificateBound: true,
+      softwareCertificateBound: true,
       hardwareTokenBound: true,
     });
     requests.save.mockImplementation((value: object) =>
@@ -97,5 +98,60 @@ describe('TokenEnrollmentService exclusive authentication binding', () => {
         context,
       ),
     ).resolves.toEqual(expect.objectContaining({ username: 'ivanov' }));
+  });
+
+  it('rejects hardware-token activation while a software certificate is bound', async () => {
+    const { service } = createService({
+      softwareCertificateBound: true,
+    });
+    const internalService = service as unknown as {
+      assertHardwareAuthenticationCanBeAssigned(
+        username: string,
+      ): Promise<void>;
+    };
+
+    await expect(
+      internalService.assertHardwareAuthenticationCanBeAssigned('ivanov'),
+    ).rejects.toThrow('Для пользователя уже действует программный сертификат');
+  });
+
+  it('starts a three-minute first-use window when the approver accepts the request', async () => {
+    const { service, requests } = createService();
+    const decidedAt = Date.now();
+    const row = {
+      id: 'request-1',
+      username: 'ivanov',
+      operation: 'NEW',
+      status: 'PENDING_APPROVAL',
+      requestedBy: 'admin1',
+      requestedAt: new Date(),
+      expiresAt: new Date(Date.now() + 86_400_000),
+      requestedValidityDays: 365,
+      decidedBy: null,
+      decidedAt: null,
+      activationExpiresAt: null,
+      decisionComment: null,
+      token: null,
+    };
+    requests.findOneBy.mockResolvedValue(row);
+    requests.save.mockImplementation((value: object) => Promise.resolve(value));
+
+    const result = await service.decide(row.id, 'APPROVED', {
+      username: 'approver1',
+      displayName: 'Approver',
+      groups: ['approvers'],
+      role: 'approver',
+      canManageSystem: false,
+      canApproveAccess: true,
+    });
+
+    expect(result.status).toBe('APPROVED');
+    expect(row.activationExpiresAt).toBeInstanceOf(Date);
+    expect(
+      row.activationExpiresAt!.getTime() - decidedAt,
+    ).toBeGreaterThanOrEqual(179_000);
+    expect(row.activationExpiresAt!.getTime() - decidedAt).toBeLessThanOrEqual(
+      181_000,
+    );
   });
 });

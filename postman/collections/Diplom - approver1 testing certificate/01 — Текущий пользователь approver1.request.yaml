@@ -1,0 +1,13 @@
+$kind: http-request
+url: "{{baseUrl}}/ldap/me"
+method: GET
+headers:
+  Accept: application/json
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Сертификат принят', () => pm.response.to.have.status(200));
+      pm.test('Определён approver1', () => { const body = pm.response.json(); pm.expect(body.username).to.eql(pm.environment.get('expectedUsername')); });
+      pm.test('Подтверждена отдельная роль согласующего', () => { const body = pm.response.json(); pm.expect(body.canApproveAccess).to.eql(true); pm.expect(body.canManageSystem).to.eql(false); pm.expect(body.groups).to.include('access-approvers'); });
+    language: text/javascript
+order: 1000

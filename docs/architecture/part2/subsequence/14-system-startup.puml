@@ -1,0 +1,63 @@
+@startuml
+!include _sequence-style.puml
+title Запуск программного комплекса и проверка готовности
+autonumber
+
+actor "Оператор стенда" as Operator
+participant "project.ps1" as Project
+database "PostgreSQL PAM\n5432" as PamDB
+database "Целевая PostgreSQL\n5433" as TargetDB
+database "OpenLDAP" as LDAP
+participant "Ресурсный шлюз Nginx" as Gateway
+participant "OPA" as OPA
+collections "Vault" as Vault
+participant "Backend NestJS" as Backend
+participant "Frontend Vite" as Frontend
+participant "Локальный агент\nдоверенного устройства" as Agent
+
+Operator -> Project : Start
+Project -> Project : Загрузить конфигурацию и проверить обязательные файлы
+Project -> PamDB : Проверить TLS и доступность служебной базы
+PamDB --> Project : Готова
+Project -> TargetDB : Проверить отдельный целевой экземпляр
+TargetDB --> Project : Готов
+Project -> Project : Применить нумерованные миграции\nи проверить их контрольные суммы
+Project -> LDAP : Проверить LDAPS и структуру каталога
+LDAP --> Project : Каталог готов
+Project -> Gateway : Проверить взаимную TLS-аутентификацию к ресурсам
+Gateway --> Project : Шлюз готов
+
+Project -> OPA : Запустить или проверить процесс
+OPA --> Project : Политики загружены
+Project -> Vault : Запустить или подключить хранилище
+Vault --> Project : Состояние инициализации и блокировки
+Project -> Vault : Разблокировать разрешённым способом\nи настроить аудит, PKI, Transit и роли
+Vault --> Project : Подсистемы готовы
+Project -> Vault : Выпустить обёрнутые SecretID\nдля чтения и ротации
+Vault --> Project : Одноразовые обёрнутые значения
+
+Project -> Backend : Запустить с краткоживущими параметрами процесса
+Backend -> PamDB : Захватить аренду единственного исполнителя
+PamDB --> Backend : Аренда предоставлена
+Backend -> Vault : Однократно развернуть SecretID и получить маркеры AppRole
+Vault --> Backend : Краткоживущие маркеры
+Backend -> Backend : Запустить основной HTTPS, Enrollment Agent,\nконтур устройства, портал и SSH-шлюз
+Backend --> Project : Порты готовы
+
+Project -> Frontend : Запустить HTTPS-клиент
+Frontend --> Project : Порт готов
+Project -> Agent : Запустить локальный агент при включённом контуре
+Agent --> Project : Петлевой интерфейс готов
+Project -> Backend : Запросить итоговую готовность
+Backend -> PamDB : Проверить служебную базу
+Backend -> LDAP : Проверить каталог
+Backend -> OPA : Проверить вычислитель политики
+Backend -> Vault : Проверить хранилище
+Backend --> Project : Система готова
+Project --> Operator : Адреса и состояние процессов
+
+alt Обязательная зависимость не готова
+  Project --> Operator : Прервать запуск с указанием компонента
+end
+@enduml
+

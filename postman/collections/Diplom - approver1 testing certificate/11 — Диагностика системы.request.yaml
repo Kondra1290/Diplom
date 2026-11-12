@@ -1,0 +1,12 @@
+$kind: http-request
+url: "{{baseUrl}}/operations/diagnostics"
+method: GET
+headers:
+  Accept: application/json
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Диагностика доступна согласующему', () => pm.response.to.have.status(200));
+      pm.test('Общий статус HEALTHY', () => pm.expect(pm.response.json().status).to.eql('HEALTHY'));
+    language: text/javascript
+order: 11000

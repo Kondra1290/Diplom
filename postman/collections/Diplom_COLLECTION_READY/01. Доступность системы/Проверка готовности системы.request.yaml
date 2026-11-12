@@ -1,0 +1,17 @@
+$kind: http-request
+description: Проверяет готовность приложения и доступность базы данных.
+url: "{{baseUrl}}/health/ready"
+method: GET
+headers:
+  Accept: application/json
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test("Система и база данных готовы", function () {
+          pm.response.to.have.status(200);
+          const body = pm.response.json();
+          pm.expect(body.status).to.eql("ready");
+          pm.expect(body.database).to.eql("available");
+      });
+    language: text/javascript
+order: 3000

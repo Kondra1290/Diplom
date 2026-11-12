@@ -9,34 +9,24 @@ import { randomUUID } from 'node:crypto';
 import { TLSSocket } from 'node:tls';
 
 import { AuditService } from '../audit/audit.service';
-import { normalizeCertificateSerialNumber } from './certificate-serial';
+import {
+  normalizeCertificateFingerprint,
+  normalizeCertificateSerialNumber,
+} from './certificate-serial';
+import { extractClientCertificateIdentity } from './certificate-identity';
 import { AuthenticatedRequest } from './client-identity.decorator';
 import { DemoCertificateRevocationService } from './demo-certificate-revocation.service';
-import {
-  isConfiguredHardwareAdminCertificate,
-  isHardwareAdminCertificateAllowed,
-  isTestAdminDemoCertificateAllowed,
-} from './hardware-admin-certificate-policy';
+import { isConfiguredHardwareAdminCertificate } from './hardware-admin-certificate-policy';
 import { HardwareTokenValidationService } from './hardware-token-validation.service';
+import {
+  readCookieValue,
+  TRUSTED_DEVICE_SESSION_COOKIE,
+  TrustedDeviceAccessService,
+} from './trusted-device-access.service';
+import { UserCertificateSelectionService } from './user-certificate-selection.service';
+import { TestingCertificateRegistryService } from './testing-certificate-registry.service';
 
-interface ClientCertificateIdentityFields {
-  subject?: { CN?: string | string[] };
-  subjectaltname?: string;
-}
-
-export function extractClientCertificateIdentity(
-  certificate: ClientCertificateIdentityFields,
-): string | undefined {
-  const uriIdentity = certificate.subjectaltname
-    ?.split(',')
-    .map((part) => part.trim())
-    .find((part) => part.startsWith('URI:urn:pam:user:'))
-    ?.slice('URI:urn:pam:user:'.length)
-    .trim();
-  if (uriIdentity) return uriIdentity;
-  const commonName = certificate.subject?.CN;
-  return (Array.isArray(commonName) ? commonName[0] : commonName)?.trim();
-}
+export { extractClientCertificateIdentity } from './certificate-identity';
 
 @Injectable()
 export class ClientCertificateGuard implements CanActivate {
@@ -46,6 +36,12 @@ export class ClientCertificateGuard implements CanActivate {
     private readonly hardwareTokens?: HardwareTokenValidationService,
     @Optional()
     private readonly auditService?: AuditService,
+    @Optional()
+    private readonly trustedDevices?: TrustedDeviceAccessService,
+    @Optional()
+    private readonly allowedCertificates?: UserCertificateSelectionService,
+    @Optional()
+    private readonly testingCertificates?: TestingCertificateRegistryService,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -65,9 +61,7 @@ export class ClientCertificateGuard implements CanActivate {
     const socket = request.socket;
 
     if (!(socket instanceof TLSSocket) || !socket.authorized) {
-      throw new UnauthorizedException(
-        'Требуется действительный клиентский сертификат',
-      );
+      return this.validateSessionRequest(request);
     }
 
     const certificate = socket.getPeerCertificate();
@@ -75,12 +69,15 @@ export class ClientCertificateGuard implements CanActivate {
 
     if (!identity) {
       throw new UnauthorizedException(
-        'Сертификат не содержит идентификатор пользователя',
+        'Сертификат не содержит единственный допустимый URI SAN пользователя',
       );
     }
 
     const serialNumber = normalizeCertificateSerialNumber(
       certificate.serialNumber ?? '',
+    );
+    const certificateFingerprint = normalizeCertificateFingerprint(
+      certificate.fingerprint256 ?? '',
     );
 
     if (!serialNumber) {
@@ -92,6 +89,9 @@ export class ClientCertificateGuard implements CanActivate {
     const registeredHardwareToken = this.hardwareTokens
       ? await this.hardwareTokens.isRegisteredCertificate(serialNumber)
       : false;
+    const testingCertificate =
+      !registeredHardwareToken &&
+      this.testingCertificates?.isAllowed(identity, serialNumber) === true;
 
     const quarantinedHardwareCertificate =
       !registeredHardwareToken &&
@@ -109,34 +109,43 @@ export class ClientCertificateGuard implements CanActivate {
       await this.hardwareTokens!.validateAndActivateFirstUse(
         identity,
         serialNumber,
+        certificateFingerprint,
         request.ip,
       );
     }
 
     let certificateKind: NonNullable<
       AuthenticatedRequest['clientCertificateKind']
-    > = registeredHardwareToken ? 'REGISTERED_HARDWARE_TOKEN' : 'SOFTWARE_DEMO';
+    > = registeredHardwareToken
+      ? 'REGISTERED_HARDWARE_TOKEN'
+      : testingCertificate
+        ? 'TESTING_EXPORTABLE'
+        : 'SOFTWARE_DEMO';
 
-    if (!registeredHardwareToken) {
-      const allowedTestAdministratorCertificate =
-        isTestAdminDemoCertificateAllowed(identity, serialNumber);
+    if (!registeredHardwareToken && !testingCertificate) {
+      const configuredHardwareAdminCertificate =
+        isConfiguredHardwareAdminCertificate(identity, serialNumber);
       if (
-        !allowedTestAdministratorCertificate &&
+        !configuredHardwareAdminCertificate &&
         (await this.hardwareTokens?.hasBoundTokenForOwner(identity))
       ) {
         throw new UnauthorizedException(
-          'Браузер предъявил старый программный сертификат пользователя. Перезапустите браузер и выберите аппаратный сертификат этого пользователя, выпущенный Password Manager Vault Intermediate CA',
+          'Предъявленный сертификат пользователя не зарегистрирован как действующий аппаратный токен',
         );
       }
 
-      if (!isHardwareAdminCertificateAllowed(identity, serialNumber)) {
+      if (
+        !configuredHardwareAdminCertificate &&
+        this.allowedCertificates &&
+        !(await this.allowedCertificates.listAllowedSerials()).includes(
+          serialNumber,
+        )
+      ) {
         throw new UnauthorizedException(
-          'Для системного администратора требуется разрешённый аппаратный сертификат Рутокен',
+          'Предъявленный программный сертификат не является текущим сертификатом пользователя',
         );
       }
 
-      const configuredHardwareAdminCertificate =
-        isConfiguredHardwareAdminCertificate(identity, serialNumber);
       if (configuredHardwareAdminCertificate) {
         certificateKind = 'CONFIGURED_ADMIN_TOKEN';
       }
@@ -145,7 +154,7 @@ export class ClientCertificateGuard implements CanActivate {
         (await this.demoCertificateRevocations.isRevoked(serialNumber))
       ) {
         throw new UnauthorizedException(
-          'Демонстрационный программный сертификат локально отозван или приостановлен',
+          'Программный сертификат локально отозван или приостановлен',
         );
       }
     }
@@ -154,6 +163,78 @@ export class ClientCertificateGuard implements CanActivate {
     request.clientCertificateSerialNumber = serialNumber;
     request.clientCertificateKind = certificateKind;
 
+    if (this.trustedDevices) {
+      try {
+        await this.trustedDevices.assertTrustedRequest(
+          request,
+          identity,
+          serialNumber,
+        );
+      } catch (error: unknown) {
+        await this.trustedDevices.recordAccessDenied(
+          identity,
+          request.ip,
+          error instanceof Error
+            ? error.message
+            : 'Проверка доверенного рабочего места не выполнена',
+        );
+        throw error;
+      }
+    }
+
+    return true;
+  }
+
+  private async validateSessionRequest(
+    request: AuthenticatedRequest,
+  ): Promise<boolean> {
+    if (!this.trustedDevices) {
+      throw new UnauthorizedException(
+        'Требуется действительный клиентский сертификат',
+      );
+    }
+    const token = readCookieValue(
+      request.headers.cookie,
+      process.env.TRUSTED_DEVICE_SESSION_COOKIE ??
+        TRUSTED_DEVICE_SESSION_COOKIE,
+    );
+    if (!token) {
+      throw new UnauthorizedException(
+        'Требуется действительная сессия доверенного рабочего места',
+      );
+    }
+    const session = await this.trustedDevices.authenticateSession(
+      token,
+      request.ip,
+    );
+    const normalizedSerial = normalizeCertificateSerialNumber(
+      session.userCertificateSerial,
+    );
+    if (
+      this.allowedCertificates &&
+      !(await this.allowedCertificates.listAllowedSerials()).includes(
+        normalizedSerial,
+      )
+    ) {
+      throw new UnauthorizedException(
+        'Сертификат текущей сессии приостановлен, отозван или больше не привязан к пользователю',
+      );
+    }
+    request.clientIdentity = session.username;
+    request.clientCertificateSerialNumber = normalizedSerial;
+    request.trustedDeviceId = session.deviceId;
+    request.trustedDeviceName = session.deviceName;
+    request.clientCertificateKind =
+      (await this.hardwareTokens?.isRegisteredCertificate(
+        session.userCertificateSerial,
+      ))
+        ? 'REGISTERED_HARDWARE_TOKEN'
+        : isConfiguredHardwareAdminCertificate(
+              session.username,
+              session.userCertificateSerial,
+            )
+          ? 'CONFIGURED_ADMIN_TOKEN'
+          : 'SOFTWARE_DEMO';
     return true;
   }
 

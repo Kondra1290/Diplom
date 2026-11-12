@@ -1,0 +1,8 @@
+$kind: collection
+description: Шаблоны решений согласующего. По умолчанию пропускаются. Укажите ID тестовой заявки, decision=reject|approve и allowMutations=true.
+scripts:
+  - type: http:beforeRequest
+    code: |-
+      if (pm.environment.get('allowMutations') !== 'true') pm.execution.skipRequest();
+      if (!['approve', 'reject'].includes(pm.environment.get('decision'))) throw new Error('decision должен быть approve или reject');
+    language: text/javascript

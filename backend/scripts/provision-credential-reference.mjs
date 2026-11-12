@@ -66,13 +66,15 @@ if (
     'grafana_basic_proxy',
     'form_cookie_proxy',
     'postgres_broker',
+    'ssh_broker',
+    'mail_broker',
   ].includes(connectorType)
 ) {
   throw new Error('Unsupported connector type');
 }
 
-if (!['https:', 'postgresql:'].includes(parsedTargetUrl.protocol)) {
-  throw new Error('Target URL must use HTTPS or PostgreSQL');
+if (!['https:', 'postgresql:', 'ssh:'].includes(parsedTargetUrl.protocol)) {
+  throw new Error('Target URL must use HTTPS, PostgreSQL or SSH');
 }
 
 if (secretInputs.length === 0) {

@@ -1,0 +1,6 @@
+$kind: collection
+description: Безопасные GET-запросы для проверки mTLS-сертификата approver1-testing и отдельной роли согласующего. Коллекция не содержит закрытых ключей и не изменяет состояние системы.
+scripts:
+  - type: http:beforeRequest
+    code: if (!pm.environment.get('baseUrl')) { throw new Error('Выберите окружение Diplom - approver1 testing'); }
+    language: text/javascript

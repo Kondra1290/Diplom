@@ -1,0 +1,13 @@
+$kind: http-request
+description: Read-only список пользователей. Запрос не должен зависеть от управляющего секрета LDAP в Vault.
+url: "{{baseUrl}}/admin/users"
+method: GET
+headers:
+  Accept: application/json
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Список пользователей загружен', () => { pm.response.to.have.status(200); pm.expect(pm.response.json()).to.be.an('array'); });
+      pm.test('В списке присутствует admin1', () => { pm.expect(pm.response.json().map(user => user.username)).to.include('admin1'); });
+    language: text/javascript
+order: 1000

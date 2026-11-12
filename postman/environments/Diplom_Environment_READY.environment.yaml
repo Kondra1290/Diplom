@@ -1,0 +1,10 @@
+name: Diplom_Environment_READY
+values:
+  - key: baseUrl
+    value: 'https://diplom.demo.test:3000'
+  - key: enrollmentUrl
+    value: 'https://diplom.demo.test:3443'
+  - key: trustedDeviceUrl
+    value: 'https://diplom.demo.test:3445'
+  - key: expectedUsername
+    value: petrov

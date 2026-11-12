@@ -3,14 +3,21 @@ export type ConnectorType =
   | 'demo_cookie_proxy'
   | 'grafana_basic_proxy'
   | 'form_cookie_proxy'
-  | 'postgres_broker';
+  | 'postgres_broker'
+  | 'ssh_broker'
+  | 'mail_broker';
 
 export interface ConnectorContract {
   type: ConnectorType;
   label: string;
   targetProtocols: readonly string[];
   credentialFields: readonly ['username', 'password'];
-  sessionKind: 'basic-proxy' | 'cookie-proxy' | 'postgres-client';
+  sessionKind:
+    | 'basic-proxy'
+    | 'cookie-proxy'
+    | 'postgres-client'
+    | 'ssh-client'
+    | 'mail-client';
   rotationStrategy: 'unsupported' | 'target-then-vault-cas';
   recoveryStrategy: 'unsupported' | 'vault-staged-candidate';
   usesHttpProxy: boolean;
@@ -85,6 +92,32 @@ export const CONNECTOR_CONTRACTS: Record<ConnectorType, ConnectorContract> = {
     supportsResourceActivityAudit: true,
     allowedMethods: ['GET', 'POST', 'PATCH', 'DELETE'],
   },
+  ssh_broker: {
+    type: 'ssh_broker',
+    label: 'SSH',
+    targetProtocols: ['ssh:'],
+    credentialFields: ['username', 'password'],
+    sessionKind: 'ssh-client',
+    rotationStrategy: 'unsupported',
+    recoveryStrategy: 'unsupported',
+    usesHttpProxy: false,
+    supportsCredentialRotation: false,
+    supportsResourceActivityAudit: true,
+    allowedMethods: [],
+  },
+  mail_broker: {
+    type: 'mail_broker',
+    label: 'Outlook Mail',
+    targetProtocols: ['https:'],
+    credentialFields: ['username', 'password'],
+    sessionKind: 'mail-client',
+    rotationStrategy: 'unsupported',
+    recoveryStrategy: 'unsupported',
+    usesHttpProxy: false,
+    supportsCredentialRotation: false,
+    supportsResourceActivityAudit: true,
+    allowedMethods: ['GET', 'POST', 'PATCH', 'DELETE'],
+  },
 };
 
 export function asConnectorType(value: unknown): ConnectorType | undefined {
@@ -92,7 +125,9 @@ export function asConnectorType(value: unknown): ConnectorType | undefined {
     value === 'demo_cookie_proxy' ||
     value === 'grafana_basic_proxy' ||
     value === 'form_cookie_proxy' ||
-    value === 'postgres_broker'
+    value === 'postgres_broker' ||
+    value === 'ssh_broker' ||
+    value === 'mail_broker'
     ? value
     : undefined;
 }

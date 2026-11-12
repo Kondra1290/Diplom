@@ -1,9 +1,6 @@
 import type { FormEvent } from "react";
 
-import type { ResourceAdministrationSummary } from "./app-model";
-
 interface ResourceApprovalPolicyModalProps {
-  resource: ResourceAdministrationSummary;
   justification: string;
   setJustification: (value: string) => void;
   isLoading: boolean;
@@ -13,7 +10,6 @@ interface ResourceApprovalPolicyModalProps {
 }
 
 export function ResourceApprovalPolicyModal({
-  resource,
   justification,
   setJustification,
   isLoading,
@@ -25,8 +21,6 @@ export function ResourceApprovalPolicyModal({
     event.preventDefault();
     void submit();
   }
-
-  const action = resource.approvalRequired ? "отключить" : "включить";
 
   return (
     <div
@@ -44,7 +38,6 @@ export function ResourceApprovalPolicyModal({
       >
         <div className="access-details-heading">
           <div>
-            <p className="eyebrow">Разделение полномочий</p>
             <h2 id="approval-policy-change-title">
               Запросить изменение согласования
             </h2>
@@ -52,11 +45,6 @@ export function ResourceApprovalPolicyModal({
         </div>
 
         <form className="user-modal-form" onSubmit={handleSubmit}>
-          <p>
-            Для ресурса <strong>{resource.name}</strong> требуется отдельное
-            решение согласующего. Запрашиваемое действие: {action} обязательное
-            согласование.
-          </p>
           <label>
             Обоснование
             <textarea

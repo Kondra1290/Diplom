@@ -1,0 +1,342 @@
+{
+  "info": {
+    "_postman_id": "ca063503-f212-46cc-8251-5c94e757103f",
+    "name": "Diplom_COLLECTION_READY",
+    "description": "Безопасные проверочные запросы к Lightweight PAM. Коллекция не содержит паролей, закрытых ключей и изменяющих состояние запросов.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "01. Доступность системы",
+      "item": [
+        {
+          "name": "Сведения о приложении",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Сервер отвечает без ошибки\", function () {",
+                  "    pm.expect(pm.response.code).to.be.below(500);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                ""
+              ]
+            },
+            "description": "Проверяет доступность точки входа приложения."
+          },
+          "response": []
+        },
+        {
+          "name": "Проверка работы процесса",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Процесс приложения работает\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "    pm.expect(pm.response.json().status).to.eql(\"ok\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/health/live",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "health",
+                "live"
+              ]
+            },
+            "description": "Проверяет, что серверный процесс запущен и обрабатывает запросы."
+          },
+          "response": []
+        },
+        {
+          "name": "Проверка готовности системы",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Система и база данных готовы\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "    const body = pm.response.json();",
+                  "    pm.expect(body.status).to.eql(\"ready\");",
+                  "    pm.expect(body.database).to.eql(\"available\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/health/ready",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "health",
+                "ready"
+              ]
+            },
+            "description": "Проверяет готовность приложения и доступность базы данных."
+          },
+          "response": []
+        },
+        {
+          "name": "Состояние OpenLDAP",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Служба каталогов настроена\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "    pm.expect(pm.response.json().configured).to.eql(true);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/ldap/status",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "ldap",
+                "status"
+              ]
+            },
+            "description": "Проверяет наличие настройки подключения к OpenLDAP."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "02. Клиентская аутентификация",
+      "item": [
+        {
+          "name": "Текущий пользователь по сертификату",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Клиентский сертификат принят\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test(\"Сертификат сопоставлен с ожидаемым пользователем\", function () {",
+                  "    const body = pm.response.json();",
+                  "    pm.expect(body.username).to.eql(pm.environment.get(\"expectedUsername\"));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/ldap/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "ldap",
+                "me"
+              ]
+            },
+            "description": "Проверяет цепочку: клиентский сертификат, определение личности и получение атрибутов пользователя из OpenLDAP."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "03. Доступ пользователя",
+      "item": [
+        {
+          "name": "Доступные ресурсы",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Список ресурсов получен\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "    pm.expect(pm.response.json()).to.be.an(\"array\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/resources",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "resources"
+              ]
+            },
+            "description": "Получает ресурсы, видимые текущему пользователю после проверки политик доступа."
+          },
+          "response": []
+        },
+        {
+          "name": "Мои заявки на согласование",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Список заявок получен\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "    pm.expect(pm.response.json()).to.be.an(\"array\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/access/approvals",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "access",
+                "approvals"
+              ]
+            },
+            "description": "Получает заявки на согласование, принадлежащие текущему пользователю."
+          },
+          "response": []
+        },
+        {
+          "name": "Мои активные сеансы",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Список сеансов получен\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "    pm.expect(pm.response.json()).to.be.an(\"array\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/access/sessions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "access",
+                "sessions"
+              ]
+            },
+            "description": "Получает активные сеансы доступа текущего пользователя."
+          },
+          "response": []
+        }
+      ]
+    }
+  ],
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "pm.request.headers.upsert({ key: \"Cache-Control\", value: \"no-cache\" });"
+        ]
+      }
+    }
+  ]
+}

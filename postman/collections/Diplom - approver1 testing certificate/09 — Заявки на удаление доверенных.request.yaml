@@ -1,0 +1,11 @@
+$kind: http-request
+name: 09 — Заявки на удаление доверенных устройств
+url: "{{baseUrl}}/approver/trusted-devices/deletion-requests"
+method: GET
+headers:
+  Accept: application/json
+scripts:
+  - type: afterResponse
+    code: pm.test('Заявки на удаление доступны', () => { pm.response.to.have.status(200); pm.expect(pm.response.json()).to.be.an('array'); });
+    language: text/javascript
+order: 9000

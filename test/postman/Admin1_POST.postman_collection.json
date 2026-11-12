@@ -1,0 +1,72 @@
+{
+  "info": {
+    "_postman_id": "419c1145-e047-41ab-91cc-826bc713c5cc",
+    "name": "Diplom - Admin1 POST tests",
+    "description": "POST-проверки администратора. Диагностические запросы безопасны. Запросы с префиксом MUTATION/CLEANUP выполняются только при allowMutations=true.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "event": [{
+    "listen": "prerequest",
+    "script": { "type": "text/javascript", "exec": [
+      "if (!pm.environment.get('testRunId')) { pm.environment.set('testRunId', Date.now().toString()); }",
+      "const guarded = /^\\[(MUTATION|CLEANUP)\\]/.test(pm.info.requestName);",
+      "if (guarded && pm.environment.get('allowMutations') !== 'true') { pm.execution.skipRequest(); }"
+    ] }
+  }],
+  "item": [
+    {
+      "name": "[SAFE] Обновить диагностику",
+      "request": { "method": "POST", "header": [{ "key": "Accept", "value": "application/json" }], "url": "{{baseUrl}}/operations/diagnostics/refresh" },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Диагностика обновлена', () => { pm.expect(pm.response.code).to.be.oneOf([200, 201]); pm.expect(pm.response.json().status).to.eql('HEALTHY'); });"] } }]
+    },
+    {
+      "name": "[SAFE] Проверить ресурс",
+      "request": { "method": "POST", "header": [{ "key": "Accept", "value": "application/json" }], "url": "{{baseUrl}}/operations/diagnostics/resources/{{resourceCode}}/check" },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Проверка ресурса выполнена', () => pm.expect(pm.response.code).to.be.oneOf([200, 201]));"] } }]
+    },
+    {
+      "name": "[MUTATION] Создать заявку изменения политики",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "Accept", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\n  \"approvalRequired\": {{requestedApprovalRequired}},\n  \"justification\": \"Postman testing request {{testRunId}}\"\n}" },
+        "url": "{{baseUrl}}/admin/resource-policy-changes/{{resourceCode}}"
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('Заявка создана', () => pm.expect(pm.response.code).to.be.oneOf([200, 201]));",
+        "const body = pm.response.json(); if (body.id) pm.environment.set('resourcePolicyChangeId', body.id);",
+        "pm.test('ID заявки сохранён', () => pm.expect(pm.environment.get('resourcePolicyChangeId')).to.match(/^[0-9a-f-]{36}$/i));"
+      ] } }]
+    },
+    {
+      "name": "[CLEANUP] Отменить заявку изменения политики",
+      "request": { "method": "POST", "header": [{ "key": "Accept", "value": "application/json" }], "url": "{{baseUrl}}/admin/resource-policy-changes/{{resourcePolicyChangeId}}/cancel" },
+      "event": [
+        { "listen": "prerequest", "script": { "type": "text/javascript", "exec": ["if (!pm.environment.get('resourcePolicyChangeId')) pm.execution.skipRequest();"] } },
+        { "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Заявка отменена', () => pm.expect(pm.response.code).to.be.oneOf([200, 201])); pm.environment.unset('resourcePolicyChangeId');"] } }
+      ]
+    },
+    {
+      "name": "[MUTATION] Создать заявку доверенного устройства",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "Accept", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\n  \"name\": \"Postman workstation {{testRunId}}\",\n  \"platform\": \"WINDOWS\",\n  \"validityDays\": 30,\n  \"justification\": \"Postman integration testing {{testRunId}}\",\n  \"inventoryNumber\": \"PM-{{testRunId}}\"\n}" },
+        "url": "{{baseUrl}}/admin/trusted-devices/enrollment-requests"
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('Заявка устройства создана', () => pm.expect(pm.response.code).to.be.oneOf([200, 201]));",
+        "const body = pm.response.json(); if (body.id) pm.environment.set('trustedDeviceEnrollmentId', body.id);",
+        "pm.test('ID заявки сохранён', () => pm.expect(pm.environment.get('trustedDeviceEnrollmentId')).to.match(/^[0-9a-f-]{36}$/i));"
+      ] } }]
+    },
+    {
+      "name": "[CLEANUP] Отменить заявку доверенного устройства",
+      "request": { "method": "POST", "header": [{ "key": "Accept", "value": "application/json" }], "url": "{{baseUrl}}/admin/trusted-devices/enrollment-requests/{{trustedDeviceEnrollmentId}}/cancel" },
+      "event": [
+        { "listen": "prerequest", "script": { "type": "text/javascript", "exec": ["if (!pm.environment.get('trustedDeviceEnrollmentId')) pm.execution.skipRequest();"] } },
+        { "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Заявка устройства отменена', () => pm.expect(pm.response.code).to.be.oneOf([200, 201])); pm.environment.unset('trustedDeviceEnrollmentId');"] } }
+      ]
+    }
+  ]
+}

@@ -9,7 +9,6 @@ import {
   Max,
   MaxLength,
   Min,
-  IsUUID,
 } from 'class-validator';
 
 export class CreateTokenEnrollmentDto {
@@ -32,29 +31,6 @@ export class TokenEnrollmentDecisionDto {
   @IsString()
   @MaxLength(1000)
   comment?: string;
-}
-
-export class CreateTestTokenRebindDto {
-  @IsOptional()
-  @IsUUID()
-  sourceTokenId?: string;
-
-  @IsOptional()
-  @Matches(/^[A-Fa-f0-9: -]{2,256}$/)
-  sourceConfiguredCertificateSerial?: string;
-
-  @IsOptional()
-  @Matches(/^[A-Za-z0-9._:-]{3,128}$/)
-  sourceDeviceSerial?: string;
-
-  @Matches(/^[a-z][a-z0-9._-]{2,63}$/)
-  username!: string;
-
-  @IsOptional()
-  @IsInt()
-  @Min(1)
-  @Max(825)
-  validityDays?: number;
 }
 
 export class SubmitTokenCsrDto {

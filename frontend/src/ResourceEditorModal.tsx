@@ -57,6 +57,8 @@ interface ResourceEditorModalProps {
   setSessionUnlimited: (value: boolean) => void;
   approvalRequired: boolean;
   setApprovalRequired: (value: boolean) => void;
+  criticalResource: boolean;
+  setCriticalResource: (value: boolean) => void;
   policyJustification: string;
   setPolicyJustification: (value: string) => void;
   requestApprovalPolicyChange: (
@@ -116,6 +118,8 @@ export function ResourceEditorModal({
   setSessionUnlimited: setNewResourceSessionUnlimited,
   approvalRequired: newResourceApprovalRequired,
   setApprovalRequired: setNewResourceApprovalRequired,
+  criticalResource: newResourceCriticalResource,
+  setCriticalResource: setNewResourceCriticalResource,
   policyJustification: resourcePolicyJustification,
   setPolicyJustification: setResourcePolicyJustification,
   requestApprovalPolicyChange,
@@ -123,6 +127,29 @@ export function ResourceEditorModal({
   connectorType: newResourceConnectorType,
   targetAnalysisError,
 }: ResourceEditorModalProps) {
+  const selectedCredential = credentialReferences.find(
+    (reference) => reference.id === newResourceCredentialReferenceId,
+  );
+  const credentialRequiresCriticalResource =
+    selectedCredential?.accountType === "INTERACTIVE_ADMIN" ||
+    selectedCredential?.accountType === "EMERGENCY";
+
+  function changeCredentialReference(value: string): void {
+    setNewResourceCredentialReferenceId(value);
+    if (editingResourceCode) return;
+
+    const selected = credentialReferences.find(
+      (reference) => reference.id === value,
+    );
+    if (
+      selected?.accountType === "INTERACTIVE_ADMIN" ||
+      selected?.accountType === "EMERGENCY"
+    ) {
+      setNewResourceCriticalResource(true);
+      setNewResourceApprovalRequired(true);
+    }
+  }
+
   return (
     <div
       className="modal-backdrop"
@@ -141,7 +168,6 @@ export function ResourceEditorModal({
       >
         <div className="access-details-heading">
           <div>
-            <p className="eyebrow">Каталог ресурсов</p>
             <h2 id="resource-create-title">
               {editingResourceCode ? "Изменить ресурс" : "Добавить ресурс"}
             </h2>
@@ -206,7 +232,7 @@ export function ResourceEditorModal({
                 changeNewResourceTargetUrl(event.target.value)
               }
               maxLength={2000}
-              placeholder="https://192.168.56.11:8443/app/"
+              placeholder="https://192.168.56.11:8443/app/ или ssh://192.168.56.11:22"
               required
             />
             <span className="field-status" aria-live="polite">
@@ -347,7 +373,7 @@ export function ResourceEditorModal({
                   : "Выберите учётную запись"
               }
               ariaLabel="Учётная запись ресурса"
-              onChange={setNewResourceCredentialReferenceId}
+              onChange={changeCredentialReference}
               disabled={
                 isTargetAnalysisLoading || credentialReferences.length === 0
               }
@@ -406,6 +432,24 @@ export function ResourceEditorModal({
           </fieldset>
 
           <label className="resource-modal-checkbox resource-setting-row resource-modal-wide-field">
+            <span>Критический ресурс</span>
+            <input
+              type="checkbox"
+              checked={newResourceCriticalResource}
+              onChange={(event) => {
+                const criticalResource = event.target.checked;
+                setNewResourceCriticalResource(criticalResource);
+                if (criticalResource) setNewResourceApprovalRequired(true);
+              }}
+              disabled={
+                Boolean(editingResourceCode) ||
+                credentialRequiresCriticalResource ||
+                isResourceActionLoading
+              }
+            />
+          </label>
+
+          <label className="resource-modal-checkbox resource-setting-row resource-modal-wide-field">
             <span>Требуется согласование администратора</span>
             <input
               type="checkbox"
@@ -413,58 +457,66 @@ export function ResourceEditorModal({
               onChange={(event) =>
                 setNewResourceApprovalRequired(event.target.checked)
               }
-              disabled={Boolean(editingResource?.approvalPolicyLocked)}
+              disabled={
+                newResourceCriticalResource ||
+                Boolean(editingResource?.approvalPolicyLocked) ||
+                isResourceActionLoading
+              }
             />
           </label>
 
-          {editingResource?.approvalPolicyLocked && (
+          {editingResource?.criticalResource && (
             <div className="resource-policy-locked resource-modal-wide-field">
               <div>
-                <strong>Защищённая политика согласования</strong>
-                <p>
-                  Для администраторской учётной записи прямое изменение
-                  запрещено. Отправьте обоснованную заявку независимому
-                  согласующему.
-                </p>
+                <strong>Критический ресурс</strong>
               </div>
-              <label>
-                Обоснование изменения политики
-                <textarea
-                  value={resourcePolicyJustification}
-                  onChange={(event) =>
-                    setResourcePolicyJustification(event.target.value)
-                  }
-                  placeholder={
-                    editingResource.approvalRequired
-                      ? "Почему обязательное согласование необходимо отключить"
-                      : "Почему обязательное согласование необходимо включить"
-                  }
-                  maxLength={2000}
-                />
-              </label>
-              <button
-                type="button"
-                className="secondary"
-                disabled={
-                  isResourceActionLoading ||
-                  resourcePolicyJustification.trim().length === 0
-                }
-                onClick={() => {
-                  void requestApprovalPolicyChange(
-                    editingResource,
-                    resourcePolicyJustification,
-                  ).then((submitted) => {
-                    if (!submitted) return;
-                    closeAfterPolicyRequest();
-                  });
-                }}
-              >
-                {editingResource.approvalRequired
-                  ? "Запросить отключение согласования"
-                  : "Запросить включение согласования"}
-              </button>
             </div>
           )}
+
+          {editingResource?.approvalPolicyLocked &&
+            !editingResource.criticalResource && (
+              <div className="resource-policy-locked resource-modal-wide-field">
+                <div>
+                  <strong>Защищённая политика согласования</strong>
+                </div>
+                <label>
+                  Обоснование изменения политики
+                  <textarea
+                    value={resourcePolicyJustification}
+                    onChange={(event) =>
+                      setResourcePolicyJustification(event.target.value)
+                    }
+                    placeholder={
+                      editingResource.approvalRequired
+                        ? "Почему обязательное согласование необходимо отключить"
+                        : "Почему обязательное согласование необходимо включить"
+                    }
+                    maxLength={2000}
+                  />
+                </label>
+                <button
+                  type="button"
+                  className="secondary"
+                  disabled={
+                    isResourceActionLoading ||
+                    resourcePolicyJustification.trim().length === 0
+                  }
+                  onClick={() => {
+                    void requestApprovalPolicyChange(
+                      editingResource,
+                      resourcePolicyJustification,
+                    ).then((submitted) => {
+                      if (!submitted) return;
+                      closeAfterPolicyRequest();
+                    });
+                  }}
+                >
+                  {editingResource.approvalRequired
+                    ? "Запросить отключение согласования"
+                    : "Запросить включение согласования"}
+                </button>
+              </div>
+            )}
 
           {targetAnalysisError && (
             <p className="resource-modal-error error-text" aria-live="polite">

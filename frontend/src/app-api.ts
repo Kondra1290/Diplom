@@ -33,6 +33,8 @@ const isBackendHostedConsole = [
   "/ldap/access-console",
 ].includes(initialNormalizedPath);
 
+const TRUSTED_SESSION_EXPIRED_REASON = "trusted-session-expired";
+
 export const API_URL = isBackendHostedConsole
   ? window.location.origin
   : initialNormalizedPath === "/admin"
@@ -49,11 +51,26 @@ export class HttpRequestError extends Error {
   }
 }
 
+export function redirectAfterAuthenticationFailure(status: number): boolean {
+  if (status !== 401 || !isBackendHostedConsole) return false;
+
+  const target = new URL(FRONTEND_URL);
+  target.pathname = "/";
+  target.search = "";
+  target.hash = "";
+  target.searchParams.set("reason", TRUSTED_SESSION_EXPIRED_REASON);
+  window.location.replace(target.toString());
+  return true;
+}
+
 export function readErrorMessage(
   status: number,
   payload: ErrorResponse,
 ): string {
   if (status === 401) {
+    if (isBackendHostedConsole) {
+      return "Сессия доверенного рабочего места завершена. Выполняется переход на повторный вход.";
+    }
     return "Клиентский сертификат не предъявлен или не прошёл проверку.";
   }
 
@@ -76,13 +93,20 @@ export function readErrorMessage(
   return payload.message ?? `Ошибка HTTP ${status}.`;
 }
 
+function createRequestError(status: number, payload: unknown): HttpRequestError {
+  redirectAfterAuthenticationFailure(status);
+  return new HttpRequestError(
+    status,
+    readErrorMessage(status, payload as ErrorResponse),
+  );
+}
+
 export function getJson<T>(path: string): Promise<T> {
   return requestJson<T>(
     API_URL,
     path,
     {},
-    (status, payload) =>
-      new Error(readErrorMessage(status, payload as ErrorResponse)),
+    createRequestError,
   );
 }
 
@@ -94,8 +118,7 @@ export function postJson<T>(path: string, body: unknown): Promise<T> {
       method: "POST",
       body: JSON.stringify(body),
     },
-    (status, payload) =>
-      new Error(readErrorMessage(status, payload as ErrorResponse)),
+    createRequestError,
   );
 }
 
@@ -107,8 +130,7 @@ export function patchJson<T>(path: string, body: unknown): Promise<T> {
       method: "PATCH",
       body: JSON.stringify(body),
     },
-    (status, payload) =>
-      new Error(readErrorMessage(status, payload as ErrorResponse)),
+    createRequestError,
   );
 }
 
@@ -117,10 +139,6 @@ export async function deleteRequest(path: string): Promise<void> {
     API_URL,
     path,
     { method: "DELETE" },
-    (status, payload) =>
-      new HttpRequestError(
-        status,
-        readErrorMessage(status, payload as ErrorResponse),
-      ),
+    createRequestError,
   );
 }

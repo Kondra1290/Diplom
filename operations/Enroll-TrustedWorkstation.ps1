@@ -1,0 +1,357 @@
+param([switch]$VerifyOnly)
+
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+
+$packageRoot = $PSScriptRoot
+$manifestPath = Join-Path $packageRoot 'manifest.json'
+$signaturePath = Join-Path $packageRoot 'manifest.sig'
+$ticketPath = Join-Path $packageRoot 'enrollment-ticket.json'
+$consumedMarkerPath = Join-Path $packageRoot '.enrollment-package-consumed.json'
+$caPath = Join-Path $packageRoot 'server-ca.cer'
+$temporaryDirectory = Join-Path $env:TEMP "pam-device-package-$([Guid]::NewGuid().ToString('N'))"
+$reportSecret = $null
+$ticket = $null
+
+function Get-NormalizedThumbprint([string]$Value) {
+  return ($Value -replace '[^0-9A-Fa-f]', '').ToUpperInvariant()
+}
+
+function Assert-PackageIntegrity {
+  foreach ($required in @(
+    'manifest.json',
+    'manifest.sig',
+    'enrollment-ticket.json',
+    'server-ca.cer',
+    'trusted-workstation-agent.ps1',
+    'trusted-workstation-token-auth.ps1'
+  )) {
+    if (-not (Test-Path -LiteralPath (Join-Path $packageRoot $required) -PathType Leaf)) {
+      throw "Required enrollment package file is missing: $required"
+    }
+  }
+
+  $manifestBytes = [IO.File]::ReadAllBytes($manifestPath)
+  $manifest = [Text.Encoding]::UTF8.GetString($manifestBytes) | ConvertFrom-Json
+  if ($manifest.version -ne 1 -or $manifest.signatureAlgorithm -ne 'RSA-SHA256') {
+    throw 'Unsupported enrollment package manifest.'
+  }
+  $signature = [Convert]::FromBase64String([IO.File]::ReadAllText($signaturePath).Trim())
+  $signer = [Security.Cryptography.X509Certificates.X509Certificate2]::new(
+    [Convert]::FromBase64String([string]$manifest.signingCertificateBase64)
+  )
+  if ($signer.NotBefore -gt (Get-Date) -or $signer.NotAfter -le (Get-Date)) {
+    throw 'The enrollment package signing certificate is not currently valid.'
+  }
+  $rsa = [Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPublicKey($signer)
+  try {
+    $signatureValid = $rsa.VerifyData(
+      $manifestBytes,
+      $signature,
+      [Security.Cryptography.HashAlgorithmName]::SHA256,
+      [Security.Cryptography.RSASignaturePadding]::Pkcs1
+    )
+  } finally {
+    if ($rsa) { $rsa.Dispose() }
+  }
+  if (-not $signatureValid) { throw 'The enrollment package manifest signature is invalid.' }
+
+  $ca = [Security.Cryptography.X509Certificates.X509Certificate2]::new($caPath)
+  if ($ca.Subject -ne $ca.Issuer) { throw 'The package CA certificate is not a root certificate.' }
+  Import-Certificate -FilePath $caPath -CertStoreLocation Cert:\CurrentUser\Root | Out-Null
+  $chain = [Security.Cryptography.X509Certificates.X509Chain]::new()
+  try {
+    $chain.ChainPolicy.RevocationMode = [Security.Cryptography.X509Certificates.X509RevocationMode]::NoCheck
+    $chain.ChainPolicy.VerificationFlags = [Security.Cryptography.X509Certificates.X509VerificationFlags]::NoFlag
+    if (-not $chain.Build($signer)) {
+      $errors = @($chain.ChainStatus | ForEach-Object { $_.StatusInformation.Trim() }) -join '; '
+      throw "The package signing certificate chain is invalid: $errors"
+    }
+    $root = $chain.ChainElements[$chain.ChainElements.Count - 1].Certificate
+    if ((Get-NormalizedThumbprint $root.Thumbprint) -ne (Get-NormalizedThumbprint $ca.Thumbprint)) {
+      throw 'The package was not signed by a certificate issued by the included project CA.'
+    }
+  } finally {
+    $chain.Dispose()
+    $signer.Dispose()
+    $ca.Dispose()
+  }
+
+  $allowedFiles = @(
+    'Enroll-TrustedWorkstation.ps1',
+    'trusted-workstation-agent.ps1',
+    'trusted-workstation-token-auth.ps1',
+    'enrollment-ticket.json',
+    'server-ca.cer'
+  )
+  $manifestFiles = @($manifest.files)
+  if ($manifestFiles.Count -ne $allowedFiles.Count) {
+    throw 'The enrollment package contains an unexpected manifest file list.'
+  }
+  foreach ($item in $manifestFiles) {
+    $name = [string]$item.path
+    if ($name -notin $allowedFiles) { throw "Unexpected file in enrollment manifest: $name" }
+    $path = Join-Path $packageRoot $name
+    $actual = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToUpperInvariant()
+    if ($actual -ne ([string]$item.sha256).ToUpperInvariant()) {
+      throw "Enrollment package file checksum mismatch: $name"
+    }
+    if ((Get-Item -LiteralPath $path).Length -ne [long]$item.size) {
+      throw "Enrollment package file size mismatch: $name"
+    }
+  }
+  return $manifest
+}
+
+function Invoke-AgentApi([string]$Operation, [string]$Secret, [hashtable]$Body) {
+  $requestPath = Join-Path $temporaryDirectory "api-$Operation-request.json"
+  $responsePath = Join-Path $temporaryDirectory "api-$Operation-response.json"
+  [IO.File]::WriteAllText(
+    $requestPath,
+    ($Body | ConvertTo-Json -Depth 6 -Compress),
+    [Text.UTF8Encoding]::new($false)
+  )
+  $curlPath = Join-Path $env:SystemRoot 'System32\curl.exe'
+  $previous = $ErrorActionPreference
+  $ErrorActionPreference = 'Continue'
+  try {
+    $output = & $curlPath '--silent' '--show-error' '--ssl-revoke-best-effort' `
+      '--request' 'POST' `
+      '--url' "$($ticket.agentApiUrl)/trusted-device-enrollment/jobs/$($ticket.enrollmentId)/$Operation" `
+      '--header' "Authorization: Bearer $Secret" `
+      '--header' 'Content-Type: application/json' `
+      '--data-binary' "@$requestPath" '--output' $responsePath `
+      '--write-out' '%{http_code}' 2>&1
+    $exitCode = $LASTEXITCODE
+  } finally { $ErrorActionPreference = $previous }
+  $statusText = ($output | Out-String).Trim()
+  $responseBody = if (Test-Path -LiteralPath $responsePath) {
+    [IO.File]::ReadAllText($responsePath)
+  } else { '' }
+  $status = 0
+  if ($exitCode -ne 0 -or -not [int]::TryParse($statusText, [ref]$status)) {
+    throw "Enrollment server request failed (exit $exitCode): $statusText"
+  }
+  if ($status -lt 200 -or $status -ge 300) {
+    throw "Enrollment server returned HTTP ${status}: $responseBody"
+  }
+  if ([string]::IsNullOrWhiteSpace($responseBody)) { return $null }
+  return $responseBody | ConvertFrom-Json
+}
+
+function Test-EnrollmentServer {
+  $healthUrl = "$($ticket.agentApiUrl)/health"
+  $healthResponsePath = Join-Path $temporaryDirectory 'enrollment-health-response.json'
+  $curlPath = Join-Path $env:SystemRoot 'System32\curl.exe'
+  $previous = $ErrorActionPreference
+  $ErrorActionPreference = 'Continue'
+  try {
+    $status = & $curlPath '--silent' '--show-error' '--ssl-revoke-best-effort' `
+      '--connect-timeout' '5' '--max-time' '15' '--output' $healthResponsePath `
+      '--write-out' '%{http_code}' $healthUrl 2>&1
+    $exitCode = $LASTEXITCODE
+  } finally { $ErrorActionPreference = $previous }
+  if ($exitCode -ne 0 -or (($status | Out-String).Trim() -ne '200')) {
+    throw "Enrollment server is not available at $healthUrl"
+  }
+}
+
+function Install-LocalAgent([string]$CertificateThumbprint) {
+  $targetDirectory = Join-Path $env:LOCALAPPDATA 'PasswordManager'
+  $targetScript = Join-Path $targetDirectory 'trusted-workstation-agent.ps1'
+  $targetTokenHelper = Join-Path $targetDirectory 'trusted-workstation-token-auth.ps1'
+  $configPath = Join-Path $targetDirectory 'trusted-workstation-agent.json'
+  $stdoutLog = Join-Path $targetDirectory 'trusted-workstation-agent.stdout.log'
+  $stderrLog = Join-Path $targetDirectory 'trusted-workstation-agent.stderr.log'
+  [void](New-Item -ItemType Directory -Path $targetDirectory -Force)
+  Copy-Item -LiteralPath (Join-Path $packageRoot 'trusted-workstation-agent.ps1') -Destination $targetScript -Force
+  Copy-Item -LiteralPath (Join-Path $packageRoot 'trusted-workstation-token-auth.ps1') -Destination $targetTokenHelper -Force
+  [IO.File]::WriteAllText(
+    $configPath,
+    (@{
+      deviceMtlsUrl = ([Uri][string]$ticket.deviceMtlsUrl).AbsoluteUri
+      certificateThumbprint = Get-NormalizedThumbprint $CertificateThumbprint
+      port = 3546
+    } | ConvertTo-Json -Compress),
+    [Text.UTF8Encoding]::new($false)
+  )
+  $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+  $command = "powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$targetScript`" -ConfigPath `"$configPath`""
+  [void](New-Item -Path $runKey -Force)
+  New-ItemProperty -Path $runKey -Name 'PasswordManagerTrustedWorkstationAgent' -Value $command -PropertyType String -Force | Out-Null
+
+  $listeners = @(Get-NetTCPConnection -State Listen -LocalPort 3546 -ErrorAction SilentlyContinue)
+  $listenerProcessIds = @(
+    $listeners |
+      ForEach-Object { $_.OwningProcess } |
+      Sort-Object -Unique
+  )
+  foreach ($ownerPid in $listenerProcessIds) {
+    $owner = Get-CimInstance Win32_Process -Filter "ProcessId=$ownerPid" -ErrorAction Stop
+    if (-not $owner.CommandLine -or $owner.CommandLine.IndexOf($targetScript, [StringComparison]::OrdinalIgnoreCase) -lt 0) {
+      throw "Port 3546 is already used by another process (PID $ownerPid)."
+    }
+    Stop-Process -Id $ownerPid -Force -ErrorAction Stop
+  }
+
+  $arguments = "-NoProfile -ExecutionPolicy Bypass -File `"$targetScript`" -ConfigPath `"$configPath`""
+  $process = Start-Process -FilePath powershell.exe -WindowStyle Hidden -ArgumentList $arguments `
+    -RedirectStandardOutput $stdoutLog -RedirectStandardError $stderrLog -PassThru
+  $ready = $false
+  for ($attempt = 0; $attempt -lt 40; $attempt++) {
+    Start-Sleep -Milliseconds 250
+    if ($process.HasExited) { break }
+    try {
+      $health = Invoke-RestMethod -Uri 'http://127.0.0.1:3546/health' -Method Get -TimeoutSec 2
+      if ($health.status -eq 'ok') { $ready = $true; break }
+    } catch {}
+  }
+  if (-not $ready) {
+    if (-not $process.HasExited) { Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue }
+    $diagnostic = if (Test-Path -LiteralPath $stderrLog) { [IO.File]::ReadAllText($stderrLog).Trim() } else { '' }
+    throw "The local trusted-workstation agent failed its health check. $diagnostic"
+  }
+}
+
+function Remove-OneTimeTicket {
+  if (-not (Test-Path -LiteralPath $ticketPath -PathType Leaf)) { return }
+  $length = (Get-Item -LiteralPath $ticketPath).Length
+  if ($length -gt 0 -and $length -le 1MB) {
+    [IO.File]::WriteAllBytes($ticketPath, [byte[]]::new([int]$length))
+  }
+  Remove-Item -LiteralPath $ticketPath -Force
+}
+
+function Write-ConsumedMarker {
+  $marker = @{
+    version = 1
+    requestId = [string]$ticket.requestId
+    enrollmentId = [string]$ticket.enrollmentId
+    deviceId = [string]$ticket.deviceId
+    consumedAt = [DateTimeOffset]::UtcNow.ToString('o')
+  } | ConvertTo-Json
+  [IO.File]::WriteAllText(
+    $consumedMarkerPath,
+    "$marker`r`n",
+    [Text.UTF8Encoding]::new($false)
+  )
+}
+
+try {
+  if (Test-Path -LiteralPath $consumedMarkerPath -PathType Leaf) {
+    throw 'This one-time enrollment package has already been used. Create and approve a new trusted-workstation request to enroll another device.'
+  }
+  $manifest = Assert-PackageIntegrity
+  $ticket = [IO.File]::ReadAllText($ticketPath) | ConvertFrom-Json
+  $expiresAt = [DateTimeOffset]::Parse([string]$ticket.expiresAt)
+  if ($expiresAt -le [DateTimeOffset]::UtcNow) { throw 'The one-time enrollment package has expired.' }
+  if ([string]$manifest.enrollmentId -ne [string]$ticket.enrollmentId) {
+    throw 'The ticket does not belong to this signed enrollment package.'
+  }
+  if ($VerifyOnly) {
+    Write-Output "Enrollment package signature and file checksums are valid. Expires: $($expiresAt.ToString('u'))"
+    return
+  }
+  $reportSecret = [string]$ticket.enrollmentSecret
+  [void](New-Item -ItemType Directory -Path $temporaryDirectory)
+  Test-EnrollmentServer
+  $tpm = Get-Tpm
+  if (-not $tpm.TpmPresent -or -not $tpm.TpmReady) {
+    throw 'A ready TPM 2.0 is required for trusted-workstation enrollment.'
+  }
+
+  $containerName = "pam-device-$($ticket.deviceId)"
+  $infPath = Join-Path $temporaryDirectory 'device.inf'
+  $csrPath = Join-Path $temporaryDirectory 'device.csr'
+  $certificatePath = Join-Path $temporaryDirectory 'device.cer'
+  $chainPath = Join-Path $temporaryDirectory 'device-chain.cer'
+  $reuseExistingKey = $false
+  $platformProvider = [Security.Cryptography.CngProvider]::new('Microsoft Platform Crypto Provider')
+  try {
+    $existingKey = [Security.Cryptography.CngKey]::Open($containerName, $platformProvider)
+    try { $reuseExistingKey = $true } finally { $existingKey.Dispose() }
+  } catch [Security.Cryptography.CryptographicException] {
+    $reuseExistingKey = $false
+  }
+  $existingKeyDirective = if ($reuseExistingKey) { 'UseExistingKeySet = TRUE' } else { '' }
+  $inf = @"
+[Version]
+Signature="`$Windows NT`$"
+[NewRequest]
+Subject = "CN=$($ticket.deviceId).pam-device.corp.test"
+KeyLength = 2048
+KeyAlgorithm = RSA
+ProviderName = "Microsoft Platform Crypto Provider"
+KeyContainer = "$containerName"
+$existingKeyDirective
+MachineKeySet = FALSE
+Exportable = FALSE
+KeySpec = 1
+RequestType = PKCS10
+HashAlgorithm = SHA256
+KeyUsage = 0xa0
+Silent = FALSE
+[EnhancedKeyUsageExtension]
+OID=1.3.6.1.5.5.7.3.2
+"@
+  [IO.File]::WriteAllText($infPath, $inf, [Text.UTF8Encoding]::new($false))
+  if ($reuseExistingKey) {
+    Write-Output 'Reusing the non-exportable trusted-workstation key already present in TPM.'
+  } else {
+    Write-Output 'Creating a non-exportable trusted-workstation key in TPM.'
+  }
+  & certreq.exe -user -new $infPath $csrPath | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw 'TPM key and CSR creation failed.' }
+  $csrText = [IO.File]::ReadAllText($csrPath).Trim()
+  if ($csrText -notmatch '^-----BEGIN') {
+    $base64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes($csrPath), [Base64FormattingOptions]::InsertLineBreaks)
+    $csrText = "-----BEGIN CERTIFICATE REQUEST-----`r`n$base64`r`n-----END CERTIFICATE REQUEST-----`r`n"
+  }
+  $issued = Invoke-AgentApi 'csr' $reportSecret @{ csrPem = $csrText }
+  $reportSecret = [string]$issued.runSecret
+  [IO.File]::WriteAllText($chainPath, [string]$issued.certificateChain, [Text.UTF8Encoding]::new($false))
+  [IO.File]::WriteAllText($certificatePath, [string]$issued.certificate, [Text.UTF8Encoding]::new($false))
+  Import-Certificate -FilePath $chainPath -CertStoreLocation Cert:\CurrentUser\CA -ErrorAction SilentlyContinue | Out-Null
+  & certreq.exe -user -accept $certificatePath | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw 'The device certificate could not be bound to the TPM key.' }
+  $serial = Get-NormalizedThumbprint ([string]$issued.device.certificateSerial)
+  $installed = Get-ChildItem Cert:\CurrentUser\My | Where-Object {
+    (Get-NormalizedThumbprint $_.SerialNumber) -eq $serial -and $_.HasPrivateKey
+  } | Select-Object -First 1
+  if (-not $installed) { throw 'The installed device certificate with its TPM private key was not found.' }
+  $rsa = [Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($installed)
+  try {
+    $signature = $rsa.SignData(
+      [Convert]::FromBase64String([string]$issued.challenge),
+      [Security.Cryptography.HashAlgorithmName]::SHA256,
+      [Security.Cryptography.RSASignaturePadding]::Pkcs1
+    )
+  } finally { if ($rsa) { $rsa.Dispose() } }
+  $completed = Invoke-AgentApi 'complete' $reportSecret @{
+    challenge = [string]$issued.challenge
+    signature = [Convert]::ToBase64String($signature)
+  }
+  $reportSecret = [string]$completed.reportSecret
+  if (-not $reportSecret) { throw 'The enrollment server did not issue an installation report secret.' }
+  Install-LocalAgent -CertificateThumbprint ([string]$installed.Thumbprint)
+  [void](Invoke-AgentApi 'installed' $reportSecret @{})
+  Remove-OneTimeTicket
+  Write-ConsumedMarker
+  Write-Output "Trusted workstation activated: $($completed.name)"
+  Write-Output "Device ID: $($completed.id)"
+  Write-Output 'The local agent is healthy and the one-time ticket was destroyed.'
+} catch {
+  $failure = $_.Exception.Message
+  $transientServerFailure = $failure -match '^Enrollment server returned HTTP 5\d\d:'
+  if (-not $transientServerFailure -and $ticket -and $reportSecret -and (Test-Path -LiteralPath $temporaryDirectory)) {
+    try { [void](Invoke-AgentApi 'failed' $reportSecret @{ message = $failure }) } catch {}
+  }
+  if ($transientServerFailure) {
+    Write-Warning 'The enrollment package remains usable until its expiration time. Fix the server and run this command again.'
+  }
+  throw
+} finally {
+  if (Test-Path -LiteralPath $temporaryDirectory) {
+    Remove-Item -LiteralPath $temporaryDirectory -Recurse -Force -ErrorAction SilentlyContinue
+  }
+}

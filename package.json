@@ -1,0 +1,25 @@
+{
+  "name": "diplom",
+  "version": "1.0.0",
+  "description": "Учебный менеджер управляемого доступа с аутентификацией по клиентскому сертификату. Закрытый ключ хранится либо на аппаратном токене, либо в TPM доверенного рабочего места. Пользователь получает сессию в целевом ресурсе, но не получает его логин и пароль.",
+  "main": "index.js",
+  "directories": {
+    "doc": "docs",
+    "test": "test"
+  },
+  "scripts": {},
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Kondra1290/Diplom.git"
+  },
+  "keywords": [],
+  "type": "commonjs",
+  "bugs": {
+    "url": "https://github.com/Kondra1290/Diplom/issues"
+  },
+  "homepage": "https://github.com/Kondra1290/Diplom#readme",
+  "devDependencies": {
+    "@playwright/test": "^1.64.1",
+    "@types/node": "^26.6.6"
+  }
+}

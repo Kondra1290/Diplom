@@ -86,4 +86,18 @@ describe('ConnectorProfileRegistryService', () => {
       }),
     ).toThrow(BadRequestException);
   });
+
+  it('publishes a non-configurable SSH broker profile', () => {
+    expect(registry.defaultCode('ssh_broker')).toBe('ssh-v1');
+    expect(registry.normalize('ssh-v1', 'ssh_broker', {})).toEqual({
+      profileCode: 'ssh-v1',
+      config: {},
+    });
+    expect(registry.get('ssh-v1')).toMatchObject({
+      connectorType: 'ssh_broker',
+      configurable: false,
+      supportsCredentialRotation: false,
+      supportsResourceActivityAudit: true,
+    });
+  });
 });

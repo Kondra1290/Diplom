@@ -132,7 +132,7 @@ describe('ResourceAdministrationService', () => {
           useValue: {
             get: jest.fn((name: string) => {
               if (name === 'ACCESS_TARGET_ALLOWLIST') {
-                return '192.168.56.11:8443,192.168.56.11:5432,192.168.56.11:5433';
+                return '192.168.56.11:22,192.168.56.11:8443,192.168.56.11:5432,192.168.56.11:5433';
               }
               if (name === 'PGHOST') return '192.168.56.11';
               if (name === 'PGPORT') return '5432';
@@ -181,6 +181,7 @@ describe('ResourceAdministrationService', () => {
 
     expect(result).toMatchObject({
       code: 'reports',
+      approvalTtlSeconds: 60,
       credentialReference: {
         id: credentialReferenceId,
         label: 'Reports account',
@@ -246,50 +247,6 @@ describe('ResourceAdministrationService', () => {
     });
   });
 
-  it('forces static credentials even for a legacy caller that sends dynamicAccounts', async () => {
-    const postgresReference = {
-      id: credentialReferenceId,
-      label: 'PostgreSQL superuser',
-      vaultMount: 'secret',
-      vaultPath: 'postgres-superuser-test',
-      connectorType: 'postgres_broker',
-      targetUrl: 'postgresql://192.168.56.11:5433/protected_resource_demo',
-      active: true,
-      accountType: 'EMERGENCY',
-    };
-    repository.findOneBy.mockResolvedValue(null);
-    credentialRepository.findOneBy.mockResolvedValue(postgresReference);
-    credentialRepository.find.mockResolvedValue([postgresReference]);
-
-    await expect(
-      service.create(
-        {
-          code: 'postgres-superuser-test',
-          name: 'PostgreSQL superuser',
-          credentialReferenceId,
-          connectorType: 'postgres_broker',
-          connectorProfileCode: 'postgres-v1',
-          targetUrl: 'postgresql://192.168.56.11:5433/protected_resource_demo',
-          dynamicAccounts: true,
-        } as Parameters<typeof service.create>[0] & {
-          dynamicAccounts: boolean;
-        },
-        {
-          actor: {
-            username: 'admin1',
-            displayName: 'Admin User',
-            role: 'user',
-            groups: ['admins'],
-            canManageSystem: true,
-          },
-        },
-      ),
-    ).resolves.toMatchObject({ dynamicAccounts: false });
-    expect(repository.save).toHaveBeenCalledWith(
-      expect.objectContaining({ dynamicAccounts: false }),
-    );
-  });
-
   it('lists only opaque credential identifiers and labels', async () => {
     credentialRepository.find.mockResolvedValue([
       {
@@ -350,6 +307,27 @@ describe('ResourceAdministrationService', () => {
       suggestedConnectorType: 'postgres_broker',
       credentialReferences: [],
     });
+  });
+
+  it('detects an allowlisted credential-free SSH target', async () => {
+    await expect(
+      service.analyzeTarget('ssh://192.168.56.11:22'),
+    ).resolves.toMatchObject({
+      targetUrl: 'ssh://192.168.56.11:22/',
+      connectorType: 'ssh_broker',
+      connectorLabel: 'SSH',
+      suggestedConnectorType: 'ssh_broker',
+      credentialReferences: [],
+    });
+    expect(targetMtlsHttpService.request).not.toHaveBeenCalled();
+  });
+
+  it('rejects an SSH target absent from the allowlist', async () => {
+    await expect(
+      service.analyzeTarget('ssh://192.168.56.99:22'),
+    ).rejects.toThrow(
+      'SSH broker target must be a credential-free ssh://host:port endpoint from ACCESS_TARGET_ALLOWLIST',
+    );
   });
 
   it('rejects the PAM database endpoint even if it is accidentally allowlisted', async () => {
@@ -419,7 +397,7 @@ describe('ResourceAdministrationService', () => {
     expect(auditService.record).not.toHaveBeenCalled();
   });
 
-  it('preserves an approved disabled policy while editing a protected admin resource', async () => {
+  it('rejects disabling approval while editing a critical resource', async () => {
     repository.findOneBy.mockResolvedValue({
       code: 'grafana-admin-test',
       name: 'Grafana admin',
@@ -437,7 +415,6 @@ describe('ResourceAdministrationService', () => {
       criticalResource: true,
       approvalPolicyLocked: true,
       approvalTtlSeconds: 900,
-      dynamicAccounts: false,
       active: true,
       accessAllowedCidrs: ['0.0.0.0/0', '::/0'],
       accessTimezone: 'Europe/Moscow',
@@ -483,11 +460,10 @@ describe('ResourceAdministrationService', () => {
           },
         },
       ),
-    ).resolves.toMatchObject({
-      name: 'Grafana admin updated',
-      approvalRequired: false,
-      approvalPolicyLocked: true,
-    });
+    ).rejects.toThrow(
+      'Для критического ресурса обязательное согласование нельзя отключить',
+    );
+    expect(repository.save).not.toHaveBeenCalled();
   });
 
   it('closes every active session when a resource is disabled', async () => {

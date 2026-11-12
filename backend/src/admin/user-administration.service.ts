@@ -20,7 +20,7 @@ import {
 } from '../audit/audit.service';
 import { DemoCertificateRegistryService } from '../auth/demo-certificate-registry.service';
 import { HardwareTokenValidationService } from '../auth/hardware-token-validation.service';
-import { LdapUserIdentity } from '../ldap/ldap.service';
+import { LdapService, LdapUserIdentity } from '../ldap/ldap.service';
 import {
   defaultUserAccessPolicy,
   ResourceService,
@@ -75,6 +75,7 @@ export class UserAdministrationService {
 
   constructor(
     private readonly configService: ConfigService,
+    private readonly ldapService: LdapService,
     private readonly ldapManagementCredentialService: LdapManagementCredentialService,
     private readonly auditService: AuditService,
     private readonly accessSessionService: AccessSessionService,
@@ -85,7 +86,7 @@ export class UserAdministrationService {
 
   async list(): Promise<LdapUserAdministrationSummary[]> {
     try {
-      return await this.withManagementClient((client) =>
+      return await this.ldapService.withReadClient((client) =>
         this.listWithClient(client),
       );
     } catch (error: unknown) {

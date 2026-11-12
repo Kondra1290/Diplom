@@ -1,0 +1,22 @@
+$kind: http-request
+url: "{{baseUrl}}/access/request"
+method: POST
+headers:
+  Content-Type: application/json
+  Accept: application/json
+body:
+  type: text
+  content: |-
+    {
+      "resource": "{{resourceCode}}",
+      "action": "open_session",
+      "justification": "Postman integration testing"
+    }
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Запрос обработан', () => pm.expect(pm.response.code).to.be.oneOf([200, 201]));
+      const body = pm.response.json(); if (body.session && body.session.sessionId) pm.environment.set('sessionId', body.session.sessionId); if (body.approval && body.approval.id) pm.environment.set('accessApprovalId', body.approval.id);
+      pm.test('Создана сессия или заявка', () => pm.expect(Boolean(pm.environment.get('sessionId') || pm.environment.get('accessApprovalId'))).to.eql(true));
+    language: text/javascript
+order: 1000

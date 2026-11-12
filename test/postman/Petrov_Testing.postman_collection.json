@@ -1,0 +1,61 @@
+{
+  "info": {
+    "_postman_id": "e7cf453f-7675-47b6-b60b-98fcb9017481",
+    "name": "Diplom - petrov testing certificate",
+    "description": "Безопасные GET-запросы для проверки mTLS-сертификата petrov-testing и роли обычного пользователя. Коллекция не содержит закрытых ключей и не изменяет состояние системы.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "event": [{
+    "listen": "prerequest",
+    "script": { "type": "text/javascript", "exec": ["if (!pm.environment.get('baseUrl')) { throw new Error('Выберите окружение Diplom - petrov testing'); }"] }
+  }],
+  "item": [
+    {
+      "name": "01 — Текущий пользователь petrov",
+      "request": { "method": "GET", "header": [{ "key": "Accept", "value": "application/json" }], "url": "{{baseUrl}}/ldap/me" },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('Сертификат принят', () => pm.response.to.have.status(200));",
+        "pm.test('Определён пользователь petrov', () => { const body = pm.response.json(); pm.expect(body.username).to.eql(pm.environment.get('expectedUsername')); });",
+        "pm.test('Нет административных прав и роли согласующего', () => { const body = pm.response.json(); pm.expect(body.canManageSystem).to.eql(false); pm.expect(body.canApproveAccess).to.eql(false); pm.expect(body.role).to.eql('user'); });"
+      ] } }]
+    },
+    {
+      "name": "02 — Доступные ресурсы petrov",
+      "request": { "method": "GET", "header": [{ "key": "Accept", "value": "application/json" }], "url": "{{baseUrl}}/resources" },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('Ресурсы получены', () => { pm.response.to.have.status(200); pm.expect(pm.response.json()).to.be.an('array').that.is.not.empty; });",
+        "pm.test('Все возвращённые ресурсы активны', () => pm.expect(pm.response.json().every(resource => resource.active === true)).to.eql(true));"
+      ] } }]
+    },
+    {
+      "name": "03 — Мои заявки на доступ",
+      "request": { "method": "GET", "header": [{ "key": "Accept", "value": "application/json" }], "url": "{{baseUrl}}/access/approvals" },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Собственные заявки доступны', () => { pm.response.to.have.status(200); pm.expect(pm.response.json()).to.be.an('array'); });"] } }]
+    },
+    {
+      "name": "04 — Мои активные сессии",
+      "request": { "method": "GET", "header": [{ "key": "Accept", "value": "application/json" }], "url": "{{baseUrl}}/access/sessions" },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Собственные сессии доступны', () => { pm.response.to.have.status(200); pm.expect(pm.response.json()).to.be.an('array'); });"] } }]
+    },
+    {
+      "name": "05 — Состояние LDAP",
+      "request": { "method": "GET", "header": [{ "key": "Accept", "value": "application/json" }], "url": "{{baseUrl}}/ldap/status" },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('LDAP настроен', () => { pm.response.to.have.status(200); pm.expect(pm.response.json().configured).to.eql(true); });"] } }]
+    },
+    {
+      "name": "06 — Запрет административного API",
+      "request": { "method": "GET", "header": [{ "key": "Accept", "value": "application/json" }], "url": "{{baseUrl}}/admin/users", "description": "Негативная проверка: ожидается 403 Forbidden." },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Административный API запрещён', () => { pm.response.to.have.status(403); pm.expect(pm.response.json().error).to.eql('Forbidden'); });"] } }]
+    },
+    {
+      "name": "07 — Запрет API согласующего",
+      "request": { "method": "GET", "header": [{ "key": "Accept", "value": "application/json" }], "url": "{{baseUrl}}/approver/access-approvals", "description": "Негативная проверка: ожидается 403 Forbidden." },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('API согласующего запрещён', () => { pm.response.to.have.status(403); pm.expect(pm.response.json().error).to.eql('Forbidden'); });"] } }]
+    },
+    {
+      "name": "08 — Запрет подробной диагностики",
+      "request": { "method": "GET", "header": [{ "key": "Accept", "value": "application/json" }], "url": "{{baseUrl}}/operations/diagnostics", "description": "Негативная проверка: подробная диагностика доступна только администраторам и согласующим." },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Подробная диагностика запрещена', () => { pm.response.to.have.status(403); pm.expect(pm.response.json().error).to.eql('Forbidden'); });"] } }]
+    }
+  ]
+}

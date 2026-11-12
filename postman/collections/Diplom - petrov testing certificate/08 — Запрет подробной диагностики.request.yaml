@@ -1,0 +1,11 @@
+$kind: http-request
+description: "Негативная проверка: подробная диагностика доступна только администраторам и согласующим."
+url: "{{baseUrl}}/operations/diagnostics"
+method: GET
+headers:
+  Accept: application/json
+scripts:
+  - type: afterResponse
+    code: pm.test('Подробная диагностика запрещена', () => { pm.response.to.have.status(403); pm.expect(pm.response.json().error).to.eql('Forbidden'); });
+    language: text/javascript
+order: 8000

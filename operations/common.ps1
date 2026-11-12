@@ -332,6 +332,11 @@ function Get-StackServiceStatus {
       Service = 'Frontend'
       Endpoint = 'localhost:5173'
       Available = Test-TcpPort -HostName 'localhost' -Port 5173
+    },
+    [pscustomobject]@{
+      Service = 'Локальный агент доверенного рабочего места'
+      Endpoint = '127.0.0.1:3546'
+      Available = Test-HttpEndpoint -Uri 'http://127.0.0.1:3546/health'
     }
   )
 
@@ -350,6 +355,31 @@ function Get-StackServiceStatus {
         Service = 'Служба регистрации аппаратных токенов'
         Endpoint = "localhost:$agentPort"
         Available = Test-TcpPort -HostName 'localhost' -Port $agentPort
+      }
+    }
+
+    $deviceMtlsPort = 0
+    if (
+      [int]::TryParse($backendSettings.DEVICE_MTLS_PORT, [ref]$deviceMtlsPort) -and
+      $deviceMtlsPort -gt 0
+    ) {
+      $services += [pscustomobject]@{
+        Service = 'mTLS-контур доверенных рабочих мест'
+        Endpoint = "localhost:$deviceMtlsPort"
+        Available = Test-TcpPort -HostName 'localhost' -Port $deviceMtlsPort
+      }
+      $browserPortalPort = 3001
+      $configuredBrowserPortalPort = 0
+      if (
+        [int]::TryParse(
+          $backendSettings['TRUSTED_BROWSER_PORTAL_PORT'],
+          [ref]$configuredBrowserPortalPort
+        ) -and $configuredBrowserPortalPort -gt 0
+      ) { $browserPortalPort = $configuredBrowserPortalPort }
+      $services += [pscustomobject]@{
+        Service = 'Портал приложения без браузерного mTLS'
+        Endpoint = "localhost:$browserPortalPort"
+        Available = Test-TcpPort -HostName 'localhost' -Port $browserPortalPort
       }
     }
   } catch {

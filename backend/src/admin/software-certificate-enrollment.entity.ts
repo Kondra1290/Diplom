@@ -10,12 +10,19 @@ import {
 import { TrustedDevice } from './trusted-device.entity';
 
 export type SoftwareCertificateEnrollmentStatus =
+  | 'PENDING_APPROVAL'
+  | 'APPROVED'
+  | 'REJECTED'
+  | 'CANCELLED'
   | 'READY'
   | 'CLAIMED'
   | 'CERTIFICATE_ISSUED'
   | 'COMPLETED'
   | 'FAILED'
   | 'EXPIRED';
+
+export type SoftwareCertificateKeyPlatform = 'WINDOWS' | 'LINUX';
+export type SoftwareCertificateKeyProtection = 'WINDOWS_TPM' | 'LINUX_TPM2';
 
 @Entity({ name: 'software_certificate_enrollments' })
 export class SoftwareCertificateEnrollment {
@@ -34,6 +41,20 @@ export class SoftwareCertificateEnrollment {
 
   @Column({ name: 'requested_by', type: 'varchar', length: 128 })
   requestedBy!: string;
+
+  @Column({ name: 'decided_by', type: 'varchar', length: 128, nullable: true })
+  decidedBy!: string | null;
+
+  @Column({ name: 'decided_at', type: 'timestamptz', nullable: true })
+  decidedAt!: Date | null;
+
+  @Column({
+    name: 'decision_comment',
+    type: 'varchar',
+    length: 1000,
+    nullable: true,
+  })
+  decisionComment!: string | null;
 
   @CreateDateColumn({ name: 'requested_at', type: 'timestamptz' })
   requestedAt!: Date;
@@ -123,6 +144,33 @@ export class SoftwareCertificateEnrollment {
     nullable: true,
   })
   certificateNotAfter!: Date | null;
+
+  @Column({ name: 'key_platform', type: 'varchar', length: 16, nullable: true })
+  keyPlatform!: SoftwareCertificateKeyPlatform | null;
+
+  @Column({
+    name: 'key_provider',
+    type: 'varchar',
+    length: 128,
+    nullable: true,
+  })
+  keyProvider!: string | null;
+
+  @Column({
+    name: 'key_protection',
+    type: 'varchar',
+    length: 32,
+    nullable: true,
+  })
+  keyProtection!: SoftwareCertificateKeyProtection | null;
+
+  @Column({
+    name: 'key_attestation_level',
+    type: 'varchar',
+    length: 32,
+    nullable: true,
+  })
+  keyAttestationLevel!: 'TPM_DECLARED' | 'TPM_ATTESTED' | null;
 
   @Column({
     name: 'proof_challenge_hash',

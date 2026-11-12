@@ -1,0 +1,67 @@
+@startuml
+!include _sequence-style.puml
+title Повторная проверка и завершение сеанса доступа
+autonumber
+
+actor "Пользователь" as User
+boundary "Браузер" as Browser
+control "AccessService" as Access
+control "AccessSessionService" as Sessions
+control "ResourceService" as Resources
+database "OpenLDAP" as LDAP
+participant "OPA" as OPA
+control "Соединитель ресурса" as Connector
+participant "Целевой ресурс" as Target
+control "AuditService" as Audit
+database "PostgreSQL PAM" as DB
+
+User -> Browser : Выполнить операцию активного сеанса
+Browser -> Access : Запрос с sessionId
+Access -> Sessions : Получить сеанс по владельцу
+Sessions -> Sessions : Проверить срок действия
+
+alt Срок сеанса истёк
+  Sessions -> Connector : Освободить состояние соединителя
+  Connector -> Target : Завершить целевой сеанс, если поддерживается
+  Sessions -> DB : Перевести запрос в SESSION_EXPIRED
+  Sessions --> Access : Сеанс отсутствует
+  Access --> Browser : Сообщить об истечении
+else Сеанс существует
+  Sessions --> Access : Ресурс и состояние соединителя
+  Access -> LDAP : Получить актуального пользователя и группы
+  LDAP --> Access : Идентичность
+  Access -> Resources : Проверить активность и актуальную политику
+  Resources -> DB : Прочитать ресурс и индивидуальные ограничения
+  DB --> Resources : Текущее состояние
+  Resources --> Access : Политический контекст
+  Access -> OPA : Повторно проверить действие
+
+  alt Пользователь, ресурс или политика больше не разрешают действие
+    OPA --> Access : deny
+    Access -> Sessions : Завершить сеанс
+    Sessions -> Connector : Закрыть соединение и очистить буферы
+    Connector -> Target : Выполнить выход или закрыть канал
+    Sessions -> DB : Сохранить SESSION_CLOSED
+    Access -> Audit : Записать отзыв действующего доступа
+    Audit -> DB : Добавить событие
+    Access --> Browser : Запретить продолжение
+  else Доступ остаётся разрешённым
+    OPA --> Access : allow
+    Access -> Connector : Выполнить операцию существующего сеанса
+    Connector -> Target : Передать разрешённую операцию
+    Target --> Connector : Результат
+    Connector --> Access : Безопасный ответ
+    Access --> Browser : Результат операции
+  end
+end
+
+opt Пользователь явно завершает сеанс
+  Browser -> Access : DELETE /access/sessions/{sessionId}
+  Access -> Sessions : Закрыть сеанс владельца
+  Sessions -> Connector : Освободить целевое состояние
+  Connector -> Target : Завершить соединение
+  Sessions -> DB : Сохранить SESSION_CLOSED
+  Access --> Browser : 204 No Content
+end
+@enduml
+

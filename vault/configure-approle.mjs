@@ -19,6 +19,7 @@ const auditPublicKeyPath = resolve(
   "runtime/audit-checkpoint-public-key.pem",
 );
 const roleName = "password-manager-backend";
+const forceRoleRecreation = process.argv.includes("--recreate-role");
 
 function readBootstrap() {
   const envelope = JSON.parse(readFileSync(bootstrapPath, "utf8"));
@@ -134,7 +135,7 @@ function configureAppRole(rootToken) {
   if (roleExists) {
     const existingRole = JSON.parse(existingRoleResult.stdout).data ?? {};
 
-    if (existingRole.local_secret_ids !== true) {
+    if (forceRoleRecreation || existingRole.local_secret_ids !== true) {
       runVault(["delete", `auth/approle/role/${roleName}`], rootToken);
       previousSecretIdAccessors = [];
       roleExists = false;

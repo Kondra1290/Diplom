@@ -1,0 +1,66 @@
+@startuml
+!include _sequence-style.puml
+title Регистрация доверенного рабочего места
+autonumber
+
+actor "Администратор" as Admin
+actor "Согласующий" as Approver
+participant "Консоль управления" as Console
+control "TrustedDeviceEnrollmentRequestService" as RequestService
+control "TrustedDeviceEnrollmentService" as Enrollment
+control "TrustedDeviceService" as DeviceService
+database "PostgreSQL" as DB
+participant "Подписанный установочный пакет" as Package
+collections "TPM и системное\nхранилище ключей" as TPM
+control "AuditService" as Audit
+
+Admin -> Console : Задать имя устройства и срок сертификата
+Console -> RequestService : Создать заявку регистрации
+RequestService -> DB : Сохранить PENDING
+RequestService -> Audit : Записать создание заявки
+Audit -> DB : Сохранить событие
+
+Approver -> RequestService : Передать независимое решение
+alt Заявка отклонена
+  RequestService -> DB : Сохранить REJECTED
+  RequestService -> Audit : Записать отказ
+else Заявка одобрена
+  RequestService -> DB : Сохранить APPROVED
+  Admin -> RequestService : Выпустить автономный пакет
+  RequestService -> Enrollment : Создать одноразовый билет на 15 минут
+  Enrollment -> DB : Сохранить хэш билета и идентификатор устройства
+  RequestService -> RequestService : Сформировать и подписать манифест пакета
+  RequestService -> DB : Сохранить PACKAGE_ISSUED
+  RequestService --> Console : Установочный пакет и SHA-256
+
+  Admin -> Package : Передать пакет выбранному рабочему месту
+  Package -> Package : Проверить подпись манифеста и контрольные суммы
+  Package -> TPM : Создать неэкспортируемый ключ устройства
+  TPM --> Package : Открытый ключ
+  Package -> Package : Сформировать CSR PKCS#10
+  Package -> Enrollment : Передать билет и CSR по HTTPS
+  Enrollment -> DeviceService : Выпустить сертификат устройства
+  DeviceService -> DB : Создать устройство PENDING_PROOF\nи проверочную последовательность
+  DeviceService --> Enrollment : Сертификат, цепочка и challenge
+  Enrollment -> DB : Погасить билет и сохранить хэш рабочего секрета
+  Enrollment --> Package : Сертификат и рабочий секрет
+  Package -> TPM : Установить сертификат и подписать challenge
+  TPM --> Package : Подпись ключом устройства
+  Package -> Enrollment : Завершить регистрацию с доказательством
+  Enrollment -> DeviceService : Проверить подпись и активировать устройство
+  DeviceService -> DB : Сохранить ACTIVE и TPM_DECLARED
+  Enrollment --> Package : Устройство активировано
+  Package -> Package : Установить и настроить локальный агент
+  Package -> Enrollment : Передать отчёт об установке
+  Enrollment -> DB : Сохранить COMPLETED
+  Enrollment -> Audit : Записать завершение регистрации
+  Audit -> DB : Сохранить событие
+end
+
+note over Package,TPM
+  Закрытый ключ устройства не покидает TPM.
+  TPM_DECLARED подтверждает поставщика и владение ключом,
+  но не является удалённой аттестацией EK/AK.
+end note
+@enduml
+

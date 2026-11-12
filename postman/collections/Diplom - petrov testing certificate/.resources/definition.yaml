@@ -1,0 +1,6 @@
+$kind: collection
+description: Безопасные GET-запросы для проверки mTLS-сертификата petrov-testing и роли обычного пользователя. Коллекция не содержит закрытых ключей и не изменяет состояние системы.
+scripts:
+  - type: http:beforeRequest
+    code: if (!pm.environment.get('baseUrl')) { throw new Error('Выберите окружение Diplom - petrov testing'); }
+    language: text/javascript

@@ -1,0 +1,94 @@
+{
+  "version": 1,
+  "groups": [
+    {
+      "id": "authorization-idor",
+      "automation": "live",
+      "commandProfile": "Authorization",
+      "covers": [
+        "ordinary user versus administrator routes",
+        "ordinary user versus approver routes",
+        "administrator cannot decide as approver",
+        "foreign session enumeration, content and close",
+        "owner state remains unchanged after foreign request",
+        "audit evidence collection"
+      ]
+    },
+    {
+      "id": "approval-concurrency",
+      "automation": "live",
+      "commandProfile": "Approvals",
+      "covers": [
+        "two concurrent approvals",
+        "concurrent approve and reject",
+        "two concurrent approval consumptions",
+        "CONSUMED approval reuse",
+        "critical resource approval invariant"
+      ],
+      "manual": [
+        "expired approval decision",
+        "revocation after consumption if a revocation endpoint is introduced"
+      ]
+    },
+    {
+      "id": "certificates-tokens",
+      "automation": "unit-and-manual",
+      "commandProfile": "Unit",
+      "covers": [
+        "SAN-only identity",
+        "unknown serial rejection",
+        "revoked and suspended state handling",
+        "single active authentication method invariant"
+      ],
+      "manual": [
+        "physical hardware-token removal",
+        "session termination during certificate revocation",
+        "testing PFX rejection when testing CA trust is removed"
+      ]
+    },
+    {
+      "id": "csrf-xss",
+      "automation": "live-and-manual",
+      "commandProfile": "Csrf",
+      "covers": [
+        "missing and mismatched CSRF token",
+        "forged Origin",
+        "browser request without Origin",
+        "valid token reaches authorization"
+      ],
+      "manual": [
+        "stored XSS payloads in justification, decision comment, resource and user display fields",
+        "CSRF token reuse after browser session termination"
+      ]
+    },
+    {
+      "id": "dependency-failures",
+      "automation": "guarded-helper",
+      "covers": [
+        "Vault",
+        "OpenLDAP",
+        "OPA",
+        "project PostgreSQL",
+        "target PostgreSQL",
+        "Grafana",
+        "checkpoint receiver",
+        "resource connector"
+      ]
+    },
+    {
+      "id": "audit",
+      "automation": "live-and-manual-clone",
+      "commandProfile": "Audit",
+      "covers": [
+        "UPDATE, DELETE and TRUNCATE prevention",
+        "hash-chain verification"
+      ],
+      "manual": [
+        "tamper detection on a disposable database clone",
+        "checkpoint receiver outage and replay",
+        "Vault Transit signature verification",
+        "secret-value scan"
+      ]
+    }
+  ]
+}

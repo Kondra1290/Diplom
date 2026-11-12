@@ -1,0 +1,235 @@
+{
+  "info": {
+    "_postman_id": "fbf5600a-6c3f-4f90-aa63-a67535588117",
+    "name": "Diplom - admin1 testing certificate",
+    "description": "Безопасные GET-запросы для проверки mTLS-сертификата admin1-testing. Коллекция не содержит PFX, пароля или закрытого ключа. Перед запуском выберите окружение `Diplom - admin1 testing` и добавьте admin1-testing.pfx для хоста diplom.demo.test, порта 3000 в Settings -> Certificates.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "if (!pm.environment.get('baseUrl')) { throw new Error('Выберите окружение Diplom - admin1 testing'); }"
+        ]
+      }
+    }
+  ],
+  "item": [
+    {
+      "name": "01. Аутентификация",
+      "item": [
+        {
+          "name": "Текущий пользователь по сертификату",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Accept", "value": "application/json" }],
+            "url": "{{baseUrl}}/ldap/me",
+            "description": "Проверяет mTLS, сопоставление CN сертификата с LDAP-пользователем и административную группу."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Сертификат принят', () => pm.response.to.have.status(200));",
+                  "pm.test('Определён пользователь admin1', () => { const body = pm.response.json(); pm.expect(body.username).to.eql(pm.environment.get('expectedUsername')); });",
+                  "pm.test('Подтверждены права системного администратора', () => { const body = pm.response.json(); pm.expect(body.canManageSystem).to.eql(true); pm.expect(body.groups).to.include('admins'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Доступные ресурсы admin1",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Accept", "value": "application/json" }],
+            "url": "{{baseUrl}}/resources"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Список ресурсов получен', () => { pm.response.to.have.status(200); pm.expect(pm.response.json()).to.be.an('array'); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "02. Консоль администратора",
+      "item": [
+        {
+          "name": "Пользователи LDAP",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Accept", "value": "application/json" }],
+            "url": "{{baseUrl}}/admin/users",
+            "description": "Read-only список пользователей. Запрос не должен зависеть от управляющего секрета LDAP в Vault."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Список пользователей загружен', () => { pm.response.to.have.status(200); pm.expect(pm.response.json()).to.be.an('array'); });",
+                  "pm.test('В списке присутствует admin1', () => { pm.expect(pm.response.json().map(user => user.username)).to.include('admin1'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Каталог ресурсов",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Accept", "value": "application/json" }],
+            "url": "{{baseUrl}}/admin/resources"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Административный каталог доступен', () => { pm.response.to.have.status(200); pm.expect(pm.response.json()).to.be.an('array'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Сертификаты в административной консоли",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Accept", "value": "application/json" }],
+            "url": "{{baseUrl}}/admin/demo-client-certificates",
+            "description": "Проверяет, что экспортируемый testing-сертификат не раскрывается через административный API."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Реестр сертификатов доступен', () => { pm.response.to.have.status(200); pm.expect(pm.response.json()).to.be.an('array'); });",
+                  "pm.test('Testing-сертификат скрыт', () => { const text = JSON.stringify(pm.response.json()).toLowerCase(); const serial = pm.environment.get('testingCertificateSerial').toLowerCase(); pm.expect(text).not.to.include('testing'); pm.expect(text).not.to.include(serial); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Аппаратные токены",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Accept", "value": "application/json" }],
+            "url": "{{baseUrl}}/admin/token-enrollments/tokens"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Список токенов доступен', () => { pm.response.to.have.status(200); pm.expect(pm.response.json()).to.be.an('array'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Доверенные устройства",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Accept", "value": "application/json" }],
+            "url": "{{baseUrl}}/admin/trusted-devices"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Список доверенных устройств доступен', () => { pm.response.to.have.status(200); pm.expect(pm.response.json()).to.be.an('array'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Активные PAM-сессии",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Accept", "value": "application/json" }],
+            "url": "{{baseUrl}}/admin/access-sessions"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Список сессий доступен', () => { pm.response.to.have.status(200); pm.expect(pm.response.json()).to.be.an('array'); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "03. Диагностика и роли",
+      "item": [
+        {
+          "name": "Диагностика системы",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Accept", "value": "application/json" }],
+            "url": "{{baseUrl}}/operations/diagnostics"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Диагностика доступна', () => pm.response.to.have.status(200));",
+                  "pm.test('Общее состояние HEALTHY', () => pm.expect(pm.response.json().status).to.eql('HEALTHY'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "admin1 не является согласующим",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Accept", "value": "application/json" }],
+            "url": "{{baseUrl}}/approver/access-approvals",
+            "description": "Негативная проверка разделения ролей. Ожидается 403."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Доступ согласующего запрещён', () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

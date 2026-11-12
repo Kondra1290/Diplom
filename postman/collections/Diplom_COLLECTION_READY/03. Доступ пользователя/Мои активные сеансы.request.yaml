@@ -1,0 +1,15 @@
+$kind: http-request
+description: Получает активные сеансы доступа текущего пользователя.
+url: "{{baseUrl}}/access/sessions"
+method: GET
+headers:
+  Accept: application/json
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test("Список сеансов получен", function () {
+          pm.response.to.have.status(200);
+          pm.expect(pm.response.json()).to.be.an("array");
+      });
+    language: text/javascript
+order: 3000

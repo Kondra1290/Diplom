@@ -11,7 +11,7 @@ export type TrustedDevicePlatform = 'WINDOWS' | 'LINUX' | 'MACOS' | 'OTHER';
 export type TrustedDeviceAssurance =
   'SOFTWARE' | 'TPM_DECLARED' | 'TPM_ATTESTED';
 export type TrustedDeviceStatus =
-  'PENDING_PROOF' | 'ACTIVE' | 'SUSPENDED' | 'REVOKED';
+  'PENDING_PROOF' | 'ACTIVE' | 'SUSPENDED' | 'REVOKED' | 'DELETED';
 
 @Entity({ name: 'trusted_devices' })
 @Index('idx_trusted_devices_status', ['status', 'registeredAt'])
@@ -78,6 +78,9 @@ export class TrustedDevice {
 
   @Column({ name: 'revoked_at', type: 'timestamptz', nullable: true })
   revokedAt!: Date | null;
+
+  @Column({ name: 'deleted_at', type: 'timestamptz', nullable: true })
+  deletedAt!: Date | null;
 
   @UpdateDateColumn({ name: 'updated_at', type: 'timestamptz' })
   updatedAt!: Date;

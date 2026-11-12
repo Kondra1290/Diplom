@@ -1,0 +1,13 @@
+$kind: http-request
+url: "{{baseUrl}}/access/sessions/{{sessionId}}"
+method: DELETE
+headers:
+  Accept: application/json
+scripts:
+  - type: beforeRequest
+    code: if (!pm.environment.get('sessionId')) pm.execution.skipRequest();
+    language: text/javascript
+  - type: afterResponse
+    code: pm.test('Сессия закрыта', () => pm.response.to.have.status(204)); pm.environment.unset('sessionId');
+    language: text/javascript
+order: 2000

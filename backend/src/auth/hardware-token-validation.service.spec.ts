@@ -7,11 +7,15 @@ describe('HardwareTokenValidationService', () => {
     id: 'token-1',
     ownerUsername: 'ivanov',
     certificateSerial: 'AA01',
+    certificateFingerprint: '1122AABB',
     certificateNotAfter: new Date(Date.now() + 60_000),
     status: 'ACTIVE',
   };
 
-  function createService(token: object | null) {
+  function createService(
+    token: object | null,
+    activationExpiresAt = new Date(Date.now() + 60_000),
+  ) {
     const repository = {
       findOneBy: jest.fn().mockResolvedValue(token),
       exists: jest.fn().mockResolvedValue(Boolean(token)),
@@ -26,12 +30,31 @@ describe('HardwareTokenValidationService', () => {
           : [],
       ),
     };
+    const tokenQueryBuilder = {
+      where: jest.fn(),
+      setLock: jest.fn(),
+      getOne: jest.fn().mockResolvedValue(token),
+    };
+    tokenQueryBuilder.where.mockReturnValue(tokenQueryBuilder);
+    tokenQueryBuilder.setLock.mockReturnValue(tokenQueryBuilder);
     const managerRepository = {
-      update: jest.fn().mockResolvedValue({ affected: 1 }),
+      createQueryBuilder: jest.fn().mockReturnValue(tokenQueryBuilder),
+      save: jest.fn().mockImplementation((value) => Promise.resolve(value)),
     };
     const manager = {
       getRepository: jest.fn().mockReturnValue(managerRepository),
-      query: jest.fn().mockResolvedValue(undefined),
+      query: jest.fn().mockImplementation((sql: string) =>
+        Promise.resolve(
+          sql.includes('SELECT id, activation_expires_at')
+            ? [
+                {
+                  id: 'enrollment-1',
+                  activation_expires_at: activationExpiresAt,
+                },
+              ]
+            : [],
+        ),
+      ),
     };
     const dataSource = {
       transaction: jest.fn(
@@ -51,7 +74,7 @@ describe('HardwareTokenValidationService', () => {
   it('returns false for an explicit software-certificate demo identity', async () => {
     const { service } = createService(null);
     await expect(
-      service.validateAndActivateFirstUse('petrov', 'AA:02'),
+      service.validateAndActivateFirstUse('petrov', 'AA:02', ''),
     ).resolves.toBe(false);
   });
 
@@ -73,10 +96,10 @@ describe('HardwareTokenValidationService', () => {
   it('accepts an active token only for its registered owner', async () => {
     const { service } = createService(activeToken);
     await expect(
-      service.validateAndActivateFirstUse('ivanov', 'AA:01'),
+      service.validateAndActivateFirstUse('ivanov', 'AA:01', '11:22:AA:BB'),
     ).resolves.toBe(true);
     await expect(
-      service.validateAndActivateFirstUse('petrov', 'AA:01'),
+      service.validateAndActivateFirstUse('petrov', 'AA:01', '1122AABB'),
     ).rejects.toBeInstanceOf(UnauthorizedException);
   });
 
@@ -85,7 +108,7 @@ describe('HardwareTokenValidationService', () => {
     async (status) => {
       const { service } = createService({ ...activeToken, status });
       await expect(
-        service.validateAndActivateFirstUse('ivanov', 'AA01'),
+        service.validateAndActivateFirstUse('ivanov', 'AA01', '1122AABB'),
       ).rejects.toBeInstanceOf(UnauthorizedException);
     },
   );
@@ -99,11 +122,15 @@ describe('HardwareTokenValidationService', () => {
     );
 
     await expect(
-      service.validateAndActivateFirstUse('ivanov', 'AA01', '127.0.0.1'),
+      service.validateAndActivateFirstUse(
+        'ivanov',
+        'AA01',
+        '1122AABB',
+        '127.0.0.1',
+      ),
     ).resolves.toBe(true);
-    expect(managerRepository.update).toHaveBeenCalledWith(
-      { id: 'token-1', status: 'FIRST_USE_PENDING' },
-      expect.objectContaining({ status: 'ACTIVE' }),
+    expect(managerRepository.save).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'token-1', status: 'ACTIVE' }),
     );
     expect(manager.query).toHaveBeenCalled();
     expect(auditService.record).toHaveBeenCalledWith(
@@ -115,13 +142,41 @@ describe('HardwareTokenValidationService', () => {
     );
   });
 
+  it('revokes FIRST_USE_PENDING when the three-minute activation window expired', async () => {
+    const { service, managerRepository, auditService } = createService(
+      { ...activeToken, status: 'FIRST_USE_PENDING' },
+      new Date(Date.now() - 1),
+    );
+
+    await expect(
+      service.validateAndActivateFirstUse('ivanov', 'AA01', '1122AABB'),
+    ).rejects.toThrow('Срок активации аппаратного токена истёк');
+    expect(managerRepository.save).toHaveBeenCalledWith(
+      expect.objectContaining({ status: 'REVOKED' }),
+    );
+    expect(auditService.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventTypeCode: 'TOKEN_ENROLLMENT_ACTIVATION_EXPIRED',
+      }),
+      expect.anything(),
+    );
+  });
+
   it('rejects an expired hardware certificate', async () => {
     const { service } = createService({
       ...activeToken,
       certificateNotAfter: new Date(Date.now() - 1),
     });
     await expect(
-      service.validateAndActivateFirstUse('ivanov', 'AA01'),
+      service.validateAndActivateFirstUse('ivanov', 'AA01', '1122AABB'),
+    ).rejects.toBeInstanceOf(UnauthorizedException);
+  });
+
+  it('rejects another certificate with the same serial and owner', async () => {
+    const { service } = createService(activeToken);
+
+    await expect(
+      service.validateAndActivateFirstUse('ivanov', 'AA01', 'DEADBEEF'),
     ).rejects.toBeInstanceOf(UnauthorizedException);
   });
 });

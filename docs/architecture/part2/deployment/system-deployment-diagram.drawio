@@ -1,0 +1,229 @@
+<mxfile host="65bd71144e" compressed="false">
+    <diagram id="pam-deployment-architecture" name="Развёртывание">
+        <mxGraphModel dx="2359" dy="1141" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="2100" pageHeight="1500" math="0" shadow="0">
+            <root>
+                <mxCell id="0"/>
+                <mxCell id="1" parent="0"/>
+                <mxCell id="title" parent="1" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;fontFamily=Arial;fontSize=20;fontStyle=1;fontColor=#000000;" value="Развёртывание демонстрационного стенда системы управления привилегированным доступом" vertex="1">
+                    <mxGeometry height="42" width="1680" x="210" y="20" as="geometry"/>
+                </mxCell>
+                <mxCell id="device-client" parent="1" style="swimlane;html=1;horizontal=1;startSize=62;container=1;collapsible=0;rounded=0;shadow=0;glass=0;whiteSpace=wrap;fontFamily=Arial;fontSize=13;fontStyle=1;fontColor=#000000;fillColor=#FFFFFF;swimlaneFillColor=#FFFFFF;strokeColor=#000000;strokeWidth=2;" value="«device»&lt;br&gt;&lt;u&gt;:trusted-workstation&lt;/u&gt;&lt;br&gt;Доверенное рабочее место пользователя, администратора или станции регистрации" vertex="1">
+                    <mxGeometry height="870" width="360" x="30" y="90" as="geometry"/>
+                </mxCell>
+                <mxCell id="env-browser" parent="1" style="swimlane;html=1;horizontal=1;startSize=48;container=1;collapsible=0;rounded=1;arcSize=8;shadow=0;glass=0;whiteSpace=wrap;fontFamily=Arial;fontSize=11;fontColor=#000000;fillColor=#FFFFFF;swimlaneFillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="«executionEnvironment»&lt;br&gt;&lt;b&gt;Браузер&lt;/b&gt;&lt;br&gt;с поддержкой клиентского TLS" vertex="1">
+                    <mxGeometry height="120" width="300" x="60" y="180" as="geometry"/>
+                </mxCell>
+                <mxCell id="env-cert-store" parent="1" style="swimlane;html=1;horizontal=1;startSize=45;container=1;collapsible=0;rounded=1;arcSize=8;shadow=0;glass=0;whiteSpace=wrap;fontFamily=Arial;fontSize=11;fontColor=#000000;fillColor=#FFFFFF;swimlaneFillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="«executionEnvironment»&lt;br&gt;&lt;b&gt;Системное хранилище сертификатов&lt;/b&gt;" vertex="1">
+                    <mxGeometry height="135" width="300" x="60" y="330" as="geometry"/>
+                </mxCell>
+                <mxCell id="artifact-client-cert" parent="1" style="shape=note;whiteSpace=wrap;html=1;size=16;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=10;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1;shadow=0;glass=0;" value="«artifact»&lt;br&gt;&lt;b&gt;Клиентский сертификат&lt;/b&gt;&lt;br&gt;или ссылка на аппаратный контейнер" vertex="1">
+                    <mxGeometry height="65" width="240" x="90" y="385" as="geometry"/>
+                </mxCell>
+                <mxCell id="env-crypto" parent="1" style="swimlane;html=1;horizontal=1;startSize=45;container=1;collapsible=0;rounded=1;arcSize=8;shadow=0;glass=0;whiteSpace=wrap;fontFamily=Arial;fontSize=11;fontColor=#000000;fillColor=#FFFFFF;swimlaneFillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="«executionEnvironment»&lt;br&gt;&lt;b&gt;CSP / KSP / PKCS#11&lt;/b&gt;" vertex="1">
+                    <mxGeometry height="145" width="300" x="60" y="495" as="geometry"/>
+                </mxCell>
+                <mxCell id="device-private-key" parent="1" style="shape=cube;size=16;direction=south;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=10;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;shadow=0;glass=0;" value="«device»&lt;br&gt;&lt;b&gt;TPM или аппаратный токен&lt;/b&gt;&lt;br&gt;неэкспортируемый закрытый ключ" vertex="1">
+                    <mxGeometry height="70" width="230" x="95" y="550" as="geometry"/>
+                </mxCell>
+                <mxCell id="env-shell" parent="1" style="swimlane;html=1;horizontal=1;startSize=45;container=1;collapsible=0;rounded=1;arcSize=8;shadow=0;glass=0;whiteSpace=wrap;fontFamily=Arial;fontSize=11;fontColor=#000000;fillColor=#FFFFFF;swimlaneFillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="«executionEnvironment»&lt;br&gt;&lt;b&gt;PowerShell или Bash&lt;/b&gt;" vertex="1">
+                    <mxGeometry height="135" width="300" x="60" y="680" as="geometry"/>
+                </mxCell>
+                <mxCell id="artifact-enrollment-client" parent="1" style="shape=note;whiteSpace=wrap;html=1;size=16;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=10;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1;shadow=0;glass=0;" value="«artifact»&lt;br&gt;&lt;b&gt;Пакет регистрации&lt;/b&gt;&lt;br&gt;агент, сценарии и подписанный манифест" vertex="1">
+                    <mxGeometry height="60" width="240" x="90" y="742" as="geometry"/>
+                </mxCell>
+                <mxCell id="device-pam" parent="1" style="swimlane;html=1;horizontal=1;startSize=62;container=1;collapsible=0;rounded=0;shadow=0;glass=0;whiteSpace=wrap;fontFamily=Arial;fontSize=13;fontStyle=1;fontColor=#000000;fillColor=#FFFFFF;swimlaneFillColor=#FFFFFF;strokeColor=#000000;strokeWidth=2;" value="«device»&lt;br&gt;&lt;u&gt;:pam-windows-01&lt;/u&gt;&lt;br&gt;Windows-хост PAM, адрес стенда 192.168.56.1" vertex="1">
+                    <mxGeometry height="590" width="580" x="540" y="90" as="geometry"/>
+                </mxCell>
+                <mxCell id="env-vite" parent="1" style="swimlane;html=1;horizontal=1;startSize=55;container=1;collapsible=0;rounded=1;arcSize=8;shadow=0;glass=0;whiteSpace=wrap;fontFamily=Arial;fontSize=11;fontColor=#000000;fillColor=#FFFFFF;swimlaneFillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="«executionEnvironment»&lt;br&gt;&lt;b&gt;Vite / Node.js&lt;/b&gt;&lt;br&gt;HTTPS :5173" vertex="1">
+                    <mxGeometry height="185" width="240" x="580" y="175" as="geometry"/>
+                </mxCell>
+                <mxCell id="artifact-frontend" parent="1" style="shape=note;whiteSpace=wrap;html=1;size=16;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=10;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1;shadow=0;glass=0;" value="«artifact»&lt;br&gt;&lt;b&gt;frontend&lt;/b&gt;&lt;br&gt;React / Vite bundle" vertex="1">
+                    <mxGeometry height="70" width="180" x="610" y="260" as="geometry"/>
+                </mxCell>
+                <mxCell id="env-node-backend" parent="1" style="swimlane;html=1;horizontal=1;startSize=75;container=1;collapsible=0;rounded=1;arcSize=8;shadow=0;glass=0;whiteSpace=wrap;fontFamily=Arial;fontSize=11;fontColor=#000000;fillColor=#FFFFFF;swimlaneFillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="«executionEnvironment»&lt;br&gt;&lt;b&gt;Node.js / NestJS&lt;/b&gt;&lt;br&gt;mTLS :3000; регистрация :3443;&lt;br&gt;устройство :3445; портал :3001" vertex="1">
+                    <mxGeometry height="225" width="230" x="850" y="175" as="geometry"/>
+                </mxCell>
+                <mxCell id="artifact-backend" parent="1" style="shape=note;whiteSpace=wrap;html=1;size=16;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=10;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1;shadow=0;glass=0;" value="«artifact»&lt;br&gt;&lt;b&gt;backend/dist&lt;/b&gt;&lt;br&gt;сервер доступа и соединители" vertex="1">
+                    <mxGeometry height="75" width="180" x="875" y="300" as="geometry"/>
+                </mxCell>
+                <mxCell id="env-opa" parent="1" style="swimlane;html=1;horizontal=1;startSize=60;container=1;collapsible=0;rounded=1;arcSize=8;shadow=0;glass=0;whiteSpace=wrap;fontFamily=Arial;fontSize=11;fontColor=#000000;fillColor=#FFFFFF;swimlaneFillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="«executionEnvironment»&lt;br&gt;&lt;b&gt;OPA&lt;/b&gt;&lt;br&gt;HTTPS / взаимная проверка TLS :8181" vertex="1">
+                    <mxGeometry height="190" width="240" x="580" y="440" as="geometry"/>
+                </mxCell>
+                <mxCell id="artifact-opa-policy" parent="1" style="shape=note;whiteSpace=wrap;html=1;size=16;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=10;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1;shadow=0;glass=0;" value="«artifact»&lt;br&gt;&lt;b&gt;Пакет политик OPA&lt;/b&gt;&lt;br&gt;правила допуска" vertex="1">
+                    <mxGeometry height="65" width="180" x="610" y="535" as="geometry"/>
+                </mxCell>
+                <mxCell id="device-resource" parent="1" style="swimlane;html=1;horizontal=1;startSize=62;container=1;collapsible=0;rounded=0;shadow=0;glass=0;whiteSpace=wrap;fontFamily=Arial;fontSize=13;fontStyle=1;fontColor=#000000;fillColor=#FFFFFF;swimlaneFillColor=#FFFFFF;strokeColor=#000000;strokeWidth=2;" value="«device»&lt;br&gt;&lt;u&gt;:resource-ubuntu-01&lt;/u&gt;&lt;br&gt;Ubuntu Desktop 192.168.56.11" vertex="1">
+                    <mxGeometry height="1000" width="570" x="1210" y="90" as="geometry"/>
+                </mxCell>
+                <mxCell id="env-ldap" parent="1" style="swimlane;html=1;horizontal=1;startSize=55;container=1;collapsible=0;rounded=1;arcSize=8;shadow=0;glass=0;whiteSpace=wrap;fontFamily=Arial;fontSize=11;fontColor=#000000;fillColor=#FFFFFF;swimlaneFillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="«executionEnvironment»&lt;br&gt;&lt;b&gt;slapd / OpenLDAP&lt;/b&gt;&lt;br&gt;LDAPS :636" vertex="1">
+                    <mxGeometry height="175" width="240" x="1240" y="165" as="geometry"/>
+                </mxCell>
+                <mxCell id="artifact-ldap-data" parent="1" style="shape=note;whiteSpace=wrap;html=1;size=16;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=10;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1;shadow=0;glass=0;" value="«artifact»&lt;br&gt;&lt;b&gt;Каталог LDAP&lt;/b&gt;&lt;br&gt;uid, группы и атрибуты" vertex="1">
+                    <mxGeometry height="65" width="180" x="1270" y="250" as="geometry"/>
+                </mxCell>
+                <mxCell id="env-nginx" parent="1" style="swimlane;html=1;horizontal=1;startSize=60;container=1;collapsible=0;rounded=1;arcSize=8;shadow=0;glass=0;whiteSpace=wrap;fontFamily=Arial;fontSize=11;fontColor=#000000;fillColor=#FFFFFF;swimlaneFillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="«executionEnvironment»&lt;br&gt;&lt;b&gt;Nginx resource gateway&lt;/b&gt;&lt;br&gt;взаимная проверка TLS :8443" vertex="1">
+                    <mxGeometry height="175" width="240" x="1510" y="165" as="geometry"/>
+                </mxCell>
+                <mxCell id="artifact-nginx-config" parent="1" style="shape=note;whiteSpace=wrap;html=1;size=16;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=10;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1;shadow=0;glass=0;" value="«artifact»&lt;br&gt;&lt;b&gt;Конфигурация шлюза&lt;/b&gt;&lt;br&gt;маршруты и доверенный CA" vertex="1">
+                    <mxGeometry height="65" width="180" x="1540" y="250" as="geometry"/>
+                </mxCell>
+                <mxCell id="env-grafana" parent="1" style="swimlane;html=1;horizontal=1;startSize=55;container=1;collapsible=0;rounded=1;arcSize=8;shadow=0;glass=0;whiteSpace=wrap;fontFamily=Arial;fontSize=11;fontColor=#000000;fillColor=#FFFFFF;swimlaneFillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="«executionEnvironment»&lt;br&gt;&lt;b&gt;Grafana&lt;/b&gt;&lt;br&gt;loopback :3000" vertex="1">
+                    <mxGeometry height="125" width="240" x="1240" y="380" as="geometry"/>
+                </mxCell>
+                <mxCell id="env-demo" parent="1" style="swimlane;html=1;horizontal=1;startSize=60;container=1;collapsible=0;rounded=1;arcSize=8;shadow=0;glass=0;whiteSpace=wrap;fontFamily=Arial;fontSize=11;fontColor=#000000;fillColor=#FFFFFF;swimlaneFillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="«executionEnvironment»&lt;br&gt;&lt;b&gt;Node.js&lt;/b&gt;&lt;br&gt;демонстрационный ресурс, loopback :8080" vertex="1">
+                    <mxGeometry height="165" width="240" x="1510" y="380" as="geometry"/>
+                </mxCell>
+                <mxCell id="artifact-demo" parent="1" style="shape=note;whiteSpace=wrap;html=1;size=16;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=10;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1;shadow=0;glass=0;" value="«artifact»&lt;br&gt;&lt;b&gt;Демонстрационное приложение&lt;/b&gt;" vertex="1">
+                    <mxGeometry height="55" width="180" x="1540" y="465" as="geometry"/>
+                </mxCell>
+                <mxCell id="env-postgres-main" parent="1" style="swimlane;html=1;horizontal=1;startSize=60;container=1;collapsible=0;rounded=1;arcSize=8;shadow=0;glass=0;whiteSpace=wrap;fontFamily=Arial;fontSize=11;fontColor=#000000;fillColor=#FFFFFF;swimlaneFillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="«executionEnvironment»&lt;br&gt;&lt;b&gt;PostgreSQL 16/main&lt;/b&gt;&lt;br&gt;TLS verify-full :5432" vertex="1">
+                    <mxGeometry height="180" width="240" x="1240" y="585" as="geometry"/>
+                </mxCell>
+                <mxCell id="artifact-pam-db" parent="1" style="shape=note;whiteSpace=wrap;html=1;size=16;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=10;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1;shadow=0;glass=0;" value="«artifact»&lt;br&gt;&lt;b&gt;password_manager&lt;/b&gt;&lt;br&gt;состояние и аудит PAM" vertex="1">
+                    <mxGeometry height="65" width="180" x="1270" y="675" as="geometry"/>
+                </mxCell>
+                <mxCell id="env-postgres-target" parent="1" style="swimlane;html=1;horizontal=1;startSize=60;container=1;collapsible=0;rounded=1;arcSize=8;shadow=0;glass=0;whiteSpace=wrap;fontFamily=Arial;fontSize=11;fontColor=#000000;fillColor=#FFFFFF;swimlaneFillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="«executionEnvironment»&lt;br&gt;&lt;b&gt;PostgreSQL 16/target&lt;/b&gt;&lt;br&gt;TLS verify-full :5433" vertex="1">
+                    <mxGeometry height="180" width="240" x="1510" y="585" as="geometry"/>
+                </mxCell>
+                <mxCell id="artifact-target-db" parent="1" style="shape=note;whiteSpace=wrap;html=1;size=16;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=10;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1;shadow=0;glass=0;" value="«artifact»&lt;br&gt;&lt;b&gt;protected_resource_demo&lt;/b&gt;&lt;br&gt;защищаемые данные" vertex="1">
+                    <mxGeometry height="65" width="180" x="1540" y="675" as="geometry"/>
+                </mxCell>
+                <mxCell id="env-ssh" parent="1" style="swimlane;html=1;horizontal=1;startSize=55;container=1;collapsible=0;rounded=1;arcSize=8;shadow=0;glass=0;whiteSpace=wrap;fontFamily=Arial;fontSize=11;fontColor=#000000;fillColor=#FFFFFF;swimlaneFillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="«executionEnvironment»&lt;br&gt;&lt;b&gt;OpenSSH server&lt;/b&gt;&lt;br&gt;SSH :22" vertex="1">
+                    <mxGeometry height="120" width="240" x="1240" y="805" as="geometry"/>
+                </mxCell>
+                <mxCell id="device-vault" parent="1" style="swimlane;html=1;horizontal=1;startSize=62;container=1;collapsible=0;rounded=0;shadow=0;glass=0;whiteSpace=wrap;fontFamily=Arial;fontSize=13;fontStyle=1;fontColor=#000000;fillColor=#FFFFFF;swimlaneFillColor=#FFFFFF;strokeColor=#000000;strokeWidth=2;" value="«device»&lt;br&gt;&lt;u&gt;:vault-ubuntu-01&lt;/u&gt;&lt;br&gt;Ubuntu Server 192.168.56.13" vertex="1">
+                    <mxGeometry height="360" width="580" x="540" y="1030" as="geometry"/>
+                </mxCell>
+                <mxCell id="env-vault" parent="1" style="swimlane;html=1;horizontal=1;startSize=55;container=1;collapsible=0;rounded=1;arcSize=8;shadow=0;glass=0;whiteSpace=wrap;fontFamily=Arial;fontSize=11;fontColor=#000000;fillColor=#FFFFFF;swimlaneFillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="«executionEnvironment»&lt;br&gt;&lt;b&gt;HashiCorp Vault&lt;/b&gt;&lt;br&gt;HTTPS :8300" vertex="1">
+                    <mxGeometry height="230" width="500" x="580" y="1110" as="geometry"/>
+                </mxCell>
+                <mxCell id="artifact-vault-config" parent="1" style="shape=note;whiteSpace=wrap;html=1;size=16;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=10;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1;shadow=0;glass=0;" value="«artifact»&lt;br&gt;&lt;b&gt;Конфигурация Vault&lt;/b&gt;&lt;br&gt;KV v2 / AppRole / PKI / Transit" vertex="1">
+                    <mxGeometry height="90" width="145" x="600" y="1200" as="geometry"/>
+                </mxCell>
+                <mxCell id="artifact-vault-storage" parent="1" style="shape=note;whiteSpace=wrap;html=1;size=16;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=10;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1;shadow=0;glass=0;" value="«artifact»&lt;br&gt;&lt;b&gt;Зашифрованное хранилище&lt;/b&gt;" vertex="1">
+                    <mxGeometry height="90" width="135" x="765" y="1200" as="geometry"/>
+                </mxCell>
+                <mxCell id="artifact-vault-audit" parent="1" style="shape=note;whiteSpace=wrap;html=1;size=16;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=10;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1;shadow=0;glass=0;" value="«artifact»&lt;br&gt;&lt;b&gt;Файловый и syslog-аудит&lt;/b&gt;" vertex="1">
+                    <mxGeometry height="90" width="140" x="920" y="1200" as="geometry"/>
+                </mxCell>
+                <mxCell id="device-audit" parent="1" style="swimlane;html=1;horizontal=1;startSize=62;container=1;collapsible=0;rounded=0;shadow=0;glass=0;whiteSpace=wrap;fontFamily=Arial;fontSize=13;fontStyle=1;fontColor=#000000;fillColor=#FFFFFF;swimlaneFillColor=#FFFFFF;strokeColor=#000000;strokeWidth=2;" value="«device, optional»&lt;br&gt;&lt;u&gt;:audit-receiver-01&lt;/u&gt;&lt;br&gt;Независимый аудиторский узел" vertex="1">
+                    <mxGeometry height="250" width="570" x="1210" y="1140" as="geometry"/>
+                </mxCell>
+                <mxCell id="env-audit-receiver" parent="1" style="swimlane;html=1;horizontal=1;startSize=58;container=1;collapsible=0;rounded=1;arcSize=8;shadow=0;glass=0;whiteSpace=wrap;fontFamily=Arial;fontSize=11;fontColor=#000000;fillColor=#FFFFFF;swimlaneFillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="«executionEnvironment»&lt;br&gt;&lt;b&gt;Node.js receiver&lt;/b&gt;&lt;br&gt;взаимная проверка TLS :9443" vertex="1">
+                    <mxGeometry height="145" width="240" x="1240" y="1210" as="geometry"/>
+                </mxCell>
+                <mxCell id="artifact-audit-receiver" parent="1" style="shape=note;whiteSpace=wrap;html=1;size=16;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=9;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1;shadow=0;glass=0;" value="«artifact»&lt;br&gt;&lt;b&gt;remote-audit-checkpoint-receiver.mjs&lt;/b&gt;" vertex="1">
+                    <mxGeometry height="55" width="200" x="1260" y="1280" as="geometry"/>
+                </mxCell>
+                <mxCell id="env-audit-storage" parent="1" style="swimlane;html=1;horizontal=1;startSize=50;container=1;collapsible=0;rounded=1;arcSize=8;shadow=0;glass=0;whiteSpace=wrap;fontFamily=Arial;fontSize=11;fontColor=#000000;fillColor=#FFFFFF;swimlaneFillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="«executionEnvironment»&lt;br&gt;&lt;b&gt;Защищённая файловая система&lt;/b&gt;" vertex="1">
+                    <mxGeometry height="145" width="240" x="1510" y="1210" as="geometry"/>
+                </mxCell>
+                <mxCell id="artifact-checkpoints" parent="1" style="shape=note;whiteSpace=wrap;html=1;size=16;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=10;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1;shadow=0;glass=0;" value="«artifact»&lt;br&gt;&lt;b&gt;checkpoints.ndjson&lt;/b&gt;&lt;br&gt;подписанные контрольные точки" vertex="1">
+                    <mxGeometry height="60" width="190" x="1535" y="1275" as="geometry"/>
+                </mxCell>
+                <mxCell id="device-graph" parent="1" style="swimlane;html=1;horizontal=1;startSize=62;container=1;collapsible=0;rounded=0;shadow=0;glass=0;whiteSpace=wrap;fontFamily=Arial;fontSize=13;fontStyle=1;fontColor=#000000;fillColor=#FFFFFF;swimlaneFillColor=#FFFFFF;strokeColor=#000000;strokeWidth=2;" value="«device, external»&lt;br&gt;&lt;u&gt;:microsoft-365&lt;/u&gt;&lt;br&gt;Облачная служба" vertex="1">
+                    <mxGeometry height="230" width="240" x="1830" y="760" as="geometry"/>
+                </mxCell>
+                <mxCell id="env-graph" parent="1" style="swimlane;html=1;horizontal=1;startSize=55;container=1;collapsible=0;rounded=1;arcSize=8;shadow=0;glass=0;whiteSpace=wrap;fontFamily=Arial;fontSize=11;fontColor=#000000;fillColor=#FFFFFF;swimlaneFillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="«executionEnvironment»&lt;br&gt;&lt;b&gt;Microsoft Graph API&lt;/b&gt;&lt;br&gt;HTTPS :443" vertex="1">
+                    <mxGeometry height="105" width="180" x="1860" y="845" as="geometry"/>
+                </mxCell>
+                <mxCell id="deploy-client-cert" edge="1" parent="1" source="artifact-client-cert" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;dashed=1;dashPattern=4 4;strokeColor=#000000;strokeWidth=1;endArrow=open;endFill=0;endSize=7;fontFamily=Arial;fontSize=9;labelBackgroundColor=#FFFFFF;" target="env-cert-store" value="«deploy»">
+                    <mxGeometry relative="1" as="geometry">
+                        <Array as="points">
+                            <mxPoint x="210" y="365"/>
+                            <mxPoint x="370" y="365"/>
+                            <mxPoint x="370" y="485"/>
+                            <mxPoint x="210" y="485"/>
+                        </Array>
+                    </mxGeometry>
+                </mxCell>
+                <mxCell id="deploy-enrollment-client" edge="1" parent="1" source="artifact-enrollment-client" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;dashed=1;dashPattern=4 4;strokeColor=#000000;strokeWidth=1;endArrow=open;endFill=0;endSize=7;fontFamily=Arial;fontSize=9;labelBackgroundColor=#FFFFFF;" target="env-shell" value="«deploy»">
+                    <mxGeometry relative="1" x="0.0021" as="geometry">
+                        <mxPoint as="offset"/>
+                        <Array as="points">
+                            <mxPoint x="210" y="730"/>
+                            <mxPoint x="380" y="730"/>
+                            <mxPoint x="380" y="830"/>
+                            <mxPoint x="210" y="830"/>
+                        </Array>
+                    </mxGeometry>
+                </mxCell>
+                <mxCell id="deploy-frontend" edge="1" parent="1" source="artifact-frontend" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;dashed=1;dashPattern=4 4;strokeColor=#000000;strokeWidth=1;endArrow=open;endFill=0;endSize=7;fontFamily=Arial;fontSize=9;labelBackgroundColor=#FFFFFF;" target="env-vite" value="«deploy»">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="deploy-backend" edge="1" parent="1" source="artifact-backend" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;dashed=1;dashPattern=4 4;strokeColor=#000000;strokeWidth=1;endArrow=open;endFill=0;endSize=7;fontFamily=Arial;fontSize=9;labelBackgroundColor=#FFFFFF;" target="env-node-backend" value="«deploy»">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="deploy-policy" edge="1" parent="1" source="artifact-opa-policy" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;dashed=1;dashPattern=4 4;strokeColor=#000000;strokeWidth=1;endArrow=open;endFill=0;endSize=7;fontFamily=Arial;fontSize=9;labelBackgroundColor=#FFFFFF;" target="env-opa" value="«deploy»">
+                    <mxGeometry relative="1" as="geometry">
+                        <Array as="points">
+                            <mxPoint x="800" y="580"/>
+                            <mxPoint x="800" y="580"/>
+                        </Array>
+                    </mxGeometry>
+                </mxCell>
+                <mxCell id="deploy-ldap-data" edge="1" parent="1" source="artifact-ldap-data" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;dashed=1;dashPattern=4 4;strokeColor=#000000;strokeWidth=1;endArrow=open;endFill=0;endSize=7;fontFamily=Arial;fontSize=9;labelBackgroundColor=#FFFFFF;" target="env-ldap" value="«deploy»">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="deploy-nginx-config" edge="1" parent="1" source="artifact-nginx-config" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;dashed=1;dashPattern=4 4;strokeColor=#000000;strokeWidth=1;endArrow=open;endFill=0;endSize=7;fontFamily=Arial;fontSize=9;labelBackgroundColor=#FFFFFF;" target="env-nginx" value="«deploy»">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="deploy-demo" edge="1" parent="1" source="artifact-demo" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;dashed=1;dashPattern=4 4;strokeColor=#000000;strokeWidth=1;endArrow=open;endFill=0;endSize=7;fontFamily=Arial;fontSize=9;labelBackgroundColor=#FFFFFF;" target="env-demo" value="«deploy»">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="deploy-pam-db" edge="1" parent="1" source="artifact-pam-db" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;dashed=1;dashPattern=4 4;strokeColor=#000000;strokeWidth=1;endArrow=open;endFill=0;endSize=7;fontFamily=Arial;fontSize=9;labelBackgroundColor=#FFFFFF;" target="env-postgres-main" value="«deploy»">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="deploy-target-db" edge="1" parent="1" source="artifact-target-db" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;dashed=1;dashPattern=4 4;strokeColor=#000000;strokeWidth=1;endArrow=open;endFill=0;endSize=7;fontFamily=Arial;fontSize=9;labelBackgroundColor=#FFFFFF;" target="env-postgres-target" value="«deploy»">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="deploy-vault-config" edge="1" parent="1" source="artifact-vault-config" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;dashed=1;dashPattern=4 4;strokeColor=#000000;strokeWidth=1;endArrow=open;endFill=0;endSize=7;fontFamily=Arial;fontSize=9;labelBackgroundColor=#FFFFFF;" target="env-vault" value="«deploy»">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="deploy-vault-storage" edge="1" parent="1" source="artifact-vault-storage" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;dashed=1;dashPattern=4 4;strokeColor=#000000;strokeWidth=1;endArrow=open;endFill=0;endSize=7;fontFamily=Arial;fontSize=9;labelBackgroundColor=#FFFFFF;" target="env-vault" value="«deploy»">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="deploy-vault-audit" edge="1" parent="1" source="artifact-vault-audit" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;dashed=1;dashPattern=4 4;strokeColor=#000000;strokeWidth=1;endArrow=open;endFill=0;endSize=7;fontFamily=Arial;fontSize=9;labelBackgroundColor=#FFFFFF;" target="env-vault" value="«deploy»">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="deploy-audit-receiver" edge="1" parent="1" source="artifact-audit-receiver" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;dashed=1;dashPattern=4 4;strokeColor=#000000;strokeWidth=1;endArrow=open;endFill=0;endSize=7;fontFamily=Arial;fontSize=9;labelBackgroundColor=#FFFFFF;" target="env-audit-receiver" value="«deploy»">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="deploy-checkpoints" edge="1" parent="1" source="artifact-checkpoints" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;dashed=1;dashPattern=4 4;strokeColor=#000000;strokeWidth=1;endArrow=open;endFill=0;endSize=7;fontFamily=Arial;fontSize=9;labelBackgroundColor=#FFFFFF;" target="env-audit-storage" value="«deploy»">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="path-client-pam" edge="1" parent="1" source="device-client" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;strokeColor=#000000;strokeWidth=1.5;endArrow=none;startArrow=none;fontFamily=Arial;fontSize=10;fontStyle=1;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.22;entryX=0;entryY=0.22;" target="device-pam" value="HTTPS :5173; mTLS :3000&lt;br&gt;регистрация :3443; устройство :3445; портал :3001">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="path-pam-resource" edge="1" parent="1" source="device-pam" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;strokeColor=#000000;strokeWidth=1.5;endArrow=none;startArrow=none;fontFamily=Arial;fontSize=10;fontStyle=1;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.25;entryX=0;entryY=0.25;" target="device-resource" value="LDAPS :636; PostgreSQL/TLS :5432 и :5433&lt;br&gt;HTTPS/mTLS :8443; SSH :22">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="path-pam-vault" edge="1" parent="1" source="device-pam" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;strokeColor=#000000;strokeWidth=1.5;endArrow=none;startArrow=none;fontFamily=Arial;fontSize=10;fontStyle=1;labelBackgroundColor=#FFFFFF;exitX=0.55;exitY=1;entryX=0.55;entryY=0;" target="device-vault" value="HTTPS/TLS :8300&lt;br&gt;AppRole, KV v2, PKI, Transit">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="path-pam-audit" edge="1" parent="1" source="device-pam" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;strokeColor=#000000;strokeWidth=1.5;endArrow=none;startArrow=none;fontFamily=Arial;fontSize=10;fontStyle=1;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.92;entryX=0;entryY=0.15;" target="device-audit" value="HTTPS / взаимная проверка TLS :9443&lt;br&gt;подписанная контрольная точка">
+                    <mxGeometry relative="1" as="geometry">
+                        <Array as="points">
+                            <mxPoint x="1160" y="900"/>
+                            <mxPoint x="1160" y="1175"/>
+                        </Array>
+                    </mxGeometry>
+                </mxCell>
+                <mxCell id="path-pam-graph" edge="1" parent="1" source="device-pam" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;strokeColor=#000000;strokeWidth=1.5;endArrow=none;startArrow=none;fontFamily=Arial;fontSize=10;fontStyle=1;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.88;entryX=0;entryY=0.5;" target="device-graph" value="HTTPS :443&lt;br&gt;Microsoft Graph">
+                    <mxGeometry relative="1" as="geometry">
+                        <Array as="points">
+                            <mxPoint x="1150" y="855"/>
+                            <mxPoint x="1810" y="855"/>
+                        </Array>
+                    </mxGeometry>
+                </mxCell>
+                <mxCell id="path-nginx-grafana" edge="1" parent="1" source="env-nginx" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;strokeColor=#000000;strokeWidth=1.25;endArrow=none;startArrow=none;fontFamily=Arial;fontSize=9;labelBackgroundColor=#FFFFFF;exitX=0.3;exitY=1;entryX=0.7;entryY=0;" target="env-grafana" value="loopback HTTP :3000">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="path-nginx-demo" edge="1" parent="1" source="env-nginx" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;rounded=0;strokeColor=#000000;strokeWidth=1.25;endArrow=none;startArrow=none;fontFamily=Arial;fontSize=9;labelBackgroundColor=#FFFFFF;exitX=0.7;exitY=1;entryX=0.7;entryY=0;" target="env-demo" value="loopback HTTP :8080">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+            </root>
+        </mxGraphModel>
+    </diagram>
+</mxfile>

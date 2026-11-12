@@ -288,6 +288,10 @@ try {
     'enrollment_stations',
     'hardware_tokens',
     'token_enrollment_requests',
+    'trusted_devices',
+    'trusted_device_enrollments',
+    'trusted_device_enrollment_requests',
+    'trusted_device_deletion_requests',
     'schema_migrations'
   )
   $tableList = ($requiredTables | ForEach-Object { "'$_'" }) -join ','

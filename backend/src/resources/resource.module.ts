@@ -4,6 +4,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { AuthModule } from '../auth/auth.module';
 import { IntegrationsModule } from '../integrations/integrations.module';
 import { LdapModule } from '../ldap/ldap.module';
+import { ResourceHealthStatus } from '../diagnostics/resource-health.entity';
 import { ResourceController } from './resource.controller';
 import { CredentialReference } from './credential-reference.entity';
 import { ManagedAccountDependency } from './managed-account-dependency.entity';
@@ -18,6 +19,7 @@ import { UserResourceAccessPolicy } from './user-resource-access-policy.entity';
       CredentialReference,
       ManagedAccountDependency,
       UserResourceAccessPolicy,
+      ResourceHealthStatus,
     ]),
     AuthModule,
     IntegrationsModule,

@@ -25,7 +25,7 @@ alt сертификат недействителен или реестр нед
   Backend --> Browser : доступ запрещён
 else сертификат допустим
   CertificateRegistry --> Backend : активен
-  Backend -> LDAP : найти uid по CN сертификата
+  Backend -> LDAP : найти uid по URI SAN сертификата
   LDAP --> Backend : атрибуты, группы и роли
   Backend -> PAMDB : ресурс, назначение, личная политика,\nсогласование и активность
   Backend -> OPA : uid + группы + ресурс + действие\n+ IP + UTC-время + CIDR + расписание

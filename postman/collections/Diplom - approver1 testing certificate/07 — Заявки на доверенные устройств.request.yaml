@@ -1,0 +1,11 @@
+$kind: http-request
+name: 07 — Заявки на доверенные устройства
+url: "{{baseUrl}}/approver/trusted-devices/enrollment-requests"
+method: GET
+headers:
+  Accept: application/json
+scripts:
+  - type: afterResponse
+    code: pm.test('Заявки на устройства доступны', () => { pm.response.to.have.status(200); pm.expect(pm.response.json()).to.be.an('array'); });
+    language: text/javascript
+order: 7000

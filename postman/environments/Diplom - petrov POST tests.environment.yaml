@@ -1,0 +1,12 @@
+name: Diplom - petrov POST tests
+values:
+  - key: baseUrl
+    value: 'https://diplom.demo.test:3000'
+  - key: allowMutations
+    value: 'false'
+  - key: resourceCode
+    value: grafana
+  - key: sessionId
+    value: ''
+  - key: accessApprovalId
+    value: ''

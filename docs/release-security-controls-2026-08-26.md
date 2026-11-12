@@ -24,17 +24,15 @@ mTLS. Ограничения и отличие от активного крип�
 заявку. После одобрения активные сессии ресурса закрываются. Администратор видит
 состояние заявок, а согласующий — действия «Одобрить» и «Отклонить».
 
-## 3–4. Ограниченный исполнитель PostgreSQL JIT
+## 3–4. Персональные учётные записи PostgreSQL
 
-Backend больше не использует `postgres` для штатного создания временных ролей.
-На целевой БД создаётся `pm_jit_executor`, которому разрешён только вызов двух
-`SECURITY DEFINER`-функций в схеме `pam_security`.
+Для каждого пользователя PostgreSQL заранее создаётся отдельная роль, имя которой
+совпадает с именем пользователя в системе управления доступом. Backend получает
+её реквизиты из Vault только после успешной авторизации и согласования.
 
-Создаваемая JIT-роль явно получает `LOGIN`, `NOSUPERUSER`, `NOCREATEDB`,
-`NOCREATEROLE`, `INHERIT`, `NOREPLICATION`, `NOBYPASSRLS`, ограничение одного
-соединения и `VALID UNTIL`. Наследовать можно только `pm_demo_reader` или
-`pm_demo_editor`. При закрытии сессии объекты временной роли удаляются, роль
-удаляется, а соединения завершаются.
+Механизм временного создания и активации ролей удалён. На целевой базе удаляются
+его служебная роль, функции и оставшиеся временные роли. Завершение сессии
+закрывает соединение, но не изменяет постоянную персональную роль пользователя.
 
 ## 5. Production frontend без Vite preview
 
@@ -103,7 +101,7 @@ Backend однократно выполняет unwrap в памяти и очи
    `Set-Location C:\Users\X\Diplom; node.exe .\vault\configure-approle.mjs`
 3. Перенастроить rotation AppRole:
    `Set-Location C:\Users\X\Diplom; node.exe .\vault\configure-rotation-approle.mjs`
-4. Создать ограниченный PostgreSQL JIT executor и записать его секрет в Vault:
+4. Подготовить персональные PostgreSQL-роли и удалить прежние временные объекты:
    `Set-Location C:\Users\X\Diplom; powershell.exe -ExecutionPolicy Bypass -File .\database\configure-postgres-demo.ps1`
 5. Перезапустить стек:
    `Set-Location C:\Users\X\Diplom; powershell.exe -ExecutionPolicy Bypass -File .\project.ps1 Restart`

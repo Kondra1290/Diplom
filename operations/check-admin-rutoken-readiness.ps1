@@ -26,15 +26,22 @@ $allowedSerials = @(
     Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
 )
 
-$allowedCommonNames = @(
-  $AdminUsername,
-  "$AdminUsername.pam-token.corp.test"
-)
+function Get-PamUserSanIdentity($certificate) {
+  $san = $certificate.Extensions |
+    Where-Object { $_.Oid.Value -eq '2.5.29.17' } |
+    Select-Object -First 1
+  if (-not $san) { return $null }
+  $matches = [regex]::Matches(
+    $san.Format($false),
+    'urn:pam:user:([a-z0-9][a-z0-9._-]{0,63})',
+    [Text.RegularExpressions.RegexOptions]::IgnoreCase
+  )
+  if ($matches.Count -ne 1) { return $null }
+  return $matches[0].Groups[1].Value.ToLowerInvariant()
+}
+
 $certificates = @(Get-ChildItem -Path Cert:\CurrentUser\My | Where-Object {
-  $_.GetNameInfo(
-    [Security.Cryptography.X509Certificates.X509NameType]::SimpleName,
-    $false
-  ) -in $allowedCommonNames
+  (Get-PamUserSanIdentity $_) -eq $AdminUsername.ToLowerInvariant()
 })
 
 function Get-CertificateKeyStorageInfo {

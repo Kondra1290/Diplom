@@ -82,11 +82,8 @@ export class Resource {
   })
   approvalPolicyLocked!: boolean;
 
-  @Column({ name: 'approval_ttl_seconds', type: 'integer', default: 900 })
+  @Column({ name: 'approval_ttl_seconds', type: 'integer', default: 60 })
   approvalTtlSeconds!: number;
-
-  @Column({ name: 'dynamic_accounts', type: 'boolean', default: false })
-  dynamicAccounts!: boolean;
 
   @Column({ type: 'boolean', default: true })
   active!: boolean;

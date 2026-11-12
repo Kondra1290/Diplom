@@ -1,0 +1,62 @@
+@startuml
+!include _sequence-style.puml
+title Согласование изменения политики ресурса
+autonumber
+
+actor "Администратор-инициатор" as Admin
+actor "Независимый согласующий" as Approver
+participant "Консоль управления" as AdminConsole
+participant "Консоль согласования" as ApprovalConsole
+control "ClientCertificateGuard" as Guard
+database "OpenLDAP" as LDAP
+control "ResourcePolicyChangeService" as PolicyChanges
+control "AccessSessionService" as Sessions
+control "Соединители ресурсов" as Connectors
+control "AuditService" as Audit
+database "PostgreSQL" as DB
+
+Admin -> AdminConsole : Задать изменение approvalRequired и обоснование
+AdminConsole -> Guard : Передать административный запрос
+Guard -> LDAP : Получить роль и группы инициатора
+LDAP --> Guard : Администратор подтверждён
+Guard -> PolicyChanges : Создать заявку изменения политики
+PolicyChanges -> DB : Транзакционно проверить ресурс, текущее значение\nи отсутствие другой заявки PENDING
+PolicyChanges -> DB : Сохранить ResourcePolicyChange PENDING
+PolicyChanges -> Audit : Записать RESOURCE_APPROVAL_POLICY_REQUESTED
+Audit -> DB : Добавить событие
+PolicyChanges --> AdminConsole : Идентификатор и состояние заявки
+
+Approver -> ApprovalConsole : Открыть ожидающие изменения политики
+ApprovalConsole -> Guard : Запросить список
+Guard -> LDAP : Подтвердить согласующую роль
+LDAP --> Guard : Согласующий подтверждён
+Guard -> PolicyChanges : Получить PENDING
+PolicyChanges -> DB : Прочитать заявки
+DB --> PolicyChanges : Ожидающие изменения
+PolicyChanges --> ApprovalConsole : Сведения для решения
+Approver -> ApprovalConsole : Передать решение и комментарий
+ApprovalConsole -> PolicyChanges : APPROVED или REJECTED
+PolicyChanges -> DB : Заблокировать заявку и проверить,\nчто решающий не является инициатором
+
+alt Решение REJECTED
+  PolicyChanges -> DB : Сохранить REJECTED
+  PolicyChanges -> Audit : Записать отклонение
+  Audit -> DB : Добавить событие
+  PolicyChanges --> ApprovalConsole : Политика не изменена
+else Решение APPROVED
+  PolicyChanges -> DB : В одной транзакции обновить ресурс,\nустановить блокировку политики и сохранить APPROVED
+  PolicyChanges -> Audit : Записать одобрение
+  Audit -> DB : Добавить событие
+  PolicyChanges -> Sessions : Закрыть все сеансы изменённого ресурса
+  loop Для каждого активного сеанса ресурса
+    Sessions -> Connectors : Закрыть целевое соединение
+    Sessions -> DB : Финализировать устойчивый запрос
+  end
+  PolicyChanges --> ApprovalConsole : Новая политика действует
+end
+
+note over Admin,Approver
+  Инициатор не может согласовать собственное изменение.
+  После изменения политики прежние сеансы не сохраняются.
+end note
+@enduml

@@ -1,6 +1,12 @@
 import { randomUUID } from 'node:crypto';
 
-import { ForbiddenException, Injectable } from '@nestjs/common';
+import {
+  ForbiddenException,
+  HttpException,
+  HttpStatus,
+  Injectable,
+  UnauthorizedException,
+} from '@nestjs/common';
 
 import { AuditEventInput, AuditService } from '../audit/audit.service';
 import { createCertificateBoundSessionOwner } from '../auth/certificate-bound-session-owner';
@@ -14,6 +20,7 @@ import { createPolicyRequestContext } from '../integrations/policy-request-conte
 import { CredentialSecret, VaultService } from '../integrations/vault.service';
 import { LdapService, LdapUserIdentity } from '../ldap/ldap.service';
 import { Resource } from '../resources/resource.entity';
+import { classifyOperationalFailure } from '../diagnostics/operational-error';
 import {
   defaultUserAccessPolicy,
   ResourceService,
@@ -27,6 +34,8 @@ import { AccessRequestDto } from './dto/access-request.dto';
 import { FormCookieConnectorService } from './form-cookie-connector.service';
 import { GrafanaConnectorService } from './grafana-connector.service';
 import { PostgresResourceConnectorService } from './postgres-resource-connector.service';
+import { SshResourceConnectorService } from './ssh-resource-connector.service';
+import { MailResourceConnectorService } from './mail-resource-connector.service';
 import {
   SensitiveCredential,
   scrubCredentialSecret,
@@ -52,7 +61,9 @@ export class AccessRequestOrchestratorService {
     private readonly demoResourceConnectorService: DemoResourceConnectorService,
     private readonly formCookieConnectorService: FormCookieConnectorService,
     private readonly postgresResourceConnectorService: PostgresResourceConnectorService,
+    private readonly sshResourceConnectorService: SshResourceConnectorService,
     private readonly accessApprovalService: AccessApprovalService,
+    private readonly mailResourceConnectorService?: MailResourceConnectorService,
   ) {}
 
   async requestAccess(
@@ -116,7 +127,8 @@ export class AccessRequestOrchestratorService {
         actionCode: 'resolve_identity',
         message: 'LDAP identity lookup failed',
       });
-      throw error;
+      if (error instanceof UnauthorizedException) throw error;
+      throw this.dependencyUnavailable('LDAP', correlationId);
     }
 
     await this.accessRequestService.setIdentity(correlationId, identity);
@@ -177,7 +189,7 @@ export class AccessRequestOrchestratorService {
 
     try {
       allowed = await this.opaService.isAllowed(opaInput);
-    } catch (error: unknown) {
+    } catch {
       await this.accessRequestService.setStatus(correlationId, 'ERROR');
       await this.auditService.record({
         ...identityAudit,
@@ -187,7 +199,7 @@ export class AccessRequestOrchestratorService {
         actionCode: 'check_access',
         message: 'OPA decision request failed',
       });
-      throw error;
+      throw this.dependencyUnavailable('OPA', correlationId);
     }
 
     if (!allowed) {
@@ -277,7 +289,7 @@ export class AccessRequestOrchestratorService {
       );
       credentials = SensitiveCredential.consume(rawSecret);
       rawSecret = undefined;
-    } catch (error: unknown) {
+    } catch {
       await this.accessRequestService.setStatus(correlationId, 'ERROR');
       await this.auditService.record({
         ...identityAudit,
@@ -287,7 +299,7 @@ export class AccessRequestOrchestratorService {
         actionCode: 'read_secret',
         message: 'Vault read failed',
       });
-      throw error;
+      throw this.dependencyUnavailable('Vault', correlationId);
     }
 
     await this.auditService.record({
@@ -316,6 +328,21 @@ export class AccessRequestOrchestratorService {
               identity.groups,
               credentials,
             );
+        } else if (resource.connectorType === 'ssh_broker') {
+          targetSession = await this.sshResourceConnectorService.createSession(
+            resource,
+            identity.username,
+            identity.groups,
+            credentials,
+          );
+        } else if (resource.connectorType === 'mail_broker') {
+          if (!this.mailResourceConnectorService) {
+            throw new Error('Mail broker is not registered');
+          }
+          targetSession = await this.mailResourceConnectorService.createSession(
+            resource,
+            credentials,
+          );
         } else if (resource.connectorType === 'grafana_basic_proxy') {
           targetSession = await this.grafanaConnectorService.createSession(
             resource,
@@ -347,7 +374,24 @@ export class AccessRequestOrchestratorService {
           actionCode: 'authenticate_target',
           message: 'Target resource authentication failed',
         });
-        throw error;
+        const failure = classifyOperationalFailure(error);
+        throw new HttpException(
+          {
+            statusCode:
+              failure.code === 'RESOURCE_TIMEOUT'
+                ? HttpStatus.GATEWAY_TIMEOUT
+                : HttpStatus.BAD_GATEWAY,
+            code: failure.code,
+            scope: 'RESOURCE',
+            retryable: failure.retryable,
+            correlationId,
+            resource: resource.code,
+            message: failure.message,
+          },
+          failure.code === 'RESOURCE_TIMEOUT'
+            ? HttpStatus.GATEWAY_TIMEOUT
+            : HttpStatus.BAD_GATEWAY,
+        );
       } finally {
         credentials?.dispose();
         credentials = undefined;
@@ -443,6 +487,24 @@ export class AccessRequestOrchestratorService {
 
     throw new ForbiddenException(
       'Для пользователя не назначена роль PostgreSQL',
+    );
+  }
+
+  private dependencyUnavailable(
+    component: 'LDAP' | 'OPA' | 'Vault',
+    correlationId: string,
+  ): HttpException {
+    return new HttpException(
+      {
+        statusCode: HttpStatus.SERVICE_UNAVAILABLE,
+        code: 'PROJECT_DEPENDENCY_UNAVAILABLE',
+        scope: 'SYSTEM',
+        component,
+        retryable: true,
+        correlationId,
+        message: `Внутренняя служба ${component} временно недоступна`,
+      },
+      HttpStatus.SERVICE_UNAVAILABLE,
     );
   }
 

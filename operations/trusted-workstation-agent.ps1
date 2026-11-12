@@ -1,0 +1,583 @@
+param(
+  [string]$DeviceMtlsUrl = 'https://localhost:3545/device-auth/start',
+  [ValidateRange(1024, 65535)]
+  [int]$Port = 3546,
+  [string]$CertificateThumbprint,
+  [string]$ConfigPath
+)
+
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+
+if ($ConfigPath) {
+  $resolvedConfigPath = (Resolve-Path -LiteralPath $ConfigPath).Path
+  $configuration = [IO.File]::ReadAllText($resolvedConfigPath) | ConvertFrom-Json
+  if ($configuration.deviceMtlsUrl) {
+    $DeviceMtlsUrl = [string]$configuration.deviceMtlsUrl
+  }
+  if ($configuration.port) {
+    $Port = [int]$configuration.port
+  }
+  if ($configuration.certificateThumbprint) {
+    $CertificateThumbprint = [string]$configuration.certificateThumbprint
+  }
+}
+
+$deviceUri = [Uri]$DeviceMtlsUrl
+if (
+  $deviceUri.Scheme -ne 'https' -or
+  $deviceUri.UserInfo -or
+  $deviceUri.AbsolutePath -ne '/device-auth/start'
+) {
+  throw 'DeviceMtlsUrl must be an HTTPS /device-auth/start URL without user information.'
+}
+
+function Test-ClientAuthenticationEku($certificate) {
+  foreach ($extension in $certificate.Extensions) {
+    if ($extension -is [Security.Cryptography.X509Certificates.X509EnhancedKeyUsageExtension]) {
+      foreach ($usage in $extension.EnhancedKeyUsages) {
+        if ($usage.Value -eq '1.3.6.1.5.5.7.3.2') { return $true }
+      }
+    }
+  }
+  return $false
+}
+
+function Get-PamUserSanIdentity($certificate) {
+  $san = $certificate.Extensions |
+    Where-Object { $_.Oid.Value -eq '2.5.29.17' } |
+    Select-Object -First 1
+  if (-not $san) { return $null }
+  $matches = [regex]::Matches(
+    $san.Format($false),
+    'urn:pam:user:([a-z0-9][a-z0-9._-]{0,63})',
+    [Text.RegularExpressions.RegexOptions]::IgnoreCase
+  )
+  if ($matches.Count -ne 1) { return $null }
+  return $matches[0].Groups[1].Value.ToLowerInvariant()
+}
+
+function Test-PamDeviceSan($certificate) {
+  $san = $certificate.Extensions |
+    Where-Object { $_.Oid.Value -eq '2.5.29.17' } |
+    Select-Object -First 1
+  if (-not $san) { return $false }
+  $matches = [regex]::Matches(
+    $san.Format($false),
+    'urn:pam:device:[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}',
+    [Text.RegularExpressions.RegexOptions]::IgnoreCase
+  )
+  return $matches.Count -eq 1
+}
+
+function Get-DeviceCertificates {
+  $normalizedThumbprint = $CertificateThumbprint -replace '[^0-9A-Fa-f]', ''
+  $store = [Security.Cryptography.X509Certificates.X509Store]::new(
+    [Security.Cryptography.X509Certificates.StoreName]::My,
+    [Security.Cryptography.X509Certificates.StoreLocation]::CurrentUser
+  )
+  try {
+    $store.Open([Security.Cryptography.X509Certificates.OpenFlags]::ReadOnly)
+    $matches = @(
+      foreach ($certificate in $store.Certificates) {
+        if (
+          $certificate.HasPrivateKey -and
+          $certificate.NotAfter -gt (Get-Date) -and
+          (Test-PamDeviceSan $certificate) -and
+          (Test-ClientAuthenticationEku $certificate) -and
+          (
+            -not $normalizedThumbprint -or
+            (($certificate.Thumbprint -replace '[^0-9A-Fa-f]', '') -eq $normalizedThumbprint)
+          )
+        ) {
+          [pscustomobject]@{
+            Subject = $certificate.Subject
+            Thumbprint = $certificate.Thumbprint
+            NotAfter = $certificate.NotAfter
+          }
+        }
+      }
+    )
+    return @($matches | Sort-Object NotAfter -Descending)
+  } finally {
+    $store.Close()
+    $store.Dispose()
+  }
+}
+
+function Invoke-DeviceMtls {
+  $curlPath = Join-Path $env:SystemRoot 'System32\curl.exe'
+  if (-not (Test-Path -LiteralPath $curlPath -PathType Leaf)) {
+    throw 'Windows curl.exe is required by the trusted-workstation agent.'
+  }
+
+  $certificates = @(Get-DeviceCertificates)
+  if ($certificates.Count -eq 0) {
+    throw 'A valid trusted-workstation certificate with a private key was not found.'
+  }
+
+  $failures = @()
+  foreach ($certificate in $certificates) {
+    $responsePath = Join-Path $env:TEMP "pam-device-agent-$([Guid]::NewGuid().ToString('N')).json"
+    $storePath = "CurrentUser\MY\$(($certificate.Thumbprint -replace '[^0-9A-Fa-f]', '').ToUpperInvariant())"
+    $previousPreference = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+      $output = & $curlPath `
+        '--silent' '--show-error' '--ssl-revoke-best-effort' `
+        '--tlsv1.2' '--tls-max' '1.2' '--connect-timeout' '5' '--max-time' '25' `
+        '--request' 'GET' '--url' $deviceUri.AbsoluteUri `
+        '--cert' $storePath '--header' 'Accept: application/json' `
+        '--output' $responsePath '--write-out' '%{http_code}' 2>&1
+      $exitCode = $LASTEXITCODE
+    } finally {
+      $ErrorActionPreference = $previousPreference
+    }
+
+    try {
+      $curlText = ($output | Out-String).Trim()
+      $status = 0
+      $body = if (Test-Path -LiteralPath $responsePath) {
+        [IO.File]::ReadAllText($responsePath)
+      } else { '' }
+      if (
+        $exitCode -eq 0 -and
+        [int]::TryParse($curlText, [ref]$status) -and
+        $status -eq 200
+      ) {
+        $payload = $body | ConvertFrom-Json
+        if (-not $payload.loginUrl -or -not $payload.browserLoginUrl -or -not $payload.grant) {
+          throw 'The device contour returned an incomplete grant response.'
+        }
+        return $payload
+      }
+      $failures += "$($certificate.Subject): curl=$exitCode http=$status $curlText $body"
+    } finally {
+      Remove-Item -LiteralPath $responsePath -Force -ErrorAction SilentlyContinue
+    }
+  }
+
+  throw "No trusted-workstation certificate was accepted. $($failures -join ' | ')"
+}
+
+function Get-UserCertificates {
+  param([string[]]$AllowedSerialNumbers)
+  $allowedSerials = @{}
+  foreach ($serialNumber in @($AllowedSerialNumbers)) {
+    $normalizedSerial = ([string]$serialNumber -replace '[^0-9A-Fa-f]', '').ToUpperInvariant()
+    if ($normalizedSerial) { $allowedSerials[$normalizedSerial] = $true }
+  }
+  $store = [Security.Cryptography.X509Certificates.X509Store]::new(
+    [Security.Cryptography.X509Certificates.StoreName]::My,
+    [Security.Cryptography.X509Certificates.StoreLocation]::CurrentUser
+  )
+  try {
+    $store.Open([Security.Cryptography.X509Certificates.OpenFlags]::ReadOnly)
+    $matches = @(
+      foreach ($certificate in $store.Certificates) {
+        $userIdentity = Get-PamUserSanIdentity $certificate
+        if (
+          $certificate.HasPrivateKey -and
+          $certificate.NotAfter -gt (Get-Date) -and
+          $null -ne $userIdentity -and
+          (Test-ClientAuthenticationEku $certificate) -and
+          $allowedSerials.ContainsKey((([string]$certificate.SerialNumber -replace '[^0-9A-Fa-f]', '').ToUpperInvariant()))
+        ) {
+          [pscustomobject]@{
+            UserIdentity = $userIdentity
+            Subject = [string]$certificate.Subject
+            Issuer = [string]$certificate.Issuer
+            Thumbprint = (($certificate.Thumbprint -replace '[^0-9A-Fa-f]', '').ToUpperInvariant())
+            SerialNumber = (([string]$certificate.SerialNumber -replace '[^0-9A-Fa-f]', '').ToUpperInvariant())
+            NotAfter = $certificate.NotAfter
+          }
+        }
+      }
+    )
+    return @($matches | Sort-Object UserIdentity, NotAfter -Descending)
+  } finally {
+    $store.Close()
+    $store.Dispose()
+  }
+}
+
+function Get-UserCertificateByThumbprint([string]$Thumbprint) {
+  $normalizedThumbprint = ($Thumbprint -replace '[^0-9A-Fa-f]', '').ToUpperInvariant()
+  $store = [Security.Cryptography.X509Certificates.X509Store]::new(
+    [Security.Cryptography.X509Certificates.StoreName]::My,
+    [Security.Cryptography.X509Certificates.StoreLocation]::CurrentUser
+  )
+  try {
+    $store.Open([Security.Cryptography.X509Certificates.OpenFlags]::ReadOnly)
+    foreach ($certificate in $store.Certificates) {
+      if ((($certificate.Thumbprint -replace '[^0-9A-Fa-f]', '').ToUpperInvariant()) -eq $normalizedThumbprint) {
+        if ($null -eq (Get-PamUserSanIdentity $certificate)) {
+          throw 'The selected user certificate does not contain one valid PAM user URI SAN.'
+        }
+        return $certificate
+      }
+    }
+  } finally {
+    $store.Close()
+    $store.Dispose()
+  }
+  throw 'The selected user certificate is no longer present in CurrentUser\My.'
+}
+
+function Invoke-UserMtls {
+  param(
+    [Parameter(Mandatory)][string]$Url,
+    [Parameter(Mandatory)][string]$Grant,
+    [Parameter(Mandatory)][string]$Thumbprint
+  )
+  $certificate = Get-UserCertificateByThumbprint $Thumbprint
+  $providerName = try {
+    [string]$certificate.PrivateKey.CspKeyContainerInfo.ProviderName
+  } catch { '' }
+  if (
+    $providerName -match '(?i)rutoken|aktiv|smart\s*card' -or
+    $certificate.Subject -match '(?i)(?:^|,)\s*CN=[^,]+\.pam-token\.corp\.test(?:,|$)'
+  ) {
+    return Invoke-InteractiveHardwareUserMtls -Url $Url -Grant $Grant -Thumbprint $Thumbprint
+  }
+
+  $curlPath = Join-Path $env:SystemRoot 'System32\curl.exe'
+  $responsePath = Join-Path $env:TEMP "pam-user-agent-$([Guid]::NewGuid().ToString('N')).json"
+  $storePath = "CurrentUser\MY\$Thumbprint"
+  $arguments = @(
+    '--silent', '--show-error', '--ssl-revoke-best-effort',
+    '--tlsv1.2', '--tls-max', '1.2', '--connect-timeout', '5', '--max-time', '30',
+    '--request', 'POST', '--url', $Url, '--cert', $storePath,
+    '--header', 'Accept:application/json',
+    '--header', 'Content-Type:application/x-www-form-urlencoded',
+    '--data-urlencode', "grant=$Grant",
+    '--output', $responsePath, '--write-out', '%{http_code}'
+  )
+  $process = $null
+  try {
+    $startInfo = [Diagnostics.ProcessStartInfo]::new()
+    $startInfo.FileName = $curlPath
+    $startInfo.Arguments = (($arguments | ForEach-Object { ConvertTo-NativeArgument ([string]$_) }) -join ' ')
+    $startInfo.UseShellExecute = $false
+    $startInfo.CreateNoWindow = $true
+    $startInfo.RedirectStandardOutput = $true
+    $startInfo.RedirectStandardError = $true
+    $process = [Diagnostics.Process]::new()
+    $process.StartInfo = $startInfo
+    if (-not $process.Start()) { throw 'Failed to start Windows curl.exe.' }
+    if (-not $process.WaitForExit(35000)) {
+      $process.Kill()
+      $process.WaitForExit()
+      throw 'The selected certificate did not respond within 35 seconds. Insert or unlock the hardware token and try again.'
+    }
+    $process.WaitForExit()
+    $exitCode = $process.ExitCode
+    $stdout = $process.StandardOutput.ReadToEnd()
+    $stderr = $process.StandardError.ReadToEnd()
+    $curlText = ($stdout + ' ' + $stderr).Trim()
+    $status = 0
+    $body = if (Test-Path -LiteralPath $responsePath) {
+      [IO.File]::ReadAllText($responsePath)
+    } else { '' }
+    if (
+      $exitCode -ne 0 -or
+      -not [int]::TryParse($curlText, [ref]$status) -or
+      $status -ne 200
+    ) {
+      throw "User certificate was rejected (curl=$exitCode http=$status). $curlText $body"
+    }
+    $payload = $body | ConvertFrom-Json
+    if (-not $payload.sessionToken) {
+      throw 'The user mTLS contour returned an incomplete session response.'
+    }
+    return $payload
+  } finally {
+    Remove-Item -LiteralPath $responsePath -Force -ErrorAction SilentlyContinue
+    if ($process) { $process.Dispose() }
+  }
+}
+
+function Invoke-InteractiveHardwareUserMtls {
+  param(
+    [Parameter(Mandatory)][string]$Url,
+    [Parameter(Mandatory)][string]$Grant,
+    [Parameter(Mandatory)][string]$Thumbprint
+  )
+  $helperPath = Join-Path $PSScriptRoot 'trusted-workstation-token-auth.ps1'
+  if (-not (Test-Path -LiteralPath $helperPath -PathType Leaf)) {
+    throw 'The hardware-token authentication helper is not installed. Reinstall the trusted-workstation agent.'
+  }
+  $responsePath = Join-Path $env:TEMP "pam-token-agent-$([Guid]::NewGuid().ToString('N')).json"
+  $statusPath = Join-Path $env:TEMP "pam-token-agent-$([Guid]::NewGuid().ToString('N')).status"
+  $errorPath = Join-Path $env:TEMP "pam-token-agent-$([Guid]::NewGuid().ToString('N')).error"
+  $arguments = @(
+    '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $helperPath,
+    '-Url', $Url, '-Grant', $Grant, '-Thumbprint', $Thumbprint,
+    '-ResponsePath', $responsePath, '-StatusPath', $statusPath, '-ErrorPath', $errorPath
+  )
+  $process = $null
+  try {
+    $startInfo = [Diagnostics.ProcessStartInfo]::new()
+    $startInfo.FileName = (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe')
+    $startInfo.Arguments = (($arguments | ForEach-Object { ConvertTo-NativeArgument ([string]$_) }) -join ' ')
+    $startInfo.UseShellExecute = $true
+    $startInfo.WindowStyle = [Diagnostics.ProcessWindowStyle]::Normal
+    $process = [Diagnostics.Process]::new()
+    $process.StartInfo = $startInfo
+    if (-not $process.Start()) { throw 'Failed to start the hardware-token authentication helper.' }
+    if (-not $process.WaitForExit(50000)) {
+      $process.Kill()
+      $process.WaitForExit()
+      $helperState = if (Test-Path -LiteralPath $errorPath) { [IO.File]::ReadAllText($errorPath).Trim() } else { 'The helper did not report its state.' }
+      throw "The hardware token did not respond within 50 seconds. $helperState Insert the token, enter its PIN in the opened window and try again."
+    }
+    $process.WaitForExit()
+    $statusText = if (Test-Path -LiteralPath $statusPath) { [IO.File]::ReadAllText($statusPath).Trim() } else { '0' }
+    $status = 0
+    [void][int]::TryParse($statusText, [ref]$status)
+    $body = if (Test-Path -LiteralPath $responsePath) { [IO.File]::ReadAllText($responsePath) } else { '' }
+    $errorText = if (Test-Path -LiteralPath $errorPath) { [IO.File]::ReadAllText($errorPath).Trim() } else { '' }
+    if ($process.ExitCode -ne 0 -or $status -ne 200) {
+      throw "Hardware-token certificate was rejected (exit=$($process.ExitCode) http=$status). $errorText $body"
+    }
+    $payload = $body | ConvertFrom-Json
+    if (-not $payload.sessionToken) {
+      throw 'The user mTLS contour returned an incomplete session response.'
+    }
+    return $payload
+  } finally {
+    Remove-Item -LiteralPath $responsePath -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $statusPath -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $errorPath -Force -ErrorAction SilentlyContinue
+    if ($process) { $process.Dispose() }
+  }
+}
+
+function ConvertFrom-FormBody([string]$Body) {
+  $result = @{}
+  foreach ($part in $Body -split '&') {
+    $separator = $part.IndexOf('=')
+    if ($separator -lt 0) { continue }
+    $name = [Net.WebUtility]::UrlDecode($part.Substring(0, $separator))
+    $value = [Net.WebUtility]::UrlDecode($part.Substring($separator + 1))
+    $result[$name] = $value
+  }
+  return $result
+}
+
+function ConvertTo-HtmlText([string]$Value) {
+  return [Net.WebUtility]::HtmlEncode($Value)
+}
+
+function ConvertTo-NativeArgument([string]$Value) {
+  if ($Value -notmatch '[\s"]') { return $Value }
+  return '"' + $Value.Replace('"', '\"') + '"'
+}
+
+function Write-HttpResponse {
+  param(
+    [Parameter(Mandatory)]$Stream,
+    [Parameter(Mandatory)][int]$StatusCode,
+    [Parameter(Mandatory)][string]$Reason,
+    [Parameter(Mandatory)][string]$ContentType,
+    [Parameter(Mandatory)][string]$Body,
+    [hashtable]$Headers = @{}
+  )
+
+  $bodyBytes = [Text.Encoding]::UTF8.GetBytes($Body)
+  $lines = @(
+    "HTTP/1.1 $StatusCode $Reason",
+    "Content-Type: $ContentType",
+    "Content-Length: $($bodyBytes.Length)",
+    'Cache-Control: no-store, max-age=0',
+    'Pragma: no-cache',
+    'Referrer-Policy: no-referrer',
+    'X-Content-Type-Options: nosniff',
+    'X-Frame-Options: DENY',
+    'Connection: close'
+  )
+  foreach ($name in $Headers.Keys) {
+    $lines += "${name}: $($Headers[$name])"
+  }
+  $headerBytes = [Text.Encoding]::ASCII.GetBytes(($lines -join "`r`n") + "`r`n`r`n")
+  $Stream.Write($headerBytes, 0, $headerBytes.Length)
+  $Stream.Write($bodyBytes, 0, $bodyBytes.Length)
+  $Stream.Flush()
+}
+
+function Write-AgentError($stream, [string]$message) {
+  $body = '<!doctype html><html lang="en"><meta charset="utf-8"><title>Trusted workstation</title><body><h1>Device verification failed</h1><p>' + (ConvertTo-HtmlText $message) + '</p></body></html>'
+  Write-HttpResponse -Stream $stream -StatusCode 502 -Reason 'Bad Gateway' `
+    -ContentType 'text/html; charset=utf-8' -Body $body `
+    -Headers @{ 'Content-Security-Policy' = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'" }
+}
+
+$pendingLogins = @{}
+$listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, $Port)
+$listener.Start()
+Write-Output "Trusted-workstation agent is listening on http://127.0.0.1:$Port"
+
+try {
+  while ($true) {
+    $client = $listener.AcceptTcpClient()
+    try {
+      $client.ReceiveTimeout = 5000
+      $client.SendTimeout = 5000
+      $stream = $client.GetStream()
+      $reader = [IO.StreamReader]::new(
+        $stream,
+        [Text.UTF8Encoding]::new($false),
+        $false,
+        1024,
+        $true
+      )
+      try {
+        $requestLine = $reader.ReadLine()
+        $headers = @{}
+        while ($true) {
+          $line = $reader.ReadLine()
+          if ([string]::IsNullOrEmpty($line)) { break }
+          $separator = $line.IndexOf(':')
+          if ($separator -gt 0) {
+            $headers[$line.Substring(0, $separator).Trim().ToLowerInvariant()] = $line.Substring($separator + 1).Trim()
+          }
+        }
+        $contentLength = 0
+        if ($headers.ContainsKey('content-length')) {
+          if (
+            -not [int]::TryParse([string]$headers['content-length'], [ref]$contentLength) -or
+            $contentLength -lt 0 -or
+            $contentLength -gt 8192
+          ) {
+            throw 'Invalid request body length.'
+          }
+        }
+        $requestBody = ''
+        if ($contentLength -gt 0) {
+          $characters = [char[]]::new($contentLength)
+          $offset = 0
+          while ($offset -lt $contentLength) {
+            $read = $reader.Read($characters, $offset, $contentLength - $offset)
+            if ($read -le 0) { throw 'Incomplete request body.' }
+            $offset += $read
+          }
+          $requestBody = -join $characters
+        }
+      } finally {
+        $reader.Dispose()
+      }
+
+      if ($requestLine -notmatch '^(GET|POST)\s+(\S+)\s+HTTP/1\.[01]$') {
+        Write-HttpResponse -Stream $stream -StatusCode 405 -Reason 'Method Not Allowed' `
+          -ContentType 'text/plain; charset=utf-8' -Body 'Method not allowed'
+        continue
+      }
+      $method = $matches[1]
+      $requestTarget = $matches[2]
+      $hostHeader = [string]$headers['host']
+      if ($hostHeader -notin @("127.0.0.1:$Port", "localhost:$Port")) {
+        Write-HttpResponse -Stream $stream -StatusCode 400 -Reason 'Bad Request' `
+          -ContentType 'text/plain; charset=utf-8' -Body 'Invalid loopback host'
+        continue
+      }
+      $path = ([Uri]::new("http://127.0.0.1:$Port$requestTarget")).AbsolutePath
+      if ($method -eq 'GET' -and $path -eq '/health') {
+        Write-HttpResponse -Stream $stream -StatusCode 200 -Reason 'OK' `
+          -ContentType 'application/json; charset=utf-8' -Body '{"status":"ok"}'
+        continue
+      }
+      if (
+        -not (
+          ($method -eq 'GET' -and $path -eq '/device-auth/start') -or
+          ($method -eq 'POST' -and $path -eq '/device-auth/complete')
+        )
+      ) {
+        Write-HttpResponse -Stream $stream -StatusCode 404 -Reason 'Not Found' `
+          -ContentType 'text/plain; charset=utf-8' -Body 'Not found'
+        continue
+      }
+
+      try {
+        foreach ($key in @($pendingLogins.Keys)) {
+          if ($pendingLogins[$key].ExpiresAt -le (Get-Date)) { $pendingLogins.Remove($key) }
+        }
+
+        if ($method -eq 'GET') {
+          $payload = Invoke-DeviceMtls
+          $loginUri = [Uri][string]$payload.loginUrl
+          $browserLoginUri = [Uri][string]$payload.browserLoginUrl
+          if (
+            $loginUri.Scheme -ne 'https' -or $loginUri.UserInfo -or
+            $browserLoginUri.Scheme -ne 'https' -or $browserLoginUri.UserInfo -or
+            $browserLoginUri.AbsolutePath -ne '/ldap/session-login'
+          ) {
+            throw 'The device contour returned an invalid login URL.'
+          }
+          $allowedSerials = @($payload.allowedUserCertificateSerials)
+          if ($allowedSerials.Count -eq 0) {
+            throw 'The server did not return any currently allowed user certificates.'
+          }
+          $certificates = @(Get-UserCertificates -AllowedSerialNumbers $allowedSerials)
+          if ($certificates.Count -eq 0) {
+            throw 'No currently allowed user certificate with a private key was found in CurrentUser\My.'
+          }
+          $pendingId = [Guid]::NewGuid().ToString('N')
+          $pendingLogins[$pendingId] = [pscustomobject]@{
+            LoginUrl = $loginUri.AbsoluteUri
+            BrowserLoginUrl = $browserLoginUri.AbsoluteUri
+            Grant = [string]$payload.grant
+            AllowedThumbprints = @($certificates.Thumbprint)
+            ExpiresAt = (Get-Date).AddSeconds(55)
+          }
+          $certificateItems = @()
+          for ($index = 0; $index -lt $certificates.Count; $index++) {
+            $certificate = $certificates[$index]
+            $checked = if ($index -eq 0) { ' checked' } else { '' }
+            $certificateItems += '<label><input type="radio" name="thumbprint" value="' + (ConvertTo-HtmlText $certificate.Thumbprint) + '"' + $checked + '> <strong>User: ' + (ConvertTo-HtmlText $certificate.UserIdentity) + '</strong><br><small>URI SAN: urn:pam:user:' + (ConvertTo-HtmlText $certificate.UserIdentity) + ' | ' + (ConvertTo-HtmlText $certificate.Subject) + '<br>' + (ConvertTo-HtmlText $certificate.Issuer) + ' | ' + (ConvertTo-HtmlText $certificate.Thumbprint) + ' | valid until ' + (ConvertTo-HtmlText $certificate.NotAfter.ToString('yyyy-MM-dd HH:mm')) + '</small></label><br><br>'
+          }
+          $body = '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Select user certificate</title></head><body><h1>Select a certificate or hardware token</h1><p>The workstation is verified. The local agent, not the browser, will present the selected certificate.</p><form method="post" action="/device-auth/complete"><input type="hidden" name="pending" value="' + $pendingId + '">' + ($certificateItems -join '') + '<button type="submit">Sign in with the selected certificate</button></form></body></html>'
+          Write-HttpResponse -Stream $stream -StatusCode 200 -Reason 'OK' `
+            -ContentType 'text/html; charset=utf-8' -Body $body `
+            -Headers @{ 'Content-Security-Policy' = "default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'" }
+          continue
+        }
+
+        # Browsers differ in whether they send Origin for a same-origin form
+        # POST from a loopback HTTP page. Origin is not an authentication
+        # factor here: the listener is bound to loopback, Host is restricted
+        # above, and the request must contain an unguessable one-time ID.
+        $form = ConvertFrom-FormBody $requestBody
+        $pendingId = [string]$form['pending']
+        $thumbprint = ([string]$form['thumbprint'] -replace '[^0-9A-Fa-f]', '').ToUpperInvariant()
+        $pending = $pendingLogins[$pendingId]
+        if (-not $pending -or $pending.ExpiresAt -le (Get-Date)) {
+          throw 'The login request expired. Return to the application and start again.'
+        }
+        $pendingLogins.Remove($pendingId)
+        if ($thumbprint -notin @($pending.AllowedThumbprints)) {
+          throw 'The selected certificate is not part of this login request.'
+        }
+        $session = Invoke-UserMtls -Url $pending.LoginUrl -Grant $pending.Grant -Thumbprint $thumbprint
+        $browserLoginUri = [Uri]$pending.BrowserLoginUrl
+        $nonceBytes = [byte[]]::new(18)
+        $random = [Security.Cryptography.RandomNumberGenerator]::Create()
+        try { $random.GetBytes($nonceBytes) } finally { $random.Dispose() }
+        $nonce = [Convert]::ToBase64String($nonceBytes)
+        $action = ConvertTo-HtmlText $browserLoginUri.AbsoluteUri
+        $sessionToken = ConvertTo-HtmlText ([string]$session.sessionToken)
+        $body = "<!doctype html><html lang=`"en`"><head><meta charset=`"utf-8`"><title>Sign-in complete</title></head><body><p>The certificate is verified. Opening the application...</p><form id=`"session-login`" method=`"post`" action=`"$action`"><input type=`"hidden`" name=`"sessionToken`" value=`"$sessionToken`"></form><script nonce=`"$nonce`">document.getElementById('session-login').submit();</script></body></html>"
+        Write-HttpResponse -Stream $stream -StatusCode 200 -Reason 'OK' `
+          -ContentType 'text/html; charset=utf-8' -Body $body `
+          -Headers @{ 'Content-Security-Policy' = "default-src 'none'; script-src 'nonce-$nonce'; form-action $($browserLoginUri.GetLeftPart([UriPartial]::Authority)); frame-ancestors 'none'; base-uri 'none'" }
+      } catch {
+        Write-AgentError $stream $_.Exception.Message
+      }
+    } catch {
+      # A health probe may connect and close without sending an HTTP request.
+    } finally {
+      $client.Dispose()
+    }
+  }
+} finally {
+  $listener.Stop()
+}

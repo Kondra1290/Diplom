@@ -50,7 +50,7 @@ Backend --> MainDB : ресурсы, назначения,\nзаявки, сес
 Backend --> Vault : HTTPS + AppRole\nсекрет после allow
 Backend --> PKI : проверенный CSR\nсертификат без закрытого ключа
 Backend --> Gateway : HTTPS/mTLS\nweb-сессии
-Backend --> TargetDB : PostgreSQL TLS verify-full\nобычная или JIT-роль
+Backend --> TargetDB : PostgreSQL TLS verify-full\nперсональная роль пользователя
 Gateway --> Grafana : внутренний loopback
 Gateway --> Demo : внутренний loopback
 

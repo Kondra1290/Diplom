@@ -10,7 +10,6 @@ import {
 import { Resource } from '../resources/resource.entity';
 import { AccessRequestService } from './access-request.service';
 import { DemoResourceConnectorService } from './demo-resource-connector.service';
-import { PostgresJitAccountService } from './postgres-jit-account.service';
 import { FormCookieConnectorService } from './form-cookie-connector.service';
 import {
   disposeTargetSessionState,
@@ -42,7 +41,6 @@ export class AccessSessionService implements OnModuleDestroy {
   constructor(
     private readonly accessRequestService: AccessRequestService,
     private readonly demoResourceConnectorService: DemoResourceConnectorService,
-    private readonly postgresJitAccountService: PostgresJitAccountService,
     private readonly formCookieConnectorService: FormCookieConnectorService,
   ) {
     this.cleanupTimer = setInterval(() => {
@@ -324,22 +322,7 @@ export class AccessSessionService implements OnModuleDestroy {
         }`,
       );
     } finally {
-      const jitLeaseId =
-        session.targetSession.kind === 'postgres-client'
-          ? session.targetSession.jitLeaseId
-          : undefined;
       await disposeTargetSessionState(session.targetSession);
-      if (jitLeaseId) {
-        try {
-          await this.postgresJitAccountService.revoke(jitLeaseId);
-        } catch (error: unknown) {
-          this.logger.error(
-            `Could not revoke dynamic target account: ${
-              error instanceof Error ? error.message : String(error)
-            }`,
-          );
-        }
-      }
       await this.accessRequestService.finalizeActiveSession(
         session.correlationId,
         eventType,
@@ -356,11 +339,15 @@ export class AccessSessionService implements OnModuleDestroy {
           ? '/grafana/'
           : session.resource.connectorType === 'postgres_broker'
             ? `/postgres/${session.id}/`
-            : session.resource.connectorType === 'demo_cookie_proxy'
-              ? `/demo/${session.id}/`
-              : session.resource.connectorType === 'form_cookie_proxy'
-                ? `/connector/${session.id}/`
-                : `/access/sessions/${session.id}/content`,
+            : session.resource.connectorType === 'ssh_broker'
+              ? `/ssh/${session.id}/`
+              : session.resource.connectorType === 'mail_broker'
+                ? `/mail/${session.id}/`
+                : session.resource.connectorType === 'demo_cookie_proxy'
+                  ? `/demo/${session.id}/`
+                  : session.resource.connectorType === 'form_cookie_proxy'
+                    ? `/connector/${session.id}/`
+                    : `/access/sessions/${session.id}/content`,
     };
   }
 }

@@ -29,7 +29,7 @@ export class DemoCertificateRevocationService {
       });
     } catch {
       throw new ServiceUnavailableException(
-        'Проверка локального статуса демонстрационного сертификата временно недоступна',
+        'Проверка локального статуса программного сертификата временно недоступна',
       );
     }
   }

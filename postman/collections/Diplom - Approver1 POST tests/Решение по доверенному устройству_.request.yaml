@@ -1,0 +1,17 @@
+$kind: http-request
+name: Решение по доверенному устройству_негативный_тест
+url: "{{baseUrl}}/approver/trusted-devices/enrollment-requests/{{trustedDeviceEnrollmentId}}/{{decision}}"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: text
+  content: '{"comment":"Postman testing rejection"}'
+scripts:
+  - type: beforeRequest
+    code: if (!pm.environment.get('trustedDeviceEnrollmentId')) pm.execution.skipRequest();
+    language: text/javascript
+  - type: afterResponse
+    code: pm.test('Решение принято', () => pm.expect(pm.response.code).to.be.oneOf([200, 201]));
+    language: text/javascript
+order: 4403

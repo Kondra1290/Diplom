@@ -50,31 +50,22 @@ $existingTargets = $targets | Where-Object {
 
 if ($existingTargets.Count -gt 0) {
   if (-not $Renew) {
-    throw "Certificate files already exist for CN=$Username. Use -Renew to archive them before issuing a replacement."
+    throw "Certificate files already exist for URI SAN urn:pam:user:$Username. Use -Renew to replace them."
   }
 
-  $archiveRoot = Join-Path $certificateDirectory 'archive'
-  $archiveDirectory = Join-Path `
-    $archiveRoot `
-    "$Username-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
-  New-Item -ItemType Directory -Path $archiveDirectory -Force | Out-Null
-
-  foreach ($existingTarget in $existingTargets) {
-    Move-Item `
-      -LiteralPath $existingTarget `
-      -Destination (Join-Path $archiveDirectory (Split-Path -Leaf $existingTarget))
-  }
-
-  Write-Output "Previous certificate material archived: $archiveDirectory"
+  Remove-Item -LiteralPath $existingTargets -Force
+  Write-Output 'Previous certificate material removed before replacement.'
 }
 
 [IO.File]::WriteAllText(
   $extensionPath,
-  @'
-basicConstraints=CA:FALSE
-keyUsage=digitalSignature,keyEncipherment
-extendedKeyUsage=clientAuth
-'@,
+  @(
+    'basicConstraints=CA:FALSE'
+    'keyUsage=digitalSignature,keyEncipherment'
+    'extendedKeyUsage=clientAuth'
+    "subjectAltName=URI:urn:pam:user:$Username"
+    ''
+  ) -join "`r`n",
   [Text.UTF8Encoding]::new($false)
 )
 
@@ -130,6 +121,7 @@ if (-not $SkipPfx) {
 }
 
 Write-Output "Client certificate created: $certificatePath"
+Write-Output "User identity URI SAN: urn:pam:user:$Username"
 Write-Output "Certificate validity: $ValidityDays days"
 
 if ($SkipPfx) {

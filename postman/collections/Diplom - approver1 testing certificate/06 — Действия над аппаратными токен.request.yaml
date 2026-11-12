@@ -1,0 +1,11 @@
+$kind: http-request
+name: 06 — Действия над аппаратными токенами
+url: "{{baseUrl}}/approver/token-enrollments/token-actions"
+method: GET
+headers:
+  Accept: application/json
+scripts:
+  - type: afterResponse
+    code: pm.test('Действия над токенами доступны', () => { pm.response.to.have.status(200); pm.expect(pm.response.json()).to.be.an('array'); });
+    language: text/javascript
+order: 6000

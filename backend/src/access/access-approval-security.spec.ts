@@ -1,4 +1,4 @@
-import { ForbiddenException } from '@nestjs/common';
+import { ConflictException, ForbiddenException } from '@nestjs/common';
 
 import { AccessApprovalApproverController } from './access-approval-approver.controller';
 import { AccessApprovalService } from './access-approval.service';
@@ -59,5 +59,27 @@ describe('access approval separation of duties', () => {
         canApproveAccess: true,
       }),
     ).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it('returns a conflict when a consumed approval is reused', async () => {
+    const repository = {
+      findOneBy: jest.fn().mockResolvedValue({
+        ...approval,
+        requesterUsername: 'petrov',
+        resourceCode: 'grafana',
+        status: 'CONSUMED',
+      }),
+    };
+    const dataSource = { transaction: jest.fn() };
+    const service = new AccessApprovalService(
+      repository as never,
+      dataSource as never,
+      {} as never,
+    );
+
+    await expect(
+      service.consume(approval.id, 'petrov', 'grafana'),
+    ).rejects.toBeInstanceOf(ConflictException);
+    expect(dataSource.transaction).not.toHaveBeenCalled();
   });
 });

@@ -9,10 +9,23 @@ import { DemoCertificateRegistryService } from './demo-certificate-registry.serv
 import { AuditModule } from '../audit/audit.module';
 import { HardwareToken } from './hardware-token.entity';
 import { HardwareTokenValidationService } from './hardware-token-validation.service';
+import { TrustedDevice } from '../admin/trusted-device.entity';
+import { TrustedDeviceAccessService } from './trusted-device-access.service';
+import { TrustedDeviceAuthGrant } from './trusted-device-grant.entity';
+import { TrustedDeviceSession } from './trusted-device-session.entity';
+import { TrustedDeviceAuthLifecycleService } from './trusted-device-auth-lifecycle.service';
+import { UserCertificateSelectionService } from './user-certificate-selection.service';
+import { TestingCertificateRegistryService } from './testing-certificate-registry.service';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([DemoCertificateRevocation, HardwareToken]),
+    TypeOrmModule.forFeature([
+      DemoCertificateRevocation,
+      HardwareToken,
+      TrustedDevice,
+      TrustedDeviceAuthGrant,
+      TrustedDeviceSession,
+    ]),
     forwardRef(() => AuditModule),
   ],
   providers: [
@@ -21,6 +34,10 @@ import { HardwareTokenValidationService } from './hardware-token-validation.serv
     DemoCertificateRevocationService,
     ClientCertificateGuard,
     HardwareTokenValidationService,
+    TrustedDeviceAccessService,
+    TrustedDeviceAuthLifecycleService,
+    UserCertificateSelectionService,
+    TestingCertificateRegistryService,
   ],
   exports: [
     AccessRequestRateLimitGuard,
@@ -28,6 +45,10 @@ import { HardwareTokenValidationService } from './hardware-token-validation.serv
     DemoCertificateRevocationService,
     ClientCertificateGuard,
     HardwareTokenValidationService,
+    TrustedDeviceAccessService,
+    TrustedDeviceAuthLifecycleService,
+    UserCertificateSelectionService,
+    TestingCertificateRegistryService,
   ],
 })
 export class AuthModule {}

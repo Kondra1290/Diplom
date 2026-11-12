@@ -1,0 +1,14 @@
+$kind: http-request
+name: Сертификаты в административной консоли
+description: Проверяет, что экспортируемый testing-сертификат не раскрывается через административный API.
+url: "{{baseUrl}}/admin/demo-client-certificates"
+method: GET
+headers:
+  Accept: application/json
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Реестр сертификатов доступен', () => { pm.response.to.have.status(200); pm.expect(pm.response.json()).to.be.an('array'); });
+      pm.test('Testing-сертификат скрыт', () => { const text = JSON.stringify(pm.response.json()).toLowerCase(); const serial = pm.environment.get('testingCertificateSerial').toLowerCase(); pm.expect(text).not.to.include('testing'); pm.expect(text).not.to.include(serial); });
+    language: text/javascript
+order: 3000

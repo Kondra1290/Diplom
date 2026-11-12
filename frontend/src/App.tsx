@@ -3,6 +3,7 @@ import type { FormEvent } from "react";
 import "./App.css";
 import { ScrollableTable, TablePagination } from "./TablePagination";
 import { TokenEnrollmentPanels } from "./TokenEnrollmentPanels";
+import { SoftwareCertificateApprovalsPanel } from "./SoftwareCertificateApprovalsPanel";
 import { AccessApprovalsPanel } from "./AccessApprovalsPanel";
 import { ResourcePolicyChangesPanel } from "./ResourcePolicyChangesPanel";
 import { ResourceApprovalPolicyModal } from "./ResourceApprovalPolicyModal";
@@ -16,6 +17,7 @@ import { ResourceEditorModal } from "./ResourceEditorModal";
 import { UserAccessPanel } from "./UserAccessPanel";
 import { ClientAuthenticationPanel } from "./ClientAuthenticationPanel";
 import { AuditLogPanel } from "./AuditLogPanel";
+import { SystemDiagnosticsPanel } from "./SystemDiagnosticsPanel";
 import { LARGE_TABLE_PAGE_SIZE, usePaginatedRows } from "./useTablePagination";
 import {
   LOGIN_CHOICES,
@@ -34,10 +36,12 @@ import {
   patchJson,
   postJson,
   readErrorMessage,
+  redirectAfterAuthenticationFailure,
 } from "./app-api";
 import { useVisibilityPolling } from "./useVisibilityPolling";
 import { ACCESS_WEEKDAY_OPTIONS } from "./access-policy-options";
 import { defaultUserAccessPolicy } from "./resource-access-policy";
+import { csrfFetch } from "./api";
 import type {
   AccessAllowedResponse,
   AccessApprovalSummary,
@@ -65,6 +69,35 @@ import type {
 
 const AUDIT_PAGE_SIZE = LARGE_TABLE_PAGE_SIZE;
 const SHOW_SECURITY_CONTROLS = false;
+const ADMIN_SECTIONS = [
+  "approvals",
+  "users",
+  "resources",
+  "client-authentication",
+  "trusted-devices",
+  "security",
+  "diagnostics",
+  "audit",
+] as const;
+const APPROVER_SECTIONS = [
+  "policy-changes",
+  "access-approvals",
+  "hardware-tokens",
+  "software-certificates",
+  "trusted-devices",
+  "diagnostics",
+] as const;
+
+type AdminSection = (typeof ADMIN_SECTIONS)[number];
+type ApproverSection = (typeof APPROVER_SECTIONS)[number];
+
+function readConsoleSection<T extends string>(
+  allowed: readonly T[],
+  fallback: T,
+): T {
+  const requested = new URLSearchParams(window.location.search).get("section");
+  return allowed.find((section) => section === requested) ?? fallback;
+}
 
 interface AuditFilterValues {
   actor: string;
@@ -114,6 +147,19 @@ function App() {
     normalizedPath === "/approver" ||
     normalizedPath === "/ldap/approver-console";
   const isManagementConsole = isAdminConsole || isApproverConsole;
+  const adminSection: AdminSection = readConsoleSection(
+    ADMIN_SECTIONS,
+    "approvals",
+  );
+  const approverSection: ApproverSection = readConsoleSection(
+    APPROVER_SECTIONS,
+    "access-approvals",
+  );
+  const consoleSectionHref = (section: AdminSection | ApproverSection) =>
+    `${normalizedPath}?section=${encodeURIComponent(section)}`;
+  const consoleNavigationRef = useRef<HTMLElement | null>(null);
+  const [isConsoleNavigationVisible, setIsConsoleNavigationVisible] =
+    useState(false);
   const requiresLoginChoice = normalizedPath === "/";
   const [selectedLoginChoiceId, setSelectedLoginChoiceId] =
     useState<LoginChoiceId>();
@@ -123,7 +169,7 @@ function App() {
   const [action, setAction] = useState("open_session");
   const [identity, setIdentity] = useState<CurrentIdentity | null>(null);
   const [auditLogs, setAuditLogs] = useState<AuditLogSummary[]>([]);
-  const [revocations, setRevocations] = useState<
+  const [, setRevocations] = useState<
     DemoCertificateRevocationSummary[]
   >([]);
   const [adminResources, setAdminResources] = useState<
@@ -152,11 +198,6 @@ function App() {
   const auditRequestSequence = useRef(0);
   const [certificateError, setCertificateError] = useState<string>();
   const [certificateMessage, setCertificateMessage] = useState<string>();
-  const [certificateUsername, setCertificateUsername] = useState("");
-  const [certificateValidityDays, setCertificateValidityDays] = useState(365);
-  const [certificatePfxPassword, setCertificatePfxPassword] = useState("");
-  const [certificatePfxPasswordAgain, setCertificatePfxPasswordAgain] =
-    useState("");
   const [
     clientAuthenticationAdministrationMode,
     setClientAuthenticationAdministrationMode,
@@ -215,6 +256,8 @@ function App() {
   const [newResourceSessionUnlimited, setNewResourceSessionUnlimited] =
     useState(false);
   const [newResourceApprovalRequired, setNewResourceApprovalRequired] =
+    useState(false);
+  const [newResourceCriticalResource, setNewResourceCriticalResource] =
     useState(false);
   const [isResourceModalOpen, setIsResourceModalOpen] = useState(false);
   const [editingResourceCode, setEditingResourceCode] = useState<string>();
@@ -295,6 +338,40 @@ function App() {
   const selectedLoginChoice = LOGIN_CHOICES.find(
     (choice) => choice.id === selectedLoginChoiceId,
   );
+
+  useEffect(() => {
+    const navigation = consoleNavigationRef.current;
+    if (!isManagementConsole || !navigation) {
+      return;
+    }
+
+    let animationFrame = 0;
+    const updateVisibility = () => {
+      window.cancelAnimationFrame(animationFrame);
+      animationFrame = window.requestAnimationFrame(() => {
+        const bounds = navigation.getBoundingClientRect();
+        const viewportWidth = window.visualViewport?.width ?? window.innerWidth;
+        setIsConsoleNavigationVisible(bounds.width <= viewportWidth * 0.5);
+      });
+    };
+
+    const observer = new ResizeObserver(updateVisibility);
+    observer.observe(navigation);
+    window.addEventListener("resize", updateVisibility);
+    window.visualViewport?.addEventListener("resize", updateVisibility);
+    updateVisibility();
+
+    return () => {
+      window.cancelAnimationFrame(animationFrame);
+      observer.disconnect();
+      window.removeEventListener("resize", updateVisibility);
+      window.visualViewport?.removeEventListener("resize", updateVisibility);
+    };
+  }, [
+    identity?.canApproveAccess,
+    identity?.canManageSystem,
+    isManagementConsole,
+  ]);
 
   function chooseLogin(choiceId: LoginChoiceId): void {
     setLoginSelectionError(undefined);
@@ -681,9 +758,13 @@ function App() {
     const timer = window.setTimeout(() => {
       try {
         const parsed = new URL(targetUrl);
-        if (parsed.protocol !== "https:" && parsed.protocol !== "postgresql:") {
+        if (
+          parsed.protocol !== "https:" &&
+          parsed.protocol !== "postgresql:" &&
+          parsed.protocol !== "ssh:"
+        ) {
           setTargetAnalysisError(
-            "Используйте URL с протоколом HTTPS или PostgreSQL.",
+            "Используйте URL с протоколом HTTPS, PostgreSQL или SSH.",
           );
           return;
         }
@@ -840,6 +921,7 @@ function App() {
     setNewResourceAllowedMethods("GET, HEAD, POST");
     setNewResourceTargetUrl("");
     setNewResourceApprovalRequired(false);
+    setNewResourceCriticalResource(false);
     setNewResourceSessionTtl(300);
     setNewResourceSessionTtlUnit("minutes");
     setNewResourceSessionUnlimited(false);
@@ -894,6 +976,7 @@ function App() {
     );
     setNewResourceTargetUrl(item.targetUrl ?? "");
     setNewResourceApprovalRequired(item.approvalRequired);
+    setNewResourceCriticalResource(item.criticalResource);
     setNewResourceSessionTtl(item.sessionTtlSeconds || 300);
     setNewResourceSessionTtlUnit(ttlUnit);
     setNewResourceSessionUnlimited(item.sessionTtlSeconds === 0);
@@ -957,41 +1040,41 @@ function App() {
     };
   }, [result]);
 
-  const loadAudit = useCallback(async (
-    nextOffset: number,
-    filters: AuditFilterValues,
-  ): Promise<void> => {
-    if (!identity?.canManageSystem) {
-      return;
-    }
-
-    const requestSequence = ++auditRequestSequence.current;
-
-    try {
-      const parameters = buildAuditQuery(nextOffset, filters);
-      const logs = await getJson<AuditLogSummary[]>(
-        `/audit?${parameters.toString()}`,
-      );
-
-      if (requestSequence !== auditRequestSequence.current) {
+  const loadAudit = useCallback(
+    async (nextOffset: number, filters: AuditFilterValues): Promise<void> => {
+      if (!identity?.canManageSystem) {
         return;
       }
 
-      setAuditLogs(logs);
-      setAuditOffset(nextOffset);
-      setAuditError(undefined);
-    } catch (refreshError: unknown) {
-      if (requestSequence !== auditRequestSequence.current) {
-        return;
-      }
+      const requestSequence = ++auditRequestSequence.current;
 
-      setAuditError(
-        refreshError instanceof Error
-          ? refreshError.message
-          : "Не удалось обновить журнал аудита.",
-      );
-    }
-  }, [identity?.canManageSystem]);
+      try {
+        const parameters = buildAuditQuery(nextOffset, filters);
+        const logs = await getJson<AuditLogSummary[]>(
+          `/audit?${parameters.toString()}`,
+        );
+
+        if (requestSequence !== auditRequestSequence.current) {
+          return;
+        }
+
+        setAuditLogs(logs);
+        setAuditOffset(nextOffset);
+        setAuditError(undefined);
+      } catch (refreshError: unknown) {
+        if (requestSequence !== auditRequestSequence.current) {
+          return;
+        }
+
+        setAuditError(
+          refreshError instanceof Error
+            ? refreshError.message
+            : "Не удалось обновить журнал аудита.",
+        );
+      }
+    },
+    [identity?.canManageSystem],
+  );
 
   function currentAuditFilters(): AuditFilterValues {
     return {
@@ -1127,7 +1210,7 @@ function App() {
       );
 
       setUserAdminMessage(
-        `Пользователь ${created.username} создан. Теперь выпустите клиентский сертификат с CN=${created.username}.`,
+        `Пользователь ${created.username} создан. Теперь выпустите клиентский сертификат с URI SAN urn:pam:user:${created.username}.`,
       );
       setNewUsername("");
       setNewUserFirstName("");
@@ -1447,6 +1530,7 @@ function App() {
         : await postJson<ResourceAdministrationSummary>("/admin/resources", {
             code: newResourceCode,
             ...resourceInput,
+            criticalResource: newResourceCriticalResource,
             active: true,
             accessTimezone: "Europe/Moscow",
             accessStartHour: 0,
@@ -1481,6 +1565,7 @@ function App() {
       setNewResourceSessionTtlUnit("minutes");
       setNewResourceSessionUnlimited(false);
       setNewResourceApprovalRequired(false);
+      setNewResourceCriticalResource(false);
       setCredentialReferences([]);
       setTargetAnalysisLabel("");
       setIsResourceModalOpen(false);
@@ -1678,94 +1763,22 @@ function App() {
     }
   }
 
-  async function issueCertificate(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setCertificateError(undefined);
-    setCertificateMessage(undefined);
-
-    if (!certificateUsername) {
-      setCertificateError("Выберите пользователя.");
-      return;
-    }
-
-    if (certificatePfxPassword.length < 12) {
-      setCertificateError("Пароль PFX должен содержать не менее 12 символов.");
-      return;
-    }
-
-    if (certificatePfxPassword !== certificatePfxPasswordAgain) {
-      setCertificateError("Пароли PFX не совпадают.");
-      return;
-    }
-
-    setIsCertificateActionLoading(true);
-
-    try {
-      const response = await fetch(
-        `${API_URL}/admin/demo-client-certificates/issue`,
-        {
-          method: "POST",
-          credentials: "include",
-          cache: "no-store",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            username: certificateUsername,
-            pfxPassword: certificatePfxPassword,
-            validityDays: certificateValidityDays,
-          }),
-        },
-      );
-
-      if (!response.ok) {
-        const payload = (await response.json()) as ErrorResponse;
-        throw new HttpRequestError(
-          response.status,
-          readErrorMessage(response.status, payload),
-        );
-      }
-
-      const pfx = await response.blob();
-      const downloadUrl = URL.createObjectURL(pfx);
-      const link = document.createElement("a");
-      link.href = downloadUrl;
-      link.download = `${certificateUsername}.pfx`;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      URL.revokeObjectURL(downloadUrl);
-
-      setCertificateMessage(
-        `Новый сертификат для ${certificateUsername} выпущен и загружен.`,
-      );
-      setCertificatePfxPassword("");
-      setCertificatePfxPasswordAgain("");
-      await Promise.all([refreshRevocations(), refreshAudit()]);
-    } catch (requestError: unknown) {
-      setCertificateError(
-        requestError instanceof Error
-          ? requestError.message
-          : "Не удалось выпустить клиентский сертификат.",
-      );
-    } finally {
-      setCertificatePfxPassword("");
-      setCertificatePfxPasswordAgain("");
-      setIsCertificateActionLoading(false);
-    }
-  }
-
   async function suspendCertificate(serialNumber: string) {
     setIsCertificateActionLoading(true);
     setCertificateError(undefined);
     setCertificateMessage(undefined);
 
     try {
-      const result = await postJson<DemoCertificateRevocationSummary>(
+      const result = await postJson<{
+        ownerUsername: string;
+        certificateSerial: string;
+      }>(
         "/admin/demo-client-certificates/suspend",
         { serialNumber },
       );
 
       setCertificateMessage(
-        `Действие сертификата ${result.commonName ?? result.serialNumber} временно приостановлено.`,
+        `Заявка на приостановление сертификата ${result.ownerUsername} отправлена согласующему.`,
       );
       await Promise.all([refreshRevocations(), refreshAudit()]);
     } catch (requestError: unknown) {
@@ -1782,7 +1795,7 @@ function App() {
   async function revokeCertificate(serialNumber: string) {
     if (
       !window.confirm(
-        "Окончательно отозвать сертификат? Восстановить его будет невозможно.",
+        "Отправить согласующему заявку на окончательный отзыв сертификата? После одобрения восстановить сертификат будет невозможно.",
       )
     ) {
       return;
@@ -1793,13 +1806,16 @@ function App() {
     setCertificateMessage(undefined);
 
     try {
-      const result = await postJson<DemoCertificateRevocationSummary>(
+      const result = await postJson<{
+        ownerUsername: string;
+        certificateSerial: string;
+      }>(
         "/admin/demo-client-certificates/revoke",
         { serialNumber },
       );
 
       setCertificateMessage(
-        `Сертификат ${result.commonName ?? result.serialNumber} отозван.`,
+        `Заявка на отзыв сертификата ${result.ownerUsername} отправлена согласующему.`,
       );
       await Promise.all([refreshRevocations(), refreshAudit()]);
     } catch (requestError: unknown) {
@@ -1819,13 +1835,18 @@ function App() {
     setCertificateMessage(undefined);
 
     try {
-      const result = await postJson<DemoCertificateRevocationSummary>(
+      const result = await postJson<{
+        ownerUsername: string;
+        certificateSerial: string;
+        action: "RESTORE";
+        status: "PENDING";
+      }>(
         "/admin/demo-client-certificates/restore",
         { serialNumber },
       );
 
       setCertificateMessage(
-        `Сертификат ${result.commonName ?? result.serialNumber} восстановлен.`,
+        `Заявка на восстановление сертификата ${result.ownerUsername} отправлена согласующему.`,
       );
       await Promise.all([refreshRevocations(), refreshAudit()]);
     } catch (requestError: unknown) {
@@ -1845,6 +1866,21 @@ function App() {
   }
 
   async function performAccessRequest(approvalId?: string) {
+    const requestedResource = resources.find((item) => item.code === resource);
+    const mailWindow =
+      requestedResource?.connectorType === "mail_broker"
+        ? window.open("about:blank", "_blank")
+        : null;
+
+    if (mailWindow) {
+      mailWindow.opener = null;
+      mailWindow.document.title = "Outlook Mail — подключение";
+      mailWindow.document.body.textContent =
+        "Проверяем права и открываем почтовую сессию…";
+      mailWindow.document.body.style.cssText =
+        "margin:0;padding:48px;font:16px Segoe UI,Arial,sans-serif;color:#242424;background:#f5f5f5";
+    }
+
     setHasRequestedAccess(true);
     setIsLoading(true);
     setResult(null);
@@ -1855,7 +1891,7 @@ function App() {
     setSessionActionError(undefined);
 
     try {
-      const response = await fetch(`${API_URL}/access/request`, {
+      const response = await csrfFetch(`${API_URL}/access/request`, {
         method: "POST",
         cache: "no-store",
         headers: {
@@ -1874,21 +1910,30 @@ function App() {
       if (!response.ok) {
         const denied = payload as ErrorResponse;
         setCorrelationId(denied.correlationId);
+        redirectAfterAuthenticationFailure(response.status);
         throw new Error(readErrorMessage(response.status, denied));
       }
 
       if ("pendingApproval" in payload) {
+        mailWindow?.close();
         setPendingApproval(payload.approval);
         setCorrelationId(payload.correlationId);
         await refreshAudit();
         return;
       }
 
+      const allowedResponse = payload as AccessAllowedResponse;
       setPendingApproval(null);
-      setResult(payload as AccessAllowedResponse);
-      setCorrelationId((payload as AccessAllowedResponse).correlationId);
+      setResult(allowedResponse);
+      setCorrelationId(allowedResponse.correlationId);
+      if (mailWindow) {
+        mailWindow.location.replace(
+          `${API_URL}${allowedResponse.session.launchUrl}`,
+        );
+      }
       await refreshAudit();
     } catch (requestError: unknown) {
+      mailWindow?.close();
       setError(
         requestError instanceof TypeError
           ? "Не удалось подключиться к backend. Проверьте запуск HTTPS и доверие к локальному CA."
@@ -2226,7 +2271,7 @@ function App() {
 
   return (
     <main
-      className={`shell${isManagementConsole ? " admin-shell" : ""}${isApproverConsole ? " approver-shell" : ""}`}
+      className={`shell${isManagementConsole ? " admin-shell" : ""}${isApproverConsole ? " approver-shell" : ""}${isManagementConsole && !isConsoleNavigationVisible ? " console-navigation-collapsed" : ""}`}
       onMouseOver={isManagementConsole ? showFullTruncatedTableText : undefined}
     >
       <header className="header">
@@ -2234,7 +2279,7 @@ function App() {
           PM
         </div>
         <div>
-          <p className="eyebrow">Password Manager</p>
+          {!isManagementConsole && <p className="eyebrow">Password Manager</p>}
           <h1>
             {isAdminConsole
               ? "Консоль управления"
@@ -2268,22 +2313,72 @@ function App() {
       )}
 
       {isAdminConsole && identity?.canManageSystem && (
-        <section className="admin-navigation" aria-labelledby="admin-title">
-          <div>
-            <p className="eyebrow">Консоль управления</p>
-            <h2 id="admin-title">Управление Password Manager</h2>
-          </div>
-          <nav aria-label="Разделы администрирования">
-            <a href="#access-approvals">Согласования</a>
-            <a href="#ldap-users">Пользователи</a>
-            <a href="#resource-catalog">Каталог ресурсов</a>
-            <a href="#client-authentication-administration">
+        <section
+          className="admin-navigation"
+          aria-label="Навигация консоли управления"
+        >
+          <nav
+            ref={consoleNavigationRef}
+            className={
+              isConsoleNavigationVisible ? undefined : "is-viewport-hidden"
+            }
+            aria-hidden={!isConsoleNavigationVisible}
+            aria-label="Разделы администрирования"
+          >
+            <a
+              href={consoleSectionHref("approvals")}
+              aria-current={adminSection === "approvals" ? "page" : undefined}
+            >
+              Согласования
+            </a>
+            <a
+              href={consoleSectionHref("users")}
+              aria-current={adminSection === "users" ? "page" : undefined}
+            >
+              Пользователи
+            </a>
+            <a
+              href={consoleSectionHref("resources")}
+              aria-current={adminSection === "resources" ? "page" : undefined}
+            >
+              Каталог ресурсов
+            </a>
+            <a
+              href={consoleSectionHref("client-authentication")}
+              aria-current={
+                adminSection === "client-authentication" ? "page" : undefined
+              }
+            >
               Клиентская аутентификация
             </a>
+            <a
+              href={consoleSectionHref("trusted-devices")}
+              aria-current={
+                adminSection === "trusted-devices" ? "page" : undefined
+              }
+            >
+              Доверенные рабочие места
+            </a>
             {SHOW_SECURITY_CONTROLS && (
-              <a href="#security-controls">Контроли безопасности</a>
+              <a
+                href={consoleSectionHref("security")}
+                aria-current={adminSection === "security" ? "page" : undefined}
+              >
+                Контроли безопасности
+              </a>
             )}
-            <a href="#audit-log">Журнал аудита</a>
+            <a
+              href={consoleSectionHref("diagnostics")}
+              aria-current={adminSection === "diagnostics" ? "page" : undefined}
+            >
+              Диагностика
+            </a>
+            <a
+              href={consoleSectionHref("audit")}
+              aria-current={adminSection === "audit" ? "page" : undefined}
+            >
+              Журнал аудита
+            </a>
           </nav>
         </section>
       )}
@@ -2294,37 +2389,107 @@ function App() {
           <>
             <section
               className="admin-navigation"
-              aria-labelledby="approver-title"
+              aria-label="Навигация консоли согласования доступа"
             >
-              <div>
-                <p className="eyebrow">Консоль согласующего</p>
-                <h2 id="approver-title">Заявки на согласование</h2>
-              </div>
-              <nav aria-label="Разделы согласования">
-                <a href="#resource-policy-changes">Изменения политики</a>
-                <a href="#access-approvals">Доступ к ресурсам</a>
-                <a href="#hardware-tokens">Аппаратные токены</a>
-                <a href="#trusted-devices">Доверенные устройства</a>
+              <nav
+                ref={consoleNavigationRef}
+                className={
+                  isConsoleNavigationVisible ? undefined : "is-viewport-hidden"
+                }
+                aria-hidden={!isConsoleNavigationVisible}
+                aria-label="Разделы согласования"
+              >
+                <a
+                  href={consoleSectionHref("policy-changes")}
+                  aria-current={
+                    approverSection === "policy-changes" ? "page" : undefined
+                  }
+                >
+                  Изменения политики
+                </a>
+                <a
+                  href={consoleSectionHref("access-approvals")}
+                  aria-current={
+                    approverSection === "access-approvals" ? "page" : undefined
+                  }
+                >
+                  Доступ к ресурсам
+                </a>
+                <a
+                  href={consoleSectionHref("hardware-tokens")}
+                  aria-current={
+                    approverSection === "hardware-tokens" ? "page" : undefined
+                  }
+                >
+                  Аппаратные токены
+                </a>
+                <a
+                  href={consoleSectionHref("software-certificates")}
+                  aria-current={
+                    approverSection === "software-certificates"
+                      ? "page"
+                      : undefined
+                  }
+                >
+                  Программные сертификаты
+                </a>
+                <a
+                  href={consoleSectionHref("trusted-devices")}
+                  aria-current={
+                    approverSection === "trusted-devices" ? "page" : undefined
+                  }
+                >
+                  Доверенные рабочие места
+                </a>
+                <a
+                  href={consoleSectionHref("diagnostics")}
+                  aria-current={
+                    approverSection === "diagnostics" ? "page" : undefined
+                  }
+                >
+                  Диагностика
+                </a>
               </nav>
             </section>
-            <ResourcePolicyChangesPanel
-              isApproverConsole
-              currentUsername={identity.username}
-              isResourceActionLoading={isResourceActionLoading}
-              resourcePolicyChanges={resourcePolicyChanges}
-              refreshResourcePolicyChanges={refreshResourcePolicyChanges}
-              setResourceAdminError={setResourceAdminError}
-              decidePolicyChange={decidePolicyChange}
-              cancelPolicyChange={cancelPolicyChange}
-            />
-            <TokenEnrollmentPanels apiUrl={API_URL} mode="approver" />
+            {approverSection === "policy-changes" && (
+              <ResourcePolicyChangesPanel
+                isApproverConsole
+                currentUsername={identity.username}
+                isResourceActionLoading={isResourceActionLoading}
+                resourcePolicyChanges={resourcePolicyChanges}
+                refreshResourcePolicyChanges={refreshResourcePolicyChanges}
+                setResourceAdminError={setResourceAdminError}
+                decidePolicyChange={decidePolicyChange}
+                cancelPolicyChange={cancelPolicyChange}
+              />
+            )}
+            {approverSection === "hardware-tokens" && (
+              <TokenEnrollmentPanels
+                apiUrl={API_URL}
+                mode="approver"
+                view="hardware"
+              />
+            )}
+            {approverSection === "software-certificates" && (
+              <SoftwareCertificateApprovalsPanel apiUrl={API_URL} />
+            )}
+            {approverSection === "trusted-devices" && (
+              <TokenEnrollmentPanels
+                apiUrl={API_URL}
+                mode="approver"
+                view="trusted-devices"
+              />
+            )}
           </>
         )}
 
-      {((isAdminConsole && identity?.canManageSystem) ||
+      {((isAdminConsole &&
+        identity?.canManageSystem &&
+        adminSection === "approvals") ||
         (isApproverConsole &&
           identity?.canApproveAccess &&
-          !identity.canManageSystem)) && (
+          !identity.canManageSystem &&
+          approverSection === "access-approvals")) && (
         <AccessApprovalsPanel
           isAdminConsole={isAdminConsole}
           isApproverConsole={isApproverConsole}
@@ -2341,26 +2506,38 @@ function App() {
         />
       )}
 
-      {isAdminConsole && identity?.canManageSystem && (
-        <ResourcePolicyChangesPanel
-          isApproverConsole={false}
-          currentUsername={identity.username}
-          isResourceActionLoading={isResourceActionLoading}
-          resourcePolicyChanges={resourcePolicyChanges}
-          refreshResourcePolicyChanges={refreshResourcePolicyChanges}
-          setResourceAdminError={setResourceAdminError}
-          decidePolicyChange={decidePolicyChange}
-          cancelPolicyChange={cancelPolicyChange}
-        />
+      {((isAdminConsole &&
+        identity?.canManageSystem &&
+        adminSection === "diagnostics") ||
+        (isApproverConsole &&
+          identity?.canApproveAccess &&
+          !identity.canManageSystem &&
+          approverSection === "diagnostics")) && (
+        <SystemDiagnosticsPanel apiUrl={API_URL} />
       )}
+
+      {isAdminConsole &&
+        identity?.canManageSystem &&
+        adminSection === "approvals" && (
+          <ResourcePolicyChangesPanel
+            isApproverConsole={false}
+            currentUsername={identity.username}
+            isResourceActionLoading={isResourceActionLoading}
+            resourcePolicyChanges={resourcePolicyChanges}
+            refreshResourcePolicyChanges={refreshResourcePolicyChanges}
+            setResourceAdminError={setResourceAdminError}
+            decidePolicyChange={decidePolicyChange}
+            cancelPolicyChange={cancelPolicyChange}
+          />
+        )}
 
       {SHOW_SECURITY_CONTROLS &&
         isAdminConsole &&
-        identity?.canManageSystem && (
+        identity?.canManageSystem &&
+        adminSection === "security" && (
           <section className="admin-panel" id="security-controls">
             <div className="audit-heading">
               <div>
-                <p className="eyebrow">Контроль безопасности</p>
                 <h2>Оповещения безопасности</h2>
               </div>
               <div className="audit-actions">
@@ -2423,14 +2600,12 @@ function App() {
 
       {isAdminConsole && isCatalogLoading && (
         <section className="panel console-state" aria-live="polite">
-          <p className="eyebrow">Проверка полномочий</p>
           <h2>Загрузка административной консоли…</h2>
         </section>
       )}
 
       {isApproverConsole && isCatalogLoading && (
         <section className="panel console-state" aria-live="polite">
-          <p className="eyebrow">Проверка полномочий</p>
           <h2>Загрузка консоли согласования…</h2>
         </section>
       )}
@@ -2493,26 +2668,29 @@ function App() {
           />
         )}
 
-      {isAdminConsole && identity?.canManageSystem && (
-        <LdapUsersPanel
-          currentUsername={identity.username}
-          users={adminUsers}
-          resources={adminResources}
-          pages={userPages}
-          isLoading={isUserActionLoading}
-          error={userAdminError}
-          message={userAdminMessage}
-          openCreateUserModal={openCreateUserModal}
-          refreshUsers={refreshAdminUsers}
-          setAccessDetailsUsername={setAccessDetailsUsername}
-          startEditingUser={startEditingUser}
-          terminateUserSessions={terminateUserSessions}
-          requestUserRemoval={requestUserRemoval}
-        />
-      )}
+      {isAdminConsole &&
+        identity?.canManageSystem &&
+        adminSection === "users" && (
+          <LdapUsersPanel
+            currentUsername={identity.username}
+            users={adminUsers}
+            resources={adminResources}
+            pages={userPages}
+            isLoading={isUserActionLoading}
+            error={userAdminError}
+            message={userAdminMessage}
+            openCreateUserModal={openCreateUserModal}
+            refreshUsers={refreshAdminUsers}
+            setAccessDetailsUsername={setAccessDetailsUsername}
+            startEditingUser={startEditingUser}
+            terminateUserSessions={terminateUserSessions}
+            requestUserRemoval={requestUserRemoval}
+          />
+        )}
 
       {isAdminConsole &&
         identity?.canManageSystem &&
+        adminSection === "users" &&
         deletingUsername && (
           <DeleteLdapUserModal
             username={deletingUsername}
@@ -2523,140 +2701,156 @@ function App() {
           />
         )}
 
-      {isAdminConsole && identity?.canManageSystem && isCreateUserModalOpen && (
-        <CreateLdapUserModal
-          resources={adminResources}
-          resourceAccesses={newUserResourceAccesses}
-          setResourceAccesses={setNewUserResourceAccesses}
-          username={newUsername}
-          setUsername={setNewUsername}
-          surname={newUserSurname}
-          setSurname={setNewUserSurname}
-          firstName={newUserFirstName}
-          setFirstName={setNewUserFirstName}
-          middleName={newUserMiddleName}
-          setMiddleName={setNewUserMiddleName}
-          systemAdministrator={newUserSystemAdministrator}
-          setSystemAdministrator={setNewUserSystemAdministrator}
-          isLoading={isUserActionLoading}
-          error={userAdminError}
-          close={closeCreateUserModal}
-          createUser={createUser}
-        />
-      )}
-
-      {isAdminConsole && identity?.canManageSystem && editingUsername && (
-        <EditLdapUserModal
-          currentUsername={identity.username}
-          editingUsername={editingUsername}
-          resources={adminResources}
-          resourceAccesses={editingUserResourceAccesses}
-          setResourceAccesses={setEditingUserResourceAccesses}
-          systemAdministrator={editingUserSystemAdministrator}
-          setSystemAdministrator={setEditingUserSystemAdministrator}
-          isLoading={isUserActionLoading}
-          error={userAdminError}
-          cancel={cancelEditingUser}
-          updateUserAccess={updateUserAccess}
-        />
-      )}
-
-      {accessDetailsUser && (
-        <UserAccessDetailsModal
-          user={accessDetailsUser}
-          resources={adminResources}
-          close={() => setAccessDetailsUsername(undefined)}
-        />
-      )}
-
-      {isAdminConsole && identity?.canManageSystem && (
-        <ResourceCatalogPanel
-          resources={adminResources}
-          connectorProfiles={connectorProfiles}
-          rotations={credentialRotations}
-          pages={resourcePages}
-          isLoading={isResourceActionLoading}
-          rotatingResourceCode={rotatingResourceCode}
-          error={resourceAdminError}
-          message={resourceAdminMessage}
-          openResourceModal={openResourceModal}
-          openEditResourceModal={openEditResourceModal}
-          refreshResources={refreshAdminResources}
-          requestApprovalPolicyChange={openApprovalPolicyChangeModal}
-          setResourcePamMode={setResourcePamMode}
-          setResourceActive={setResourceActive}
-          rotateResourceCredential={rotateResourceCredential}
-          retryRotationRecovery={retryRotationRecovery}
-        />
-      )}
-
-      {isAdminConsole && identity?.canManageSystem && isResourceModalOpen && (
-        <ResourceEditorModal
-          editingResourceCode={editingResourceCode}
-          editingResource={editingResource}
-          isLoading={isResourceActionLoading}
-          close={closeResourceModal}
-          submit={createResource}
-          code={newResourceCode}
-          setCode={setNewResourceCode}
-          name={newResourceName}
-          setName={setNewResourceName}
-          description={newResourceDescription}
-          setDescription={setNewResourceDescription}
-          targetUrl={newResourceTargetUrl}
-          changeTargetUrl={changeNewResourceTargetUrl}
-          isTargetAnalysisLoading={isTargetAnalysisLoading}
-          targetAnalysisLabel={targetAnalysisLabel}
-          connectorProfileCode={newResourceConnectorProfileCode}
-          changeConnectorProfile={changeConnectorProfile}
-          connectorProfiles={connectorProfiles}
-          genericConnectorProfile={isGenericConnectorProfile}
-          loginPath={newResourceLoginPath}
-          setLoginPath={setNewResourceLoginPath}
-          verificationPath={newResourceVerificationPath}
-          setVerificationPath={setNewResourceVerificationPath}
-          logoutPath={newResourceLogoutPath}
-          setLogoutPath={setNewResourceLogoutPath}
-          cookieNames={newResourceCookieNames}
-          setCookieNames={setNewResourceCookieNames}
-          usernameField={newResourceUsernameField}
-          setUsernameField={setNewResourceUsernameField}
-          passwordField={newResourcePasswordField}
-          setPasswordField={setNewResourcePasswordField}
-          allowedPaths={newResourceAllowedPaths}
-          setAllowedPaths={setNewResourceAllowedPaths}
-          allowedMethods={newResourceAllowedMethods}
-          setAllowedMethods={setNewResourceAllowedMethods}
-          credentialReferenceId={newResourceCredentialReferenceId}
-          setCredentialReferenceId={setNewResourceCredentialReferenceId}
-          credentialReferences={credentialReferences}
-          ttlDefinition={newResourceTtlDefinition}
-          sessionTtlValue={newResourceSessionTtlValue}
-          setSessionTtl={setNewResourceSessionTtl}
-          sessionTtlUnit={newResourceSessionTtlUnit}
-          changeSessionTtlUnit={changeResourceSessionTtlUnit}
-          sessionUnlimited={newResourceSessionUnlimited}
-          setSessionUnlimited={setNewResourceSessionUnlimited}
-          approvalRequired={newResourceApprovalRequired}
-          setApprovalRequired={setNewResourceApprovalRequired}
-          policyJustification={resourcePolicyJustification}
-          setPolicyJustification={setResourcePolicyJustification}
-          requestApprovalPolicyChange={requestApprovalPolicyChange}
-          closeAfterPolicyRequest={() => {
-            setResourcePolicyJustification("");
-            setIsResourceModalOpen(false);
-            setEditingResourceCode(undefined);
-          }}
-          connectorType={newResourceConnectorType}
-          targetAnalysisError={targetAnalysisError}
-        />
-      )}
+      {isAdminConsole &&
+        identity?.canManageSystem &&
+        adminSection === "users" &&
+        isCreateUserModalOpen && (
+          <CreateLdapUserModal
+            resources={adminResources}
+            resourceAccesses={newUserResourceAccesses}
+            setResourceAccesses={setNewUserResourceAccesses}
+            username={newUsername}
+            setUsername={setNewUsername}
+            surname={newUserSurname}
+            setSurname={setNewUserSurname}
+            firstName={newUserFirstName}
+            setFirstName={setNewUserFirstName}
+            middleName={newUserMiddleName}
+            setMiddleName={setNewUserMiddleName}
+            systemAdministrator={newUserSystemAdministrator}
+            setSystemAdministrator={setNewUserSystemAdministrator}
+            isLoading={isUserActionLoading}
+            error={userAdminError}
+            close={closeCreateUserModal}
+            createUser={createUser}
+          />
+        )}
 
       {isAdminConsole &&
         identity?.canManageSystem &&
+        adminSection === "users" &&
+        editingUsername && (
+          <EditLdapUserModal
+            currentUsername={identity.username}
+            editingUsername={editingUsername}
+            resources={adminResources}
+            resourceAccesses={editingUserResourceAccesses}
+            setResourceAccesses={setEditingUserResourceAccesses}
+            systemAdministrator={editingUserSystemAdministrator}
+            setSystemAdministrator={setEditingUserSystemAdministrator}
+            isLoading={isUserActionLoading}
+            error={userAdminError}
+            cancel={cancelEditingUser}
+            updateUserAccess={updateUserAccess}
+          />
+        )}
+
+      {isAdminConsole &&
+        identity?.canManageSystem &&
+        adminSection === "users" &&
+        accessDetailsUser && (
+          <UserAccessDetailsModal
+            user={accessDetailsUser}
+            resources={adminResources}
+            close={() => setAccessDetailsUsername(undefined)}
+          />
+        )}
+
+      {isAdminConsole &&
+        identity?.canManageSystem &&
+        adminSection === "resources" && (
+          <ResourceCatalogPanel
+            resources={adminResources}
+            connectorProfiles={connectorProfiles}
+            rotations={credentialRotations}
+            pages={resourcePages}
+            isLoading={isResourceActionLoading}
+            rotatingResourceCode={rotatingResourceCode}
+            error={resourceAdminError}
+            message={resourceAdminMessage}
+            openResourceModal={openResourceModal}
+            openEditResourceModal={openEditResourceModal}
+            refreshResources={refreshAdminResources}
+            requestApprovalPolicyChange={openApprovalPolicyChangeModal}
+            setResourcePamMode={setResourcePamMode}
+            setResourceActive={setResourceActive}
+            rotateResourceCredential={rotateResourceCredential}
+            retryRotationRecovery={retryRotationRecovery}
+          />
+        )}
+
+      {isAdminConsole &&
+        identity?.canManageSystem &&
+        adminSection === "resources" &&
+        isResourceModalOpen && (
+          <ResourceEditorModal
+            editingResourceCode={editingResourceCode}
+            editingResource={editingResource}
+            isLoading={isResourceActionLoading}
+            close={closeResourceModal}
+            submit={createResource}
+            code={newResourceCode}
+            setCode={setNewResourceCode}
+            name={newResourceName}
+            setName={setNewResourceName}
+            description={newResourceDescription}
+            setDescription={setNewResourceDescription}
+            targetUrl={newResourceTargetUrl}
+            changeTargetUrl={changeNewResourceTargetUrl}
+            isTargetAnalysisLoading={isTargetAnalysisLoading}
+            targetAnalysisLabel={targetAnalysisLabel}
+            connectorProfileCode={newResourceConnectorProfileCode}
+            changeConnectorProfile={changeConnectorProfile}
+            connectorProfiles={connectorProfiles}
+            genericConnectorProfile={isGenericConnectorProfile}
+            loginPath={newResourceLoginPath}
+            setLoginPath={setNewResourceLoginPath}
+            verificationPath={newResourceVerificationPath}
+            setVerificationPath={setNewResourceVerificationPath}
+            logoutPath={newResourceLogoutPath}
+            setLogoutPath={setNewResourceLogoutPath}
+            cookieNames={newResourceCookieNames}
+            setCookieNames={setNewResourceCookieNames}
+            usernameField={newResourceUsernameField}
+            setUsernameField={setNewResourceUsernameField}
+            passwordField={newResourcePasswordField}
+            setPasswordField={setNewResourcePasswordField}
+            allowedPaths={newResourceAllowedPaths}
+            setAllowedPaths={setNewResourceAllowedPaths}
+            allowedMethods={newResourceAllowedMethods}
+            setAllowedMethods={setNewResourceAllowedMethods}
+            credentialReferenceId={newResourceCredentialReferenceId}
+            setCredentialReferenceId={setNewResourceCredentialReferenceId}
+            credentialReferences={credentialReferences}
+            ttlDefinition={newResourceTtlDefinition}
+            sessionTtlValue={newResourceSessionTtlValue}
+            setSessionTtl={setNewResourceSessionTtl}
+            sessionTtlUnit={newResourceSessionTtlUnit}
+            changeSessionTtlUnit={changeResourceSessionTtlUnit}
+            sessionUnlimited={newResourceSessionUnlimited}
+            setSessionUnlimited={setNewResourceSessionUnlimited}
+            approvalRequired={newResourceApprovalRequired}
+            setApprovalRequired={setNewResourceApprovalRequired}
+            criticalResource={newResourceCriticalResource}
+            setCriticalResource={setNewResourceCriticalResource}
+            policyJustification={resourcePolicyJustification}
+            setPolicyJustification={setResourcePolicyJustification}
+            requestApprovalPolicyChange={requestApprovalPolicyChange}
+            closeAfterPolicyRequest={() => {
+              setResourcePolicyJustification("");
+              setIsResourceModalOpen(false);
+              setEditingResourceCode(undefined);
+            }}
+            connectorType={newResourceConnectorType}
+            targetAnalysisError={targetAnalysisError}
+          />
+        )}
+
+      {isAdminConsole &&
+        identity?.canManageSystem &&
+        adminSection === "resources" &&
         policyChangeResource && (
           <ResourceApprovalPolicyModal
-            resource={policyChangeResource}
             justification={resourcePolicyJustification}
             setJustification={setResourcePolicyJustification}
             isLoading={isResourceActionLoading}
@@ -2666,55 +2860,61 @@ function App() {
           />
         )}
 
-      {isAdminConsole && identity?.canManageSystem && (
-        <ClientAuthenticationPanel
-          apiUrl={API_URL}
-          currentUsername={identity.username}
-          users={adminUsers}
-          mode={clientAuthenticationAdministrationMode}
-          setMode={setClientAuthenticationAdministrationMode}
-          isLoading={isCertificateActionLoading}
-          refreshRevocations={refreshRevocations}
-          issueCertificate={issueCertificate}
-          certificateUsername={certificateUsername}
-          setCertificateUsername={setCertificateUsername}
-          certificateValidityDays={certificateValidityDays}
-          setCertificateValidityDays={setCertificateValidityDays}
-          certificatePfxPassword={certificatePfxPassword}
-          setCertificatePfxPassword={setCertificatePfxPassword}
-          certificatePfxPasswordAgain={certificatePfxPasswordAgain}
-          setCertificatePfxPasswordAgain={setCertificatePfxPasswordAgain}
-          error={certificateError}
-          message={certificateMessage}
-          revocations={revocations}
-          restoreCertificate={restoreCertificate}
-          suspendCertificate={suspendCertificate}
-          revokeCertificate={revokeCertificate}
-        />
-      )}
+      {isAdminConsole &&
+        identity?.canManageSystem &&
+        adminSection === "client-authentication" && (
+          <ClientAuthenticationPanel
+            apiUrl={API_URL}
+            currentUsername={identity.username}
+            users={adminUsers}
+            usersError={userAdminError}
+            refreshUsers={refreshAdminUsers}
+            mode={clientAuthenticationAdministrationMode}
+            setMode={setClientAuthenticationAdministrationMode}
+            isLoading={isCertificateActionLoading}
+            error={certificateError}
+            message={certificateMessage}
+            restoreCertificate={restoreCertificate}
+            suspendCertificate={suspendCertificate}
+            revokeCertificate={revokeCertificate}
+          />
+        )}
 
-      {isAdminConsole && identity?.canManageSystem && (
-        <AuditLogPanel
-          logs={auditLogs}
-          visibleLogs={visibleAuditLogs}
-          offset={auditOffset}
-          pageSize={AUDIT_PAGE_SIZE}
-          hasNextPage={hasNextAuditPage}
-          error={auditError}
-          actorFilter={auditActorFilter}
-          setActorFilter={setAuditActorFilter}
-          eventFilter={auditEventFilter}
-          setEventFilter={setAuditEventFilter}
-          resultFilter={auditResultFilter}
-          setResultFilter={setAuditResultFilter}
-          fromFilter={auditFromFilter}
-          setFromFilter={setAuditFromFilter}
-          toFilter={auditToFilter}
-          setToFilter={setAuditToFilter}
-          applyFilters={applyAuditFilters}
-          refreshAudit={refreshAudit}
-        />
-      )}
+      {isAdminConsole &&
+        identity?.canManageSystem &&
+        adminSection === "trusted-devices" && (
+          <TokenEnrollmentPanels
+            apiUrl={API_URL}
+            mode="admin"
+            currentUsername={identity.username}
+            view="trusted-devices"
+          />
+        )}
+
+      {isAdminConsole &&
+        identity?.canManageSystem &&
+        adminSection === "audit" && (
+          <AuditLogPanel
+            logs={auditLogs}
+            visibleLogs={visibleAuditLogs}
+            offset={auditOffset}
+            pageSize={AUDIT_PAGE_SIZE}
+            hasNextPage={hasNextAuditPage}
+            error={auditError}
+            actorFilter={auditActorFilter}
+            setActorFilter={setAuditActorFilter}
+            eventFilter={auditEventFilter}
+            setEventFilter={setAuditEventFilter}
+            resultFilter={auditResultFilter}
+            setResultFilter={setAuditResultFilter}
+            fromFilter={auditFromFilter}
+            setFromFilter={setAuditFromFilter}
+            toFilter={auditToFilter}
+            setToFilter={setAuditToFilter}
+            applyFilters={applyAuditFilters}
+            refreshAudit={refreshAudit}
+          />
+        )}
     </main>
   );
 }

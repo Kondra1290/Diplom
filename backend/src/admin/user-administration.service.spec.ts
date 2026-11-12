@@ -6,6 +6,7 @@ import { AccessSessionService } from '../access/access-session.service';
 import { AuditService } from '../audit/audit.service';
 import { DemoCertificateRegistryService } from '../auth/demo-certificate-registry.service';
 import { HardwareTokenValidationService } from '../auth/hardware-token-validation.service';
+import { LdapService } from '../ldap/ldap.service';
 import { ResourceService } from '../resources/resource.service';
 import { LdapManagementCredentialService } from './ldap-management-credential.service';
 import { UserAdministrationService } from './user-administration.service';
@@ -29,6 +30,11 @@ describe('UserAdministrationService', () => {
   };
   const ldapManagementCredentialService = {
     withClient: jest.fn((operation: (value: typeof client) => unknown) =>
+      operation(client),
+    ),
+  };
+  const ldapService = {
+    withReadClient: jest.fn((operation: (value: typeof client) => unknown) =>
       operation(client),
     ),
   };
@@ -123,6 +129,10 @@ describe('UserAdministrationService', () => {
           },
         },
         {
+          provide: LdapService,
+          useValue: ldapService,
+        },
+        {
           provide: LdapManagementCredentialService,
           useValue: ldapManagementCredentialService,
         },
@@ -141,6 +151,31 @@ describe('UserAdministrationService', () => {
     }).compile();
 
     service = module.get(UserAdministrationService);
+  });
+
+  it('loads the administrative user list through the read-only LDAP client', async () => {
+    client.search
+      .mockResolvedValueOnce({
+        searchEntries: [
+          {
+            dn: 'uid=ivanov,ou=People,dc=corp,dc=test',
+            uid: 'ivanov',
+            cn: 'Ivan Ivanov',
+            displayName: 'Ivan Ivanov',
+            sn: 'Ivanov',
+          },
+        ],
+      })
+      .mockResolvedValueOnce({ searchEntries: [employeeGroup] });
+
+    await expect(service.list()).resolves.toEqual([
+      expect.objectContaining({
+        username: 'ivanov',
+        groups: ['employees'],
+      }),
+    ]);
+    expect(ldapService.withReadClient).toHaveBeenCalledTimes(1);
+    expect(ldapManagementCredentialService.withClient).not.toHaveBeenCalled();
   });
 
   it('creates a passwordless LDAP identity and selected memberships', async () => {

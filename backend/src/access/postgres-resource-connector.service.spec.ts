@@ -85,7 +85,7 @@ describe('PostgresResourceConnectorService SQL console', () => {
     await expect(
       configuredService.createSession(
         {
-          code: 'postgres-demo',
+          code: 'corporate-postgres',
           connectorType: 'postgres_broker',
           targetUrl: 'postgresql://192.168.56.11:5433/protected_resource_demo',
         } as never,

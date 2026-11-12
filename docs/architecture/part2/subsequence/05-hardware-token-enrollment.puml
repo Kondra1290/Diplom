@@ -1,0 +1,74 @@
+@startuml
+!include _sequence-style.puml
+title Регистрация аппаратного токена пользователя
+autonumber
+
+actor "Администратор" as Admin
+actor "Согласующий" as Approver
+participant "Консоль управления" as Console
+control "TokenEnrollmentService" as Enrollment
+database "OpenLDAP" as LDAP
+database "PostgreSQL" as DB
+participant "Сценарий регистрации" as Script
+participant "Криптографический поставщик" as Provider
+collections "Аппаратный токен" as Token
+collections "Vault PKI" as VaultPKI
+control "ClientCertificateGuard" as Guard
+control "AuditService" as Audit
+
+Admin -> Console : Выбрать пользователя и параметры сертификата
+Console -> Enrollment : Создать заявку регистрации
+Enrollment -> LDAP : Проверить пользователя
+LDAP --> Enrollment : uid и группы
+Enrollment -> DB : Сохранить PENDING_APPROVAL
+Enrollment -> Audit : Записать TOKEN_ENROLLMENT_REQUESTED
+Audit -> DB : Сохранить событие
+
+Approver -> Enrollment : Одобрить или отклонить заявку
+alt Заявка отклонена
+  Enrollment -> DB : Сохранить REJECTED
+  Enrollment -> Audit : Записать TOKEN_ENROLLMENT_REJECTED
+else Заявка одобрена независимым согласующим
+  Enrollment -> DB : Сохранить APPROVED
+  Admin -> Enrollment : Выпустить одноразовый билет
+  Enrollment -> DB : Сохранить READY_FOR_ENROLLMENT\nи хэш билета
+  Enrollment --> Console : Сценарий регистрации
+  Admin -> Script : Запустить сценарий на станции регистрации
+  Script -> Enrollment : Claim одноразового билета
+  Enrollment -> DB : Транзакционно погасить билет\nи создать рабочий секрет на 10 минут
+  Enrollment --> Script : Рабочий секрет
+
+  Script -> Provider : Обнаружить разрешённый поставщик и устройство
+  Provider -> Token : Создать неэкспортируемый ключ
+  Token --> Provider : Открытый ключ
+  Provider --> Script : CSR PKCS#10 и метаданные устройства
+  Script -> Enrollment : Передать CSR, поставщика, модель и серийный номер
+  Enrollment -> DB : Проверить отсутствие занятой привязки\nи зафиксировать CSR_RECEIVED
+  Enrollment -> VaultPKI : Подписать CSR для пользователя
+  VaultPKI --> Enrollment : Сертификат и цепочка CA
+  Enrollment -> DB : Поместить серийный номер в карантин,\nсохранить CERTIFICATE_ISSUED и challenge
+  Enrollment --> Script : Сертификат, цепочка и challenge
+  Script -> Provider : Установить сертификат в контейнер токена
+  Provider -> Token : Связать сертификат с закрытым ключом
+  Script -> Provider : Подписать challenge
+  Provider -> Token : Выполнить операцию закрытым ключом
+  Token --> Provider : Подпись
+  Provider --> Script : Подпись
+  Script -> Enrollment : Передать доказательство владения ключом
+  Enrollment -> Enrollment : Проверить подпись сертификатом
+  Enrollment -> DB : Транзакционно создать токен FIRST_USE_PENDING,\nудалить карантин и закрыть заявку
+  Enrollment -> Audit : Записать завершение регистрации
+  Audit -> DB : Сохранить событие
+
+  Script -> Guard : Выполнить первый mTLS-вход с токеном
+  Guard -> DB : Проверить сертификат FIRST_USE_PENDING
+  DB --> Guard : Зарегистрированный аппаратный токен
+  Guard -> DB : Активировать токен и сохранить время первого входа
+  Guard --> Script : Аутентификация разрешена
+end
+
+note over Provider,Token
+  PIN обрабатывается локальным криптографическим поставщиком.
+  Закрытый ключ и PIN не передаются серверу PAM.
+end note
+@enduml

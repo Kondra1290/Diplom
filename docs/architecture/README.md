@@ -26,7 +26,7 @@
 ## Дополнительные схемы
 
 - [Администратор и согласующий](administrator-console.puml);
-- [Согласование и JIT](approval-and-jit-sequence.puml);
+- [Согласование и PostgreSQL-сессия](approval-and-postgres-session.puml);
 - [Ротация учётных данных](credential-rotation.puml);
 - [Целостность аудита](audit-integrity.puml);
 - [Многоуровневая защита](security-controls.puml);

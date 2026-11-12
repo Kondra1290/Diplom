@@ -31,7 +31,7 @@ rectangle "4. Сессии и ресурсы" {
   component "Повторная проверка" as Recheck
   component "mTLS gateway / PostgreSQL verify-full" as Transport
   component "Allowlist + контракт коннектора" as SSRF
-  component "JIT PostgreSQL roles" as JIT
+  component "Персональные PostgreSQL-роли" as PersonalRoles
 }
 
 rectangle "5. Аудит и восстановление" {
@@ -59,8 +59,8 @@ CAS --> TTL
 TTL --> Recheck
 Recheck --> Transport
 Transport --> SSRF
-SSRF --> JIT
-JIT --> AppendOnly
+SSRF --> PersonalRoles
+PersonalRoles --> AppendOnly
 AppendOnly --> HashChain
 HashChain --> Checkpoint
 HashChain --> Backup

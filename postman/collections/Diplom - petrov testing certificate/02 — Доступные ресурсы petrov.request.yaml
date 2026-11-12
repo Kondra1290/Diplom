@@ -1,0 +1,12 @@
+$kind: http-request
+url: "{{baseUrl}}/resources"
+method: GET
+headers:
+  Accept: application/json
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Ресурсы получены', () => { pm.response.to.have.status(200); pm.expect(pm.response.json()).to.be.an('array').that.is.not.empty; });
+      pm.test('Все возвращённые ресурсы активны', () => pm.expect(pm.response.json().every(resource => resource.active === true)).to.eql(true));
+    language: text/javascript
+order: 2000

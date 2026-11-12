@@ -139,6 +139,16 @@ export class OpaService {
     }
   }
 
+  async checkHealth(): Promise<void> {
+    await firstValueFrom(
+      this.httpService.get(`${this.opaUrl}/health`, {
+        httpsAgent: this.httpsAgent,
+        timeout: 3_000,
+        validateStatus: (status) => status === 200,
+      }),
+    );
+  }
+
   async isAllowedBatch(inputs: OpaAccessInput[]): Promise<boolean[]> {
     if (inputs.length === 0) return [];
     const url = `${this.opaUrl}/v1/data/access/batch_allow`;

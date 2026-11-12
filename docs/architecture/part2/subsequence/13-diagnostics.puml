@@ -1,0 +1,68 @@
+@startuml
+!include _sequence-style.puml
+title Диагностика системных компонентов и защищаемых ресурсов
+autonumber
+
+actor "Администратор или согласующий" as Operator
+boundary "Консоль диагностики" as Console
+control "DiagnosticsController" as Controller
+control "DiagnosticsService" as Diagnostics
+database "PostgreSQL PAM" as DB
+database "OpenLDAP" as LDAP
+participant "OPA" as OPA
+collections "Vault" as Vault
+boundary "Службы регистрации\nи проверки устройств" as Enrollment
+control "Защищённый транспорт\nресурсов" as Transport
+participant "Целевые ресурсы" as Targets
+
+Operator -> Console : Запросить актуальное техническое состояние
+Console -> Controller : GET /diagnostics?refresh=true
+Controller -> Diagnostics : Сформировать сводку с обновлением
+
+par Проверка системных компонентов
+  Diagnostics -> DB : SELECT 1 и чтение служебного состояния
+  DB --> Diagnostics : Доступность PostgreSQL
+else
+  Diagnostics -> LDAP : Проверить LDAPS и служебный запрос
+  LDAP --> Diagnostics : Состояние OpenLDAP
+else
+  Diagnostics -> OPA : Проверить HTTPS-интерфейс политики
+  OPA --> Diagnostics : Состояние OPA
+else
+  Diagnostics -> Vault : Проверить защищённый интерфейс
+  Vault --> Diagnostics : Состояние Vault
+else
+  Diagnostics -> Enrollment : Проверить необязательные локальные порты TCP
+  Enrollment --> Diagnostics : Состояние служб регистрации и устройства
+end
+
+Diagnostics -> DB : Получить активные и отключённые ресурсы
+DB --> Diagnostics : Каталог ресурсов
+
+loop Группы не более четырёх параллельных проверок
+  Diagnostics -> Transport : Проверить ресурс по его типу
+  alt Веб-ресурс или Microsoft Graph
+    Transport -> Targets : HTTPS через разрешённую конечную точку
+    Targets --> Transport : Ответ или классифицированная ошибка
+  else PostgreSQL или SSH
+    Transport -> Targets : Ограниченная проверка TCP
+    Targets --> Transport : Соединение или ошибка
+  end
+  Transport --> Diagnostics : Состояние, задержка и код причины
+  Diagnostics -> DB : Сохранить результат, число отказов\nи время последнего успеха
+  alt Таблица диагностики временно недоступна
+    DB --> Diagnostics : Ошибка хранилища
+    Diagnostics -> Diagnostics : Сохранить состояние в памяти\nи отметить неисправность компонента
+  end
+end
+
+Diagnostics -> Diagnostics : Разделить состояние системы\nи состояния отдельных ресурсов
+Diagnostics --> Controller : Сводка без секретов
+Controller --> Console : HEALTHY, DEGRADED, UNAVAILABLE,\nUNKNOWN или DISABLED с причиной и временем
+
+note over Console,Targets
+  Техническая доступность не является разрешением доступа.
+  LDAP, OPA и правила ресурса проверяются отдельно при запросе сеанса.
+end note
+@enduml
+

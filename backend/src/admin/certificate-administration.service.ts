@@ -19,8 +19,10 @@ import {
 } from '@nestjs/common';
 import { DataSource, In } from 'typeorm';
 
+import { AccessSessionService } from '../access/access-session.service';
 import { AuditService } from '../audit/audit.service';
 import { normalizeCertificateSerialNumber } from '../auth/certificate-serial';
+import { extractPamUserIdentityFromSubjectAltName } from '../auth/certificate-identity';
 import {
   DemoCertificateRegistryService,
   KnownDemoCertificate,
@@ -28,6 +30,7 @@ import {
 import { DemoCertificateRevocation } from '../auth/demo-certificate-revocation.entity';
 import { HardwareTokenValidationService } from '../auth/hardware-token-validation.service';
 import { HardwareToken } from '../auth/hardware-token.entity';
+import { TrustedDeviceAccessService } from '../auth/trusted-device-access.service';
 import { LdapService, LdapUserIdentity } from '../ldap/ldap.service';
 
 export interface DemoCertificateRevocationSummary {
@@ -60,7 +63,7 @@ export interface ClientAuthenticationBindingSummary {
   endsAt: Date;
   lastSuspendedAt: Date | null;
   lastRestoredAt: Date | null;
-  status: 'VALID' | 'SUSPENDED' | 'REVOKED';
+  status: 'PENDING' | 'VALID' | 'SUSPENDED' | 'REVOKED';
   userExists: boolean;
 }
 
@@ -77,6 +80,8 @@ export class DemoCertificateAdministrationService {
     private readonly hardwareTokens: HardwareTokenValidationService,
     private readonly demoCertificates: DemoCertificateRegistryService,
     private readonly ldapService: LdapService,
+    private readonly accessSessions: AccessSessionService,
+    private readonly trustedDeviceSessions: TrustedDeviceAccessService,
   ) {}
 
   async findKnownDemoCertificates(): Promise<
@@ -199,11 +204,13 @@ export class DemoCertificateAdministrationService {
           lastSuspendedAt: token.lastSuspendedAt ?? token.suspendedAt,
           lastRestoredAt: token.lastRestoredAt,
           status:
-            token.status === 'SUSPENDED'
-              ? ('SUSPENDED' as const)
-              : ['UNBOUND', 'REVOKED', 'REPLACED'].includes(token.status)
-                ? ('REVOKED' as const)
-                : ('VALID' as const),
+            token.status === 'FIRST_USE_PENDING'
+              ? ('PENDING' as const)
+              : token.status === 'SUSPENDED'
+                ? ('SUSPENDED' as const)
+                : ['UNBOUND', 'REVOKED', 'REPLACED'].includes(token.status)
+                  ? ('REVOKED' as const)
+                  : ('VALID' as const),
           userExists: false,
         }) satisfies ClientAuthenticationBindingSummary,
     );
@@ -234,7 +241,9 @@ export class DemoCertificateAdministrationService {
   async findCurrentAuthenticationBindings(): Promise<
     ClientAuthenticationBindingSummary[]
   > {
-    const bindings = await this.findAuthenticationBindings();
+    const bindings = (await this.findAuthenticationBindings()).filter(
+      (binding) => !['PENDING', 'REVOKED'].includes(binding.status),
+    );
     const currentByAuthenticationMethod = new Map<
       string,
       ClientAuthenticationBindingSummary
@@ -324,9 +333,7 @@ export class DemoCertificateAdministrationService {
     );
 
     if (!certificate) {
-      throw new NotFoundException(
-        'Демонстрационный программный сертификат не найден',
-      );
+      throw new NotFoundException('Программный сертификат не найден');
     }
     await this.assertCertificateOwnerExists(certificate);
 
@@ -377,6 +384,13 @@ export class DemoCertificateAdministrationService {
       return this.toSummary(certificate, saved);
     });
     this.removeCertificateFile(certificate);
+    if (certificate.commonName) {
+      await this.accessSessions.closeUserSessions(certificate.commonName);
+      await this.trustedDeviceSessions.revokeUserCertificateSessions(
+        certificate.commonName,
+        certificate.serialNumber,
+      );
+    }
     return summary;
   }
 
@@ -391,13 +405,11 @@ export class DemoCertificateAdministrationService {
     );
 
     if (!certificate) {
-      throw new NotFoundException(
-        'Демонстрационный программный сертификат не найден',
-      );
+      throw new NotFoundException('Программный сертификат не найден');
     }
     await this.assertCertificateOwnerExists(certificate);
 
-    return this.dataSource.transaction(async (entityManager) => {
+    const summary = await this.dataSource.transaction(async (entityManager) => {
       const repository = entityManager.getRepository(DemoCertificateRevocation);
       const existing = await repository.findOneBy({
         serialNumber: certificate.serialNumber,
@@ -449,6 +461,14 @@ export class DemoCertificateAdministrationService {
 
       return this.toSummary(certificate, saved);
     });
+    if (certificate.commonName) {
+      await this.accessSessions.closeUserSessions(certificate.commonName);
+      await this.trustedDeviceSessions.revokeUserCertificateSessions(
+        certificate.commonName,
+        certificate.serialNumber,
+      );
+    }
+    return summary;
   }
 
   async restore(
@@ -462,9 +482,7 @@ export class DemoCertificateAdministrationService {
     );
 
     if (!certificate) {
-      throw new NotFoundException(
-        'Демонстрационный программный сертификат не найден',
-      );
+      throw new NotFoundException('Программный сертификат не найден');
     }
     await this.assertCertificateOwnerExists(certificate);
 
@@ -509,7 +527,7 @@ export class DemoCertificateAdministrationService {
           actorGroups: context.actor.groups,
           objectName: record.commonName ?? record.serialNumber,
           ipAddress: context.ipAddress,
-          message: 'Сертификат восстановлен администратором',
+          message: 'Сертификат восстановлен после одобрения согласующим',
         },
         entityManager,
       );
@@ -556,6 +574,7 @@ export class DemoCertificateAdministrationService {
           'basicConstraints=CA:FALSE',
           'keyUsage=digitalSignature,keyEncipherment',
           'extendedKeyUsage=clientAuth',
+          `subjectAltName=URI:urn:pam:user:${commonName}`,
           '',
         ].join('\n'),
         { encoding: 'utf8', mode: 0o600 },
@@ -681,7 +700,7 @@ export class DemoCertificateAdministrationService {
     const commonName = username.trim().toLowerCase();
     if (await this.hardwareTokens.hasBoundTokenForOwner(commonName)) {
       throw new ConflictException(
-        'Для пользователя уже зарегистрирован аппаратный токен; программный демонстрационный сертификат выпускать нельзя',
+        'Для пользователя уже зарегистрирован аппаратный токен; программный сертификат выпускать нельзя. Сначала отзовите привязку токена',
       );
     }
     if (await this.demoCertificates.hasBoundCertificateForUser(commonName)) {
@@ -696,16 +715,18 @@ export class DemoCertificateAdministrationService {
     certificatePem: string,
   ): Promise<KnownDemoCertificate> {
     const commonName = username.trim().toLowerCase();
+    // The request and CSR stages perform the same check, but certificate state
+    // can change while the workstation is completing proof of possession.
+    // Re-check immediately before publishing the certificate so a stale
+    // enrollment cannot create a second authentication binding.
+    await this.assertIssuanceAllowed(commonName);
     const certificate = new X509Certificate(certificatePem);
-    const subjectCommonName = certificate.subject
-      .split(/\r?\n/)
-      .find((part) => part.startsWith('CN='))
-      ?.slice(3)
-      .trim()
-      .toLowerCase();
-    if (subjectCommonName !== commonName) {
+    const subjectIdentity = extractPamUserIdentityFromSubjectAltName(
+      certificate.subjectAltName,
+    );
+    if (subjectIdentity !== commonName) {
       throw new ServiceUnavailableException(
-        'Выпущенный сертификат содержит неправильное имя пользователя',
+        'Выпущенный сертификат содержит неправильный URI SAN пользователя',
       );
     }
     const serialNumber = normalizeCertificateSerialNumber(

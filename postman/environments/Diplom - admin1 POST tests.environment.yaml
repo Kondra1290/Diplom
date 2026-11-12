@@ -1,0 +1,16 @@
+name: Diplom - admin1 POST tests
+values:
+  - key: baseUrl
+    value: 'https://diplom.demo.test:3000'
+  - key: allowMutations
+    value: 'false'
+  - key: resourceCode
+    value: grafana
+  - key: requestedApprovalRequired
+    value: 'true'
+  - key: testRunId
+    value: ''
+  - key: resourcePolicyChangeId
+    value: ''
+  - key: trustedDeviceEnrollmentId
+    value: ''

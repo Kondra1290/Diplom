@@ -8,7 +8,11 @@ import type {
 } from './dto/token-enrollment.dto';
 import { TokenEnrollmentService } from './token-enrollment.service';
 import { TokenSetupService } from './token-setup.service';
-import { SoftwareCertificateEnrollmentService } from './software-certificate-enrollment.service';
+import {
+  SoftwareCertificateEnrollmentService,
+  type SoftwareCertificateKeyDeclaration,
+} from './software-certificate-enrollment.service';
+import { TrustedDeviceEnrollmentService } from './trusted-device-enrollment.service';
 
 const enrollmentAgentLogger = new Logger('EnrollmentAgentServer');
 
@@ -30,11 +34,16 @@ const softwareCertificateRoute = new RegExp(
   `^/software-certificate/jobs/(${uuid})/(claim|csr|complete|abort)$`,
   'i',
 );
+const trustedDeviceRoute = new RegExp(
+  `^/trusted-device-enrollment/jobs/(${uuid})/(csr|complete|installed|failed)$`,
+  'i',
+);
 
 export function startEnrollmentAgentServer(
   enrollmentService: TokenEnrollmentService,
   setupService: TokenSetupService,
   softwareCertificates: SoftwareCertificateEnrollmentService,
+  trustedDevices: TrustedDeviceEnrollmentService,
   options: EnrollmentAgentServerOptions,
 ): Server {
   const server = createServer(
@@ -49,6 +58,7 @@ export function startEnrollmentAgentServer(
         enrollmentService,
         setupService,
         softwareCertificates,
+        trustedDevices,
         request,
         response,
       ),
@@ -67,6 +77,7 @@ async function handleRequest(
   enrollmentService: TokenEnrollmentService,
   setupService: TokenSetupService,
   softwareCertificates: SoftwareCertificateEnrollmentService,
+  trustedDevices: TrustedDeviceEnrollmentService,
   request: IncomingMessage,
   response: ServerResponse,
 ): Promise<void> {
@@ -74,6 +85,62 @@ async function handleRequest(
   try {
     if (request.method === 'GET' && request.url === '/health') {
       writeJson(response, 200, await setupService.health());
+      return;
+    }
+    const trustedDeviceMatch = (request.url ?? '').match(trustedDeviceRoute);
+    if (trustedDeviceMatch) {
+      requireJsonPost(request);
+      const secret = readBearer(request);
+      const body = await readJson(request);
+      const requestId = trustedDeviceMatch[1];
+      if (trustedDeviceMatch[2] === 'csr') {
+        writeJson(
+          response,
+          200,
+          await trustedDevices.submitCsr(
+            requestId,
+            secret,
+            stringField(body, 'csrPem', 200, 16_384),
+            request.socket.remoteAddress,
+          ),
+        );
+        return;
+      }
+      if (trustedDeviceMatch[2] === 'installed') {
+        writeJson(
+          response,
+          200,
+          await trustedDevices.reportInstalled(
+            requestId,
+            secret,
+            request.socket.remoteAddress,
+          ),
+        );
+        return;
+      }
+      if (trustedDeviceMatch[2] === 'failed') {
+        writeJson(
+          response,
+          200,
+          await trustedDevices.fail(
+            requestId,
+            secret,
+            optionalStringField(body, 'message', 1, 500),
+            request.socket.remoteAddress,
+          ),
+        );
+        return;
+      }
+      writeJson(
+        response,
+        200,
+        await trustedDevices.complete(
+          requestId,
+          secret,
+          readProof(body),
+          request.socket.remoteAddress,
+        ),
+      );
       return;
     }
     const url = request.url ?? '';
@@ -104,7 +171,10 @@ async function handleRequest(
           await softwareCertificates.submitCsr(
             requestId,
             secret,
-            stringField(body, 'csrPem', 200, 16_384),
+            {
+              csrPem: stringField(body, 'csrPem', 200, 16_384),
+              keyProtection: readSoftwareKeyProtection(body),
+            },
             request.socket.remoteAddress,
           ),
         );
@@ -312,6 +382,39 @@ function readProof(body: Record<string, unknown>): CompleteTokenProofDto {
   if (!isBase64(challenge) || !isBase64(signature))
     throw new AgentInputError('Challenge или подпись имеют неверный формат');
   return { challenge, signature };
+}
+
+function readSoftwareKeyProtection(
+  body: Record<string, unknown>,
+): SoftwareCertificateKeyDeclaration {
+  const value = body.keyProtection;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new AgentInputError(
+      'Требуется описание защиты закрытого ключа пользователя',
+    );
+  }
+  const declaration = value as Record<string, unknown>;
+  const format = stringField(declaration, 'format', 1, 64);
+  const platform = stringField(declaration, 'platform', 1, 16);
+  if (format !== 'PAM_TPM_DECLARATION_V1') {
+    throw new AgentInputError('Неподдерживаемый формат описания TPM-ключа');
+  }
+  if (!['WINDOWS', 'LINUX'].includes(platform)) {
+    throw new AgentInputError('Неподдерживаемая платформа TPM-ключа');
+  }
+  if (declaration.hardwareBacked !== true || declaration.exportable !== false) {
+    throw new AgentInputError(
+      'Закрытый ключ должен быть аппаратным и неэкспортируемым',
+    );
+  }
+  return {
+    format,
+    platform: platform as SoftwareCertificateKeyDeclaration['platform'],
+    provider: stringField(declaration, 'provider', 3, 128),
+    hardwareBacked: true,
+    exportable: false,
+    keyReference: stringField(declaration, 'keyReference', 1, 512),
+  };
 }
 
 function stringField(

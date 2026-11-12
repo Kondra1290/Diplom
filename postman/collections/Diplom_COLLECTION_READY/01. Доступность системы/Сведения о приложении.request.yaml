@@ -1,0 +1,14 @@
+$kind: http-request
+description: Проверяет доступность точки входа приложения.
+url: "{{baseUrl}}/"
+method: GET
+headers:
+  Accept: application/json
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test("Сервер отвечает без ошибки", function () {
+          pm.expect(pm.response.code).to.be.below(500);
+      });
+    language: text/javascript
+order: 1000

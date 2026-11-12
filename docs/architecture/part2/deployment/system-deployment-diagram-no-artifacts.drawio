@@ -1,0 +1,207 @@
+<mxfile host="65bd71144e" compressed="false">
+    <diagram id="pam-deployment-three-nodes" name="Развёртывание: рабочие места, приложение и Vault">
+        <mxGraphModel dx="1640" dy="775" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="2100" pageHeight="1400" math="0" shadow="0">
+            <root>
+                <mxCell id="0"/>
+                <mxCell id="1" parent="0"/>
+                <mxCell id="device-client" parent="1" style="shape=cube;size=18;direction=south;html=1;container=1;collapsible=0;whiteSpace=wrap;align=center;verticalAlign=top;spacingTop=18;fontFamily=Arial;fontSize=13;fontStyle=1;fontColor=#000000;fillColor=#F5F7FA;strokeColor=#000000;strokeWidth=2;shadow=0;glass=0;darkOpacity=0.04;darkOpacity2=0.08;" value="«device» &lt;b&gt;Доверенное рабочее место&lt;/b&gt;" vertex="1">
+                    <mxGeometry height="530" width="310" x="160" y="110" as="geometry"/>
+                </mxCell>
+                <mxCell id="env-browser" parent="device-client" style="rounded=1;arcSize=8;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=11;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.2;" value="«executionEnvironment»&lt;br&gt;&lt;b&gt;Браузер&lt;/b&gt;&lt;br&gt;Веб-интерфейс и клиентская аутентификация" vertex="1">
+                    <mxGeometry height="64.78" width="227.5" x="41.25" y="68" as="geometry"/>
+                </mxCell>
+                <mxCell id="env-cert-store" parent="device-client" style="rounded=1;arcSize=8;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=11;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.2;" value="«executionEnvironment»&lt;br&gt;&lt;b&gt;Хранилище сертификатов&lt;/b&gt;&lt;br&gt;Сертификаты и ссылки на ключи" vertex="1">
+                    <mxGeometry height="64.78" width="198.37" x="55.81" y="160" as="geometry"/>
+                </mxCell>
+                <mxCell id="env-crypto" parent="device-client" style="rounded=1;arcSize=8;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=11;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.2;" value="«executionEnvironment»&lt;br&gt;&lt;b&gt;Криптографический провайдер&lt;/b&gt;&lt;br&gt;Криптографические операции" vertex="1">
+                    <mxGeometry height="64.78" width="212.41" x="48.79" y="252" as="geometry"/>
+                </mxCell>
+                <mxCell id="device-private-key" parent="device-client" style="shape=folder;tabWidth=70;tabHeight=18;tabPosition=left;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=11;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.3;" value="«device»&lt;br&gt;&lt;b&gt;TPM 2.0 или аппаратный токен&lt;/b&gt;&lt;br&gt;Хранение закрытого ключа" vertex="1">
+                    <mxGeometry height="84" width="198.37" x="55.81" y="350" as="geometry"/>
+                </mxCell>
+                <mxCell id="env-enrollment-agent" parent="device-client" style="rounded=1;arcSize=8;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=11;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.2;" value="«executionEnvironment»&lt;br&gt;&lt;b&gt;Клиентский агент регистрации&lt;/b&gt;&lt;br&gt;Регистрация и диагностика" vertex="1">
+                    <mxGeometry height="64.78" width="212.41" x="48.79" y="450" as="geometry"/>
+                </mxCell>
+                <mxCell id="path-browser-cert-store" edge="1" parent="device-client" source="env-browser" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.1;endArrow=block;endFill=1;endSize=7;startArrow=none;fontFamily=Arial;fontSize=9;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="env-cert-store" value="запрос сертификата">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="path-cert-store-crypto" edge="1" parent="device-client" source="env-cert-store" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.1;endArrow=block;endFill=1;endSize=7;startArrow=none;fontFamily=Arial;fontSize=9;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="env-crypto" value="контейнер ключа">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="path-crypto-key" edge="1" parent="device-client" source="env-crypto" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.1;endArrow=block;endFill=1;endSize=7;startArrow=none;fontFamily=Arial;fontSize=9;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="device-private-key" value="операция подписи">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="path-agent-crypto" edge="1" parent="device-client" source="env-enrollment-agent" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.1;endArrow=block;endFill=1;endSize=7;startArrow=none;fontFamily=Arial;fontSize=9;labelBackgroundColor=#FFFFFF;exitX=0;exitY=0.35;entryX=0;entryY=0.65;" target="env-crypto" value="генерация ключа">
+                    <mxGeometry relative="1" x="0.0007" as="geometry">
+                        <Array as="points">
+                            <mxPoint x="10" y="472.7"/>
+                            <mxPoint x="10" y="440.5"/>
+                            <mxPoint x="10.8" y="283.6"/>
+                        </Array>
+                    </mxGeometry>
+                </mxCell>
+                <mxCell id="device-application" parent="1" style="shape=cube;size=18;direction=south;html=1;container=1;collapsible=0;whiteSpace=wrap;align=center;verticalAlign=top;spacingTop=18;fontFamily=Arial;fontSize=13;fontStyle=1;fontColor=#000000;fillColor=#F5F7FA;strokeColor=#000000;strokeWidth=2;shadow=0;glass=0;darkOpacity=0.04;darkOpacity2=0.08;" value="«device» &lt;b&gt;Сервер приложения&lt;/b&gt;" vertex="1">
+                    <mxGeometry height="530" width="1120" x="510" y="110" as="geometry"/>
+                </mxCell>
+                <mxCell id="subsystem-core" parent="device-application" style="shape=folder;tabWidth=250;tabHeight=28;tabPosition=left;html=1;container=1;collapsible=0;whiteSpace=wrap;align=left;verticalAlign=top;spacingLeft=8;spacingTop=4;fontFamily=Arial;fontSize=12;fontStyle=1;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.4;" value="«subsystem» Контур управления доступом" vertex="1">
+                    <mxGeometry height="387.8048780487805" width="553.9489138894786" x="29.99721078327319" y="50.00463414634147" as="geometry"/>
+                </mxCell>
+                <mxCell id="env-vite" parent="subsystem-core" style="rounded=1;arcSize=8;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=11;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.2;" value="«executionEnvironment»&lt;br&gt;&lt;b&gt;Vite / Node.js&lt;/b&gt;&lt;br&gt;Клиентское приложение" vertex="1">
+                    <mxGeometry height="59.24796747967479" width="238.62414752162147" x="12.263837610873415" y="51.70705433273847" as="geometry"/>
+                </mxCell>
+                <mxCell id="env-backend" parent="subsystem-core" style="rounded=1;arcSize=8;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=11;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.2;" value="«executionEnvironment»&lt;br&gt;&lt;b&gt;Node.js / NestJS&lt;/b&gt;&lt;br&gt;Посредник доступа к ресурсам" vertex="1">
+                    <mxGeometry height="59.246653777513394" width="238.62240827856382" x="294.3413041457133" y="77.55813801308744" as="geometry"/>
+                </mxCell>
+                <mxCell id="env-opa" parent="subsystem-core" style="rounded=1;arcSize=8;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=11;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.2;" value="«executionEnvironment»&lt;br&gt;&lt;b&gt;Open Policy Agent&lt;/b&gt;&lt;br&gt;Оценка политик доступа" vertex="1">
+                    <mxGeometry height="59.24796747967479" width="238.62414752162147" x="12.263837610873415" y="180.96935653380925" as="geometry"/>
+                </mxCell>
+                <mxCell id="env-ldap" parent="subsystem-core" style="rounded=1;arcSize=8;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=11;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.2;" value="«executionEnvironment»&lt;br&gt;&lt;b&gt;OpenLDAP&lt;/b&gt;&lt;br&gt;Каталог пользователей и групп" vertex="1">
+                    <mxGeometry height="59.24796747967479" width="238.62414752162147" x="294.3452275480265" y="232.68014178068614" as="geometry"/>
+                </mxCell>
+                <mxCell id="env-postgres-main" parent="subsystem-core" style="rounded=1;arcSize=8;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=11;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.2;" value="«executionEnvironment»&lt;br&gt;&lt;b&gt;PostgreSQL&lt;/b&gt;&lt;br&gt;Состояние и аудит системы" vertex="1">
+                    <mxGeometry height="59.24796747967479" width="238.62414752162147" x="12.263837610873415" y="271.4663047789015" as="geometry"/>
+                </mxCell>
+                <mxCell id="env-operations" parent="subsystem-core" style="rounded=1;arcSize=8;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=11;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.2;" value="«executionEnvironment»&lt;br&gt;&lt;b&gt;Среда управления сервисами&lt;/b&gt;&lt;br&gt;Запуск и контроль процессов" vertex="1">
+                    <mxGeometry height="59.24796747967479" width="238.62414752162147" x="294.3452275480265" y="310.24679258377955" as="geometry"/>
+                </mxCell>
+                <mxCell id="path-backend-opa" edge="1" parent="subsystem-core" source="env-backend" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.2;endArrow=block;endFill=1;endSize=7;startArrow=none;fontFamily=Arial;fontSize=9;labelBackgroundColor=#FFFFFF;exitX=0;exitY=0.25;entryX=0.25;entryY=0;entryDx=0;entryDy=0;exitDx=0;exitDy=0;" target="env-opa" value="решение политики&amp;nbsp;">
+                    <mxGeometry relative="1" x="0.2831" as="geometry">
+                        <mxPoint as="offset"/>
+                        <Array as="points">
+                            <mxPoint x="259.2513974386189" y="92.42682926829269"/>
+                            <mxPoint x="259.2513974386189" y="129.26829268292684"/>
+                            <mxPoint x="71.88848793603624" y="129.26829268292684"/>
+                        </Array>
+                    </mxGeometry>
+                </mxCell>
+                <mxCell id="path-backend-ldap" edge="1" parent="subsystem-core" source="env-backend" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.2;endArrow=block;endFill=1;endSize=7;startArrow=none;fontFamily=Arial;fontSize=9;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="env-ldap" value="uid и группы · LDAPS :636">
+                    <mxGeometry relative="1" x="0.1911" as="geometry">
+                        <mxPoint as="offset"/>
+                    </mxGeometry>
+                </mxCell>
+                <mxCell id="path-backend-main-db" edge="1" parent="subsystem-core" source="env-backend" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.2;endArrow=block;endFill=1;endSize=7;startArrow=none;fontFamily=Arial;fontSize=9;labelBackgroundColor=#FFFFFF;exitX=0.25;exitY=1;entryX=1;entryY=0.5;exitDx=0;exitDy=0;" target="env-postgres-main" value="состояние и аудит · PostgreSQL/TLS :5432">
+                    <mxGeometry relative="1" x="-0.1533" as="geometry">
+                        <mxPoint as="offset"/>
+                        <Array as="points">
+                            <mxPoint x="354.0083492535201" y="168.0487804878049"/>
+                            <mxPoint x="277.02540154248925" y="168.0487804878049"/>
+                            <mxPoint x="277.02540154248925" y="301.0658536585366"/>
+                        </Array>
+                    </mxGeometry>
+                </mxCell>
+                <mxCell id="path-operations-backend" edge="1" parent="subsystem-core" source="env-operations" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.1;endArrow=block;endFill=1;endSize=7;startArrow=none;fontFamily=Arial;fontSize=9;labelBackgroundColor=#FFFFFF;exitX=0;exitY=0.5;entryX=0.75;entryY=1;entryDx=0;entryDy=0;exitDx=0;exitDy=0;" target="env-backend" value="управление процессами">
+                    <mxGeometry relative="1" x="-0.2742" as="geometry">
+                        <mxPoint as="offset"/>
+                        <Array as="points">
+                            <mxPoint x="280" y="339.8463414634146"/>
+                            <mxPoint x="280" y="219.7560975609756"/>
+                            <mxPoint x="473.3" y="219.7560975609756"/>
+                        </Array>
+                    </mxGeometry>
+                </mxCell>
+                <mxCell id="subsystem-resources" parent="device-application" style="shape=folder;tabWidth=260;tabHeight=28;tabPosition=left;html=1;container=1;collapsible=0;whiteSpace=wrap;align=left;verticalAlign=top;spacingLeft=8;spacingTop=4;fontFamily=Arial;fontSize=12;fontStyle=1;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.4;" value="«subsystem» Контур защищаемых ресурсов" vertex="1">
+                    <mxGeometry height="284.390243902439" width="497.34380527842643" x="647.847825822751" y="168.0487804878049" as="geometry"/>
+                </mxCell>
+                <mxCell id="env-nginx" parent="subsystem-resources" style="rounded=1;arcSize=8;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=11;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.2;" value="«executionEnvironment»&lt;br&gt;&lt;b&gt;Nginx&lt;/b&gt;&lt;br&gt;Шлюз веб-ресурсов" vertex="1">
+                    <mxGeometry height="58.170731707317074" width="214.2390150711102" x="33.96306516663129" y="51.707317073170735" as="geometry"/>
+                </mxCell>
+                <mxCell id="env-grafana" parent="subsystem-resources" style="rounded=1;arcSize=8;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=11;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.2;" value="«executionEnvironment»&lt;br&gt;&lt;b&gt;Grafana&lt;/b&gt;&lt;br&gt;Целевое веб-приложение" vertex="1">
+                    <mxGeometry height="58.170731707317074" width="214.2390150711102" x="283.1047902073162" y="90.48780487804878" as="geometry"/>
+                </mxCell>
+                <mxCell id="env-demo" parent="subsystem-resources" style="rounded=1;arcSize=8;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=11;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.2;" value="«executionEnvironment»&lt;br&gt;&lt;b&gt;Node.js&lt;/b&gt;&lt;br&gt;Демонстрационный веб-ресурс" vertex="1">
+                    <mxGeometry height="58.170731707317074" width="214.2390150711102" x="271.7045213330503" y="206.82926829268294" as="geometry"/>
+                </mxCell>
+                <mxCell id="env-postgres-target" parent="subsystem-resources" style="rounded=1;arcSize=8;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=11;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.2;" value="«executionEnvironment»&lt;br&gt;&lt;b&gt;PostgreSQL&lt;/b&gt;&lt;br&gt;Защищаемая база данных" vertex="1">
+                    <mxGeometry height="58.170731707317074" width="214.2390150711102" x="33.96306516663129" y="206.82926829268294" as="geometry"/>
+                </mxCell>
+                <mxCell id="path-nginx-grafana" edge="1" parent="subsystem-resources" source="env-nginx" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.1;endArrow=block;endFill=1;endSize=7;startArrow=none;fontFamily=Arial;fontSize=9;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.25;entryX=0.5;entryY=0;entryDx=0;entryDy=0;exitDx=0;exitDy=0;" target="env-grafana" value="HTTP :3000">
+                    <mxGeometry relative="1" x="0.1147" as="geometry">
+                        <Array as="points">
+                            <mxPoint x="390.23561876459354" y="66.31463414634146"/>
+                        </Array>
+                    </mxGeometry>
+                </mxCell>
+                <mxCell id="path-nginx-demo" edge="1" parent="subsystem-resources" source="env-nginx" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.1;endArrow=block;endFill=1;endSize=7;startArrow=none;fontFamily=Arial;fontSize=9;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.75;entryX=0.279;entryY=0.021;entryDx=0;entryDy=0;entryPerimeter=0;" target="env-demo" value="HTTP :8080">
+                    <mxGeometry relative="1" x="-0.2717" as="geometry">
+                        <Array as="points">
+                            <mxPoint x="271.7045213330503" y="95.4"/>
+                            <mxPoint x="271.7045213330503" y="180.97560975609755"/>
+                            <mxPoint x="331.4795160263214" y="180.97560975609755"/>
+                        </Array>
+                    </mxGeometry>
+                </mxCell>
+                <mxCell id="env-ssh" parent="subsystem-resources" style="rounded=1;arcSize=8;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=11;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.2;" value="«executionEnvironment»&lt;br&gt;&lt;b&gt;OpenSSH server&lt;/b&gt;&lt;br&gt;Целевая терминальная служба" vertex="1">
+                    <mxGeometry height="58.170731707317074" width="214.2390150711102" x="33.96306516663129" y="129.26829268292684" as="geometry"/>
+                </mxCell>
+                <mxCell id="path-backend-nginx" edge="1" parent="device-application" source="env-backend" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.2;endArrow=block;endFill=1;endSize=7;startArrow=none;fontFamily=Arial;fontSize=9;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.35;entryX=0;entryY=0.5;" target="env-nginx" value="веб-ресурс · HTTPS/mTLS :8443">
+                    <mxGeometry relative="1" as="geometry">
+                        <Array as="points">
+                            <mxPoint x="630" y="201.65853658536585"/>
+                            <mxPoint x="630" y="248.84146341463415"/>
+                        </Array>
+                    </mxGeometry>
+                </mxCell>
+                <mxCell id="path-backend-target-db" edge="1" parent="device-application" source="env-backend" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.2;endArrow=block;endFill=1;endSize=7;startArrow=none;fontFamily=Arial;fontSize=9;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.65;entryX=0;entryY=0.5;" target="env-postgres-target" value="брокерская сессия · PostgreSQL/TLS :5433">
+                    <mxGeometry relative="1" x="0.1291" as="geometry">
+                        <Array as="points">
+                            <mxPoint x="570" y="219.4975609756098"/>
+                            <mxPoint x="570" y="233.71707317073174"/>
+                            <mxPoint x="610" y="233.71707317073174"/>
+                            <mxPoint x="610" y="403.9634146341464"/>
+                        </Array>
+                    </mxGeometry>
+                </mxCell>
+                <mxCell id="path-backend-ssh" edge="1" parent="device-application" source="env-backend" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.2;endArrow=block;endFill=1;endSize=7;startArrow=none;fontFamily=Arial;fontSize=9;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.80;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" target="env-ssh" value="брокерская сессия · SSH :22">
+                    <mxGeometry relative="1" x="0.3135" as="geometry">
+                        <Array as="points">
+                            <mxPoint x="620" y="228.4170731707317"/>
+                            <mxPoint x="620" y="326.4024390243903"/>
+                        </Array>
+                    </mxGeometry>
+                </mxCell>
+                <mxCell id="device-vault" parent="1" style="shape=cube;size=18;direction=south;html=1;container=1;collapsible=0;whiteSpace=wrap;align=center;verticalAlign=top;spacingTop=18;fontFamily=Arial;fontSize=13;fontStyle=1;fontColor=#000000;fillColor=#F5F7FA;strokeColor=#000000;strokeWidth=2;shadow=0;glass=0;darkOpacity=0.04;darkOpacity2=0.08;" value="«device»&amp;nbsp;&lt;div&gt;&lt;b&gt;Сервер хранилища секретов&lt;/b&gt;&lt;/div&gt;" vertex="1">
+                    <mxGeometry height="146" width="330" x="720" y="660" as="geometry"/>
+                </mxCell>
+                <mxCell id="env-vault" parent="device-vault" style="rounded=1;arcSize=8;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=11;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.2;" value="«executionEnvironment»&lt;br&gt;&lt;b&gt;HashiCorp Vault&lt;/b&gt;&lt;br&gt;Хранилище секретов и ключевых операций" vertex="1">
+                    <mxGeometry height="68.62" width="257.07" x="31.459999999999997" y="62.892307692307696" as="geometry"/>
+                </mxCell>
+                <mxCell id="path-browser-vite" edge="1" parent="1" source="env-browser" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=block;endFill=1;endSize=7;startArrow=none;fontFamily=Arial;fontSize=9;fontStyle=1;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.35;entryX=0;entryY=0.35;" target="env-vite" value="HTTPS :5173">
+                    <mxGeometry relative="1" as="geometry">
+                        <Array as="points">
+                            <mxPoint x="428.8" y="246"/>
+                        </Array>
+                    </mxGeometry>
+                </mxCell>
+                <mxCell id="path-browser-backend" edge="1" parent="1" source="env-browser" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=block;endFill=1;endSize=7;startArrow=none;fontFamily=Arial;fontSize=9;fontStyle=1;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.55;entryX=0.5;entryY=0;" target="env-backend" value="API · mTLS :3000 · портал :3001">
+                    <mxGeometry relative="1" x="-0.1629" as="geometry">
+                        <Array as="points">
+                            <mxPoint x="428.8" y="170"/>
+                            <mxPoint x="926.4" y="170"/>
+                        </Array>
+                    </mxGeometry>
+                </mxCell>
+                <mxCell id="path-agent-backend" edge="1" parent="1" source="env-enrollment-agent" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.2;endArrow=block;endFill=1;endSize=7;startArrow=none;fontFamily=Arial;fontSize=9;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" target="env-backend" value="регистрация :3443 · устройство :3445">
+                    <mxGeometry relative="1" x="-0.4708" y="-10" as="geometry">
+                        <mxPoint as="offset"/>
+                        <Array as="points">
+                            <mxPoint x="490" y="592.4"/>
+                            <mxPoint x="490" y="310"/>
+                            <mxPoint x="800" y="310"/>
+                            <mxPoint x="800" y="272.9"/>
+                        </Array>
+                    </mxGeometry>
+                </mxCell>
+                <mxCell id="path-backend-vault" edge="1" parent="1" source="env-backend" style="edgeStyle=orthogonalEdgeStyle;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#000000;strokeWidth=1.3;endArrow=block;endFill=1;endSize=7;startArrow=none;fontFamily=Arial;fontSize=9;fontStyle=1;labelBackgroundColor=#FFFFFF;entryX=0;entryY=0.5;exitX=0.994;exitY=0.91;exitDx=0;exitDy=0;exitPerimeter=0;entryDx=0;entryDy=0;" target="env-vault" value="секреты, PKI и подпись">
+                    <mxGeometry relative="1" x="0.3541" as="geometry">
+                        <mxPoint as="offset"/>
+                        <Array as="points">
+                            <mxPoint x="1110" y="291.7"/>
+                            <mxPoint x="1110" y="627.2"/>
+                        </Array>
+                        <mxPoint x="1030" y="721.2" as="sourcePoint"/>
+                    </mxGeometry>
+                </mxCell>
+            </root>
+        </mxGraphModel>
+    </diagram>
+</mxfile>

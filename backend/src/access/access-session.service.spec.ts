@@ -145,11 +145,42 @@ describe('AccessSessionService', () => {
     await service.onModuleDestroy();
   });
 
+  it('creates an SSH launch URL and closes the backend SSH client', async () => {
+    const service = new AccessSessionService(
+      accessRequestService as unknown as AccessRequestService,
+      demoResourceConnectorService as unknown as DemoResourceConnectorService,
+    );
+    const end = jest.fn();
+    const destroy = jest.fn();
+    const summary = service.create(
+      '6:petrov:AA11',
+      'ssh-correlation',
+      {
+        code: 'linux-server',
+        connectorType: 'ssh_broker',
+        sessionTtlSeconds: 300,
+      } as Resource,
+      {
+        kind: 'ssh-client',
+        client: { end } as never,
+        shell: { end, destroy } as never,
+        username: 'petrov',
+        serverHost: '192.168.56.11',
+        serverPort: 22,
+      },
+    );
+
+    expect(summary.launchUrl).toBe(`/ssh/${summary.sessionId}/`);
+    await service.closeOwned(summary.sessionId, '6:petrov:AA11');
+    expect(end).toHaveBeenCalledTimes(2);
+    expect(destroy).toHaveBeenCalledTimes(1);
+    await service.onModuleDestroy();
+  });
+
   it('logs out and wipes a configurable connector cookie when closing', async () => {
     const service = new AccessSessionService(
       accessRequestService as unknown as AccessRequestService,
       demoResourceConnectorService as unknown as DemoResourceConnectorService,
-      undefined,
       formCookieConnectorService as unknown as FormCookieConnectorService,
     );
     const cookie = Buffer.from('reports_session=opaque');

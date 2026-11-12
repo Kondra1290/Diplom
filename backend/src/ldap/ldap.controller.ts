@@ -1,10 +1,16 @@
 import {
+  All,
+  Body,
   Controller,
   ForbiddenException,
   Get,
+  Headers,
   Ip,
   Optional,
+  Post,
   Res,
+  UnauthorizedException,
+  UseFilters,
   UseGuards,
 } from '@nestjs/common';
 import type { Response } from 'express';
@@ -13,7 +19,17 @@ import { resolve } from 'node:path';
 
 import { AuditService } from '../audit/audit.service';
 import { ClientCertificateGuard } from '../auth/client-certificate.guard';
-import { ClientIdentity } from '../auth/client-identity.decorator';
+import { BrowserConsoleAuthenticationFilter } from '../auth/browser-console-authentication.filter';
+import {
+  ClientCertificateSerialNumber,
+  ClientIdentity,
+} from '../auth/client-identity.decorator';
+import {
+  readCookieValue,
+  TRUSTED_DEVICE_GRANT_COOKIE,
+  TRUSTED_DEVICE_SESSION_COOKIE,
+  TrustedDeviceAccessService,
+} from '../auth/trusted-device-access.service';
 import { LdapService, LdapUserIdentity } from './ldap.service';
 
 @Controller('ldap')
@@ -21,6 +37,8 @@ export class LdapController {
   constructor(
     private readonly ldapService: LdapService,
     @Optional() private readonly auditService?: AuditService,
+    @Optional()
+    private readonly trustedDevices?: TrustedDeviceAccessService,
   ) {}
 
   @Get('status')
@@ -28,6 +46,97 @@ export class LdapController {
     return {
       configured: this.ldapService.isConfigured(),
     };
+  }
+
+  @All('device-login')
+  @UseGuards(ClientCertificateGuard)
+  async completeTrustedDeviceLogin(
+    @ClientIdentity() clientIdentity: string,
+    @ClientCertificateSerialNumber() certificateSerial: string,
+    @Body('grant') grantBody: unknown,
+    @Headers('cookie') cookieHeader: string | undefined,
+    @Ip() ipAddress: string,
+    @Res() response: Response,
+    @Headers('accept') acceptHeader?: string,
+  ): Promise<void> {
+    if (!this.trustedDevices) {
+      throw new ForbiddenException(
+        'Проверка доверенного рабочего места не настроена',
+      );
+    }
+    const grantCookieName =
+      process.env.TRUSTED_DEVICE_GRANT_COOKIE ?? TRUSTED_DEVICE_GRANT_COOKIE;
+    const grant =
+      typeof grantBody === 'string' && grantBody.length > 0
+        ? grantBody
+        : (readCookieValue(cookieHeader, grantCookieName) ?? '');
+    response.clearCookie(grantCookieName, {
+      httpOnly: true,
+      secure: true,
+      sameSite: 'strict',
+      path: '/ldap/device-login',
+    });
+    const identity = await this.ldapService.findIdentity(clientIdentity);
+    const session = await this.trustedDevices.consumeGrant(
+      grant,
+      identity.username,
+      certificateSerial,
+      ipAddress,
+    );
+    const redirectPath = this.identityConsolePath(identity);
+    if (acceptHeader?.includes('application/json')) {
+      response.status(200).json({
+        sessionToken: session.token,
+        expiresAt: session.expiresAt.toISOString(),
+        redirectPath,
+      });
+      return;
+    }
+    this.setSessionCookie(response, session.token, session.expiresAt);
+    response.setHeader('Cache-Control', 'no-store, max-age=0');
+    response.redirect(303, redirectPath);
+  }
+
+  @Post('session-login')
+  async completeBrowserSessionLogin(
+    @Body('sessionToken') sessionToken: unknown,
+    @Ip() ipAddress: string,
+    @Res() response: Response,
+  ): Promise<void> {
+    if (!this.trustedDevices || typeof sessionToken !== 'string') {
+      throw new UnauthorizedException('Одноразовый токен входа недействителен');
+    }
+    const session = await this.trustedDevices.exchangeSessionToken(
+      sessionToken,
+      ipAddress,
+    );
+    const identity = await this.ldapService.findIdentity(session.username);
+    this.setSessionCookie(response, session.token, session.expiresAt);
+    response.setHeader('Cache-Control', 'no-store, max-age=0');
+    response.redirect(303, this.identityConsolePath(identity));
+  }
+
+  private setSessionCookie(
+    response: Response,
+    token: string,
+    expiresAt: Date,
+  ): void {
+    response.cookie(
+      process.env.TRUSTED_DEVICE_SESSION_COOKIE ??
+        TRUSTED_DEVICE_SESSION_COOKIE,
+      token,
+      {
+        httpOnly: true,
+        secure: true,
+        // The session is established by a top-level POST from the HTTP
+        // loopback agent and immediately followed by a same-origin GET.
+        // Lax permits that safe redirect while still excluding cross-site
+        // cookies from unsafe API requests.
+        sameSite: 'lax',
+        path: '/',
+        expires: expiresAt,
+      },
+    );
   }
 
   @Get('me')
@@ -108,6 +217,7 @@ export class LdapController {
 
   @Get('admin-console')
   @UseGuards(ClientCertificateGuard)
+  @UseFilters(BrowserConsoleAuthenticationFilter)
   async renderAdministratorConsole(
     @ClientIdentity() clientIdentity: string,
     @Res() response: Response,
@@ -131,6 +241,7 @@ export class LdapController {
 
   @Get('approver-console')
   @UseGuards(ClientCertificateGuard)
+  @UseFilters(BrowserConsoleAuthenticationFilter)
   async renderApproverConsole(
     @ClientIdentity() clientIdentity: string,
     @Res() response: Response,
@@ -145,6 +256,7 @@ export class LdapController {
 
   @Get('access-console')
   @UseGuards(ClientCertificateGuard)
+  @UseFilters(BrowserConsoleAuthenticationFilter)
   async renderAccessConsole(
     @ClientIdentity() clientIdentity: string,
     @Res() response: Response,
@@ -174,12 +286,15 @@ export class LdapController {
     identity: LdapUserIdentity,
     response: Response,
   ): void {
-    const location = identity.canManageSystem
+    response.redirect(303, this.identityConsolePath(identity));
+  }
+
+  private identityConsolePath(identity: LdapUserIdentity): string {
+    return identity.canManageSystem
       ? '/ldap/admin-console'
       : identity.canApproveAccess
         ? '/ldap/approver-console'
         : '/ldap/access-console';
-    response.redirect(303, location);
   }
 
   private async requireSystemAdministrator(

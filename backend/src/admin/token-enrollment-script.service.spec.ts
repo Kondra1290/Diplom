@@ -34,9 +34,14 @@ describe('TokenEnrollmentScriptService', () => {
     expect(script).toContain(
       'Remove-Variable -Name EnrollmentSecret -Scope Script -Force',
     );
-    expect(script).toContain('Move-ConflictingDemoCertificatesToArchive');
     expect(script).toContain(
-      'The hardware token is now the primary authentication method for its owner.',
+      'Это поддерживаемый сценарий; регистрация продолжается с тем же ключом',
+    );
+    expect(script).toContain(
+      'CSR успешно сформирован с использованием закрытого ключа Рутокен',
+    );
+    expect(script).toContain(
+      'До первого успешного входа он не считается активной привязкой',
     );
     expect(script).not.toContain('$EnrollmentSecret = $null');
     expect(script).not.toContain('\uFEFF');

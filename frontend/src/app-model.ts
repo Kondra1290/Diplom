@@ -39,6 +39,54 @@ export interface ErrorResponse {
   correlationId?: string;
   message?: string | string[];
   reason?: string;
+  code?: string;
+  scope?: "SYSTEM" | "RESOURCE";
+  component?: string;
+  resource?: string;
+  retryable?: boolean;
+}
+
+export type OperationalHealthStatus =
+  | "UNKNOWN"
+  | "HEALTHY"
+  | "DEGRADED"
+  | "UNREACHABLE"
+  | "TIMEOUT"
+  | "TLS_FAILED"
+  | "AUTH_FAILED"
+  | "CONFIGURATION_ERROR"
+  | "DISABLED";
+
+export interface ComponentHealthSummary {
+  code: string;
+  name: string;
+  status: "HEALTHY" | "UNAVAILABLE" | "DISABLED";
+  latencyMs: number | null;
+  checkedAt: string;
+  message: string;
+}
+
+export interface ResourceHealthSummary {
+  resourceCode: string;
+  resourceName: string;
+  connectorType: string;
+  targetUrl: string | null;
+  configuredActive: boolean;
+  status: OperationalHealthStatus;
+  failureCode: string | null;
+  message: string;
+  latencyMs: number | null;
+  checkedAt: string | null;
+  lastSuccessAt: string | null;
+  statusChangedAt: string | null;
+  consecutiveFailures: number;
+}
+
+export interface DiagnosticsSummary {
+  status: "HEALTHY" | "DEGRADED";
+  checkedAt: string;
+  components: ComponentHealthSummary[];
+  resources: ResourceHealthSummary[];
 }
 
 export interface ResourceSummary {
@@ -51,6 +99,9 @@ export interface ResourceSummary {
   approvalRequired: boolean;
   approvalTtlSeconds: number;
   availableNow?: boolean;
+  operationalStatus?: OperationalHealthStatus;
+  operationalMessage?: string;
+  operationalCheckedAt?: string | null;
 }
 
 export interface CurrentIdentity {
@@ -97,12 +148,13 @@ export interface DemoCertificateRevocationSummary {
 }
 
 export type ClientAuthenticationAdministrationMode =
-  "HARDWARE_TOKEN" | "SOFTWARE_DEMO" | "TEST_TOKEN_REBIND";
+  "HARDWARE_TOKEN" | "SOFTWARE_DEMO";
 
 export interface CredentialReferenceSummary {
   id: string;
   label: string;
   ownerUsername?: string | null;
+  accountType?: string;
 }
 
 export type AccessWeekday =
@@ -170,7 +222,9 @@ export interface ResourceTargetAnalysis {
     | "demo_cookie_proxy"
     | "grafana_basic_proxy"
     | "form_cookie_proxy"
-    | "postgres_broker";
+    | "postgres_broker"
+    | "ssh_broker"
+    | "mail_broker";
   connectorLabel: string;
   suggestedConnectorType: ResourceTargetAnalysis["connectorType"];
   suggestedConnectorLabel: string;

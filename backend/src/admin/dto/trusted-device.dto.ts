@@ -6,7 +6,9 @@ import {
   IsUUID,
   Length,
   Max,
+  MaxLength,
   Min,
+  IsOptional,
 } from 'class-validator';
 
 export class IssueTrustedDeviceCertificateDto {
@@ -41,4 +43,52 @@ export class ActivateTrustedDeviceDto {
   @IsBase64()
   @Length(16, 8192)
   signature!: string;
+}
+
+export class CreateTrustedDeviceEnrollmentDto {
+  @IsString()
+  @Length(3, 128)
+  name!: string;
+
+  @IsInt()
+  @Min(1)
+  @Max(825)
+  validityDays = 365;
+}
+
+export class CreateTrustedDeviceEnrollmentRequestDto {
+  @IsString()
+  @Length(3, 128)
+  name!: string;
+
+  @IsIn(['WINDOWS'])
+  platform!: 'WINDOWS';
+
+  @IsInt()
+  @Min(1)
+  @Max(825)
+  validityDays = 365;
+
+  @IsString()
+  @Length(10, 1000)
+  justification!: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(128)
+  inventoryNumber?: string;
+}
+
+export class TrustedDeviceEnrollmentDecisionDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  comment?: string;
+}
+
+export class TrustedDeviceDeletionDecisionDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  comment?: string;
 }

@@ -11,6 +11,7 @@ describe('ResourceController', () => {
   const resourceService = {
     listActive: jest.fn(),
     listUserAccessPolicies: jest.fn(),
+    listOperationalHealth: jest.fn(),
   };
   const ldapService = {
     findIdentity: jest.fn(),
@@ -22,6 +23,7 @@ describe('ResourceController', () => {
   beforeEach(async () => {
     jest.clearAllMocks();
     resourceService.listUserAccessPolicies.mockResolvedValue(new Map());
+    resourceService.listOperationalHealth.mockResolvedValue(new Map());
 
     const module: TestingModule = await Test.createTestingModule({
       controllers: [ResourceController],
@@ -74,9 +76,30 @@ describe('ResourceController', () => {
     opaService.isAllowed.mockImplementation(({ resource }) =>
       Promise.resolve(resource === 'test-app'),
     );
+    resourceService.listOperationalHealth.mockResolvedValue(
+      new Map([
+        [
+          'test-app',
+          {
+            status: 'HEALTHY',
+            message: 'Ресурс отвечает на техническую проверку',
+            checkedAt: '2026-10-24T10:00:00.000Z',
+          },
+        ],
+      ]),
+    );
 
     await expect(controller.list('petrov')).resolves.toEqual([
-      expect.objectContaining({ code: 'test-app', availableNow: true }),
+      expect.objectContaining({
+        code: 'test-app',
+        availableNow: true,
+        operationalStatus: 'HEALTHY',
+        operationalMessage: 'Ресурс отвечает на техническую проверку',
+        operationalCheckedAt: '2026-10-24T10:00:00.000Z',
+      }),
+    ]);
+    expect(resourceService.listOperationalHealth).toHaveBeenCalledWith([
+      'test-app',
     ]);
     expect(opaService.isAllowed).toHaveBeenCalledTimes(2);
     expect(opaService.isAllowed).toHaveBeenCalledWith(

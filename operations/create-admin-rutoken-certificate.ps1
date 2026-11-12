@@ -91,8 +91,22 @@ function Get-ProviderContainerNames {
   return @($containers | Select-Object -Unique)
 }
 
+function Get-PamUserSanIdentity($certificate) {
+  $san = $certificate.Extensions |
+    Where-Object { $_.Oid.Value -eq '2.5.29.17' } |
+    Select-Object -First 1
+  if (-not $san) { return $null }
+  $matches = [regex]::Matches(
+    $san.Format($false),
+    'urn:pam:user:([a-z0-9][a-z0-9._-]{0,63})',
+    [Text.RegularExpressions.RegexOptions]::IgnoreCase
+  )
+  if ($matches.Count -ne 1) { return $null }
+  return $matches[0].Groups[1].Value.ToLowerInvariant()
+}
+
 $existingAdminCertificates = @(Get-ChildItem -Path Cert:\CurrentUser\My | Where-Object {
-  $_.Subject -match "(^|,\s*)CN=$([regex]::Escape($Username))($|,)" -and
+  (Get-PamUserSanIdentity $_) -eq $Username.ToLowerInvariant() -and
   $_.NotAfter -gt (Get-Date)
 })
 $providerContainers = @(Get-ProviderContainerNames -Provider $ProviderName)
@@ -221,11 +235,12 @@ OID=1.3.6.1.5.5.7.3.2
 
 [System.IO.File]::WriteAllText(
   $extensionPath,
-  @'
+  @"
 basicConstraints=CA:FALSE
 keyUsage=digitalSignature,keyEncipherment
 extendedKeyUsage=clientAuth
-'@,
+subjectAltName=URI:urn:pam:user:$Username
+"@,
   [System.Text.UTF8Encoding]::new($false)
 )
 
@@ -323,7 +338,7 @@ if ($LASTEXITCODE -ne 0) {
   throw 'The certificate was issued, but the backend hardware allowlist was not updated.'
 }
 
-Write-Output "Rutoken mTLS certificate issued for CN=$Username."
+Write-Output "Rutoken mTLS certificate issued for URI SAN urn:pam:user:$Username."
 Write-Output "Thumbprint: $($installedCertificate.Thumbprint)"
 Write-Output "Serial number: $($installedCertificate.SerialNumber)"
 Write-Output "Provider: $actualProvider"

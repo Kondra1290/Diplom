@@ -4,12 +4,14 @@ import {
   Controller,
   ForbiddenException,
   Get,
+  GoneException,
   Ip,
+  Param,
+  ParseUUIDPipe,
   Post,
-  Res,
+  Query,
   UseGuards,
 } from '@nestjs/common';
-import type { Response } from 'express';
 
 import { ClientCertificateGuard } from '../auth/client-certificate.guard';
 import {
@@ -19,17 +21,29 @@ import {
 import { normalizeCertificateSerialNumber } from '../auth/certificate-serial';
 import { LdapService, LdapUserIdentity } from '../ldap/ldap.service';
 import { DemoCertificateAdministrationService } from './certificate-administration.service';
-import { IssueClientCertificateDto } from './dto/issue-client-certificate.dto';
+import type { ClientCertificateActionRequestStatus } from './client-certificate-action-request.entity';
+import { ClientCertificateActionRequestService } from './client-certificate-action-request.service';
 import { RestoreClientCertificateDto } from './dto/restore-client-certificate.dto';
 import { RevokeClientCertificateDto } from './dto/revoke-client-certificate.dto';
+import { TokenEnrollmentDecisionDto } from './dto/token-enrollment.dto';
 
 @Controller('admin/demo-client-certificates')
 @UseGuards(ClientCertificateGuard)
 export class CertificateAdministrationController {
   constructor(
     private readonly administrationService: DemoCertificateAdministrationService,
+    private readonly certificateActions: ClientCertificateActionRequestService,
     private readonly ldapService: LdapService,
   ) {}
+
+  @Get('action-requests')
+  async listActionRequests(
+    @ClientIdentity() clientIdentity: string,
+    @Query('status') status?: ClientCertificateActionRequestStatus,
+  ) {
+    await this.requireAdministrator(clientIdentity);
+    return this.certificateActions.list(status);
+  }
 
   @Get('revocations')
   async list(@ClientIdentity() clientIdentity: string) {
@@ -77,7 +91,7 @@ export class CertificateAdministrationController {
       );
     }
 
-    return this.administrationService.revoke(serialNumber, {
+    return this.certificateActions.request(serialNumber, 'REVOKE', {
       actor,
       ipAddress,
     });
@@ -101,10 +115,20 @@ export class CertificateAdministrationController {
       );
     }
 
-    return this.administrationService.suspend(serialNumber, {
+    return this.certificateActions.request(serialNumber, 'SUSPEND', {
       actor,
       ipAddress,
     });
+  }
+
+  @Post('action-requests/:id/cancel')
+  async cancelActionRequest(
+    @ClientIdentity() clientIdentity: string,
+    @Ip() ipAddress: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
+  ) {
+    const actor = await this.requireAdministrator(clientIdentity);
+    return this.certificateActions.cancel(id, { actor, ipAddress });
   }
 
   @Post('restore')
@@ -114,44 +138,18 @@ export class CertificateAdministrationController {
     @Body() body: RestoreClientCertificateDto,
   ) {
     const actor = await this.requireAdministrator(clientIdentity);
-
-    return this.administrationService.restore(body.serialNumber, {
+    return this.certificateActions.request(body.serialNumber, 'RESTORE', {
       actor,
       ipAddress,
     });
   }
 
   @Post('issue')
-  async issue(
-    @ClientIdentity() clientIdentity: string,
-    @Ip() ipAddress: string,
-    @Body() body: IssueClientCertificateDto,
-    @Res() response: Response,
-  ): Promise<void> {
-    const actor = await this.requireAdministrator(clientIdentity);
-    const username = body.username.trim().toLowerCase();
-
-    await this.ldapService.findIdentity(username);
-
-    try {
-      const issued = await this.administrationService.issue(
-        username,
-        body.pfxPassword,
-        body.validityDays,
-        { actor, ipAddress },
-      );
-
-      response.setHeader('Content-Type', 'application/x-pkcs12');
-      response.setHeader(
-        'Content-Disposition',
-        `attachment; filename="${issued.filename}"`,
-      );
-      response.setHeader('X-Certificate-Serial-Number', issued.serialNumber);
-      response.setHeader('Cache-Control', 'no-store');
-      response.send(issued.pfx);
-    } finally {
-      body.pfxPassword = '';
-    }
+  async issue(@ClientIdentity() clientIdentity: string): Promise<never> {
+    await this.requireAdministrator(clientIdentity);
+    throw new GoneException(
+      'Переносимый выпуск PFX отключён. Используйте одноразовый выпуск TPM-сертификата на выбранном доверенном рабочем месте.',
+    );
   }
 
   private async requireAdministrator(
@@ -161,10 +159,68 @@ export class CertificateAdministrationController {
 
     if (!identity.canManageSystem) {
       throw new ForbiddenException(
-        'Управление демонстрационными сертификатами доступно только администраторам системы',
+        'Управление программными сертификатами доступно только администраторам системы',
       );
     }
 
+    return identity;
+  }
+}
+
+@Controller('approver/demo-client-certificates')
+@UseGuards(ClientCertificateGuard)
+export class CertificateActionApproverController {
+  constructor(
+    private readonly certificateActions: ClientCertificateActionRequestService,
+    private readonly ldapService: LdapService,
+  ) {}
+
+  @Get('action-requests')
+  async list(
+    @ClientIdentity() clientIdentity: string,
+    @Query('status') status?: ClientCertificateActionRequestStatus,
+  ) {
+    await this.requireApprover(clientIdentity);
+    return this.certificateActions.list(status);
+  }
+
+  @Post('action-requests/:id/approve')
+  async approve(
+    @ClientIdentity() clientIdentity: string,
+    @Ip() ipAddress: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() input: TokenEnrollmentDecisionDto,
+  ) {
+    const actor = await this.requireApprover(clientIdentity);
+    return this.certificateActions.decide(id, 'APPROVED', input.comment, {
+      actor,
+      ipAddress,
+    });
+  }
+
+  @Post('action-requests/:id/reject')
+  async reject(
+    @ClientIdentity() clientIdentity: string,
+    @Ip() ipAddress: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() input: TokenEnrollmentDecisionDto,
+  ) {
+    const actor = await this.requireApprover(clientIdentity);
+    return this.certificateActions.decide(id, 'REJECTED', input.comment, {
+      actor,
+      ipAddress,
+    });
+  }
+
+  private async requireApprover(
+    clientIdentity: string,
+  ): Promise<LdapUserIdentity> {
+    const identity = await this.ldapService.findIdentity(clientIdentity);
+    if (!identity.canApproveAccess || identity.canManageSystem) {
+      throw new ForbiddenException(
+        'Решение по изменению сертификатов доступно отдельному согласующему',
+      );
+    }
     return identity;
   }
 }

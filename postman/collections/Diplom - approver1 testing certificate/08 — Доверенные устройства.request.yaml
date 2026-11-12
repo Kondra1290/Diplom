@@ -1,0 +1,10 @@
+$kind: http-request
+url: "{{baseUrl}}/approver/trusted-devices"
+method: GET
+headers:
+  Accept: application/json
+scripts:
+  - type: afterResponse
+    code: pm.test('Доверенные устройства доступны', () => { pm.response.to.have.status(200); pm.expect(pm.response.json()).to.be.an('array'); });
+    language: text/javascript
+order: 8000

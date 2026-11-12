@@ -49,6 +49,11 @@ export class ResourcePolicyChangeService {
         code: resourceCode,
       });
       if (!resource) throw new NotFoundException('Ресурс не найден');
+      if (resource.criticalResource && !approvalRequired) {
+        throw new ForbiddenException(
+          'Для критического ресурса обязательное согласование нельзя отключить',
+        );
+      }
       if (resource.approvalRequired === approvalRequired) {
         throw new ConflictException('Запрошенная политика уже действует');
       }
@@ -117,8 +122,21 @@ export class ResourcePolicyChangeService {
       }
 
       if (decision === 'APPROVED') {
-        const updated = await manager.getRepository(Resource).update(
-          { code: change.resourceCode },
+        const resourceRepository = manager.getRepository(Resource);
+        const resource = await resourceRepository.findOneBy({
+          code: change.resourceCode,
+        });
+        if (!resource) {
+          throw new NotFoundException('Ресурс не найден');
+        }
+        if (resource.criticalResource && !change.requestedApprovalRequired) {
+          throw new ConflictException(
+            'Для критического ресурса обязательное согласование нельзя отключить',
+          );
+        }
+
+        const updated = await resourceRepository.update(
+          { code: resource.code },
           {
             approvalRequired: change.requestedApprovalRequired,
             approvalPolicyLocked: true,

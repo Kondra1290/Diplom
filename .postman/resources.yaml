@@ -1,0 +1,20 @@
+workspace:
+  id: 642de6d9-4724-41a7-8111-56b3f9e9eba2
+
+localResources:
+  specs:
+    - ../postman/specs/postman_collection/postman_collection.json
+resourceNameMappings:
+  specs:
+    - ../postman/specs/postman_collection/postman_collection.json: postman_collection
+
+# Each entry here maps a local resource to one or more corresponding objects in Postman Cloud
+
+cloudResources:
+  collections:
+    ../postman/collections/Diplom - approver1 testing certificate: f66b2196-0c8d-4715-ab77-9bedd05bbbc7
+    ../postman/collections/Diplom - Approver1 POST tests: 45e46948-1096-4833-899b-52d787a78977
+    ../postman/collections/Diplom - petrov testing certificate: 0e977998-eef0-42dd-92bc-e2420a69f7f1
+    ../postman/collections/Diplom - admin1 testing certificate: c372c18d-43bb-4a9a-bfc3-b4995e94b5ca
+    ../postman/collections/Diplom - Admin1 POST tests: a618f14c-0f16-49ff-9d5c-b97a126c3888
+    ../postman/collections/Diplom - Petrov POST tests: 13793e88-807e-48a0-a214-fc4324cdb587

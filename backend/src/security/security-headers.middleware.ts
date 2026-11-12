@@ -2,11 +2,24 @@ import { NextFunction, Request, Response } from 'express';
 
 export function browserOriginProtectionMiddleware(
   allowedOrigins: ReadonlySet<string>,
+  originIndependentPostPaths: ReadonlySet<string> = new Set(),
 ) {
   return (request: Request, response: Response, next: NextFunction): void => {
+    if (
+      request.method === 'POST' &&
+      originIndependentPostPaths.has(request.path)
+    ) {
+      next();
+      return;
+    }
+
     const origin = request.get('origin');
 
-    if (origin && !allowedOrigins.has(origin)) {
+    if (
+      origin &&
+      !allowedOrigins.has(origin) &&
+      !isHttpsSameOrigin(request, origin)
+    ) {
       response.status(403).json({
         statusCode: 403,
         message: 'Browser origin is not allowed',
@@ -17,6 +30,15 @@ export function browserOriginProtectionMiddleware(
 
     next();
   };
+}
+
+function isHttpsSameOrigin(request: Request, origin: string): boolean {
+  try {
+    const parsed = new URL(origin);
+    return parsed.protocol === 'https:' && parsed.host === request.get('host');
+  } catch {
+    return false;
+  }
 }
 
 export function securityHeadersMiddleware(

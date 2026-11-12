@@ -1,0 +1,10 @@
+$kind: http-request
+url: "{{baseUrl}}/ldap/status"
+method: GET
+headers:
+  Accept: application/json
+scripts:
+  - type: afterResponse
+    code: pm.test('LDAP настроен', () => { pm.response.to.have.status(200); pm.expect(pm.response.json().configured).to.eql(true); });
+    language: text/javascript
+order: 5000

@@ -11,6 +11,10 @@ import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 
+import {
+  type OperationalHealthStatus,
+  ResourceHealthStatus,
+} from '../diagnostics/resource-health.entity';
 import { Resource } from './resource.entity';
 import { CredentialReference } from './credential-reference.entity';
 import { UserResourceAccessPolicy } from './user-resource-access-policy.entity';
@@ -28,7 +32,6 @@ export interface ResourceSummary {
   approvalRequired: boolean;
   criticalResource: boolean;
   approvalTtlSeconds: number;
-  dynamicAccounts: boolean;
   active: boolean;
   accessAllowedCidrs: string[];
   accessTimezone: string;
@@ -36,6 +39,15 @@ export interface ResourceSummary {
   accessEndHour: number;
   accessAllowedWeekdays: string[];
   availableNow?: boolean;
+  operationalStatus?: OperationalHealthStatus;
+  operationalMessage?: string;
+  operationalCheckedAt?: string | null;
+}
+
+export interface ResourceOperationalHealthSummary {
+  status: OperationalHealthStatus;
+  message: string;
+  checkedAt: string;
 }
 
 export interface UserAccessPolicyValues {
@@ -83,6 +95,8 @@ export class ResourceService implements OnModuleInit {
     private readonly credentialReferenceRepository: Repository<CredentialReference>,
     @InjectRepository(UserResourceAccessPolicy)
     private readonly userAccessPolicyRepository: Repository<UserResourceAccessPolicy>,
+    @InjectRepository(ResourceHealthStatus)
+    private readonly resourceHealthRepository: Repository<ResourceHealthStatus>,
     private readonly configService: ConfigService,
   ) {}
 
@@ -187,6 +201,37 @@ export class ResourceService implements OnModuleInit {
     return resources.map((resource) => this.toSummary(resource));
   }
 
+  async listOperationalHealth(
+    resourceCodes: string[],
+  ): Promise<Map<string, ResourceOperationalHealthSummary>> {
+    const normalizedCodes = [
+      ...new Set(resourceCodes.map((code) => code.trim())),
+    ].filter(Boolean);
+    if (normalizedCodes.length === 0) return new Map();
+
+    try {
+      const statuses = await this.resourceHealthRepository.find({
+        where: { resourceCode: In(normalizedCodes) },
+      });
+      return new Map(
+        statuses.map((status) => [
+          status.resourceCode,
+          {
+            status: status.status,
+            message:
+              status.safeMessage ??
+              'Результат технической проверки отсутствует',
+            checkedAt: status.checkedAt.toISOString(),
+          },
+        ]),
+      );
+    } catch {
+      // A diagnostics storage outage must not make the authorized resource
+      // catalog unavailable. Callers show UNKNOWN until storage recovers.
+      return new Map();
+    }
+  }
+
   private toSummary(resource: Resource): ResourceSummary {
     return {
       code: resource.code,
@@ -201,7 +246,6 @@ export class ResourceService implements OnModuleInit {
       approvalRequired: resource.approvalRequired,
       criticalResource: resource.criticalResource ?? false,
       approvalTtlSeconds: resource.approvalTtlSeconds,
-      dynamicAccounts: resource.dynamicAccounts,
       active: resource.active,
       accessAllowedCidrs: resource.accessAllowedCidrs,
       accessTimezone: resource.accessTimezone,
@@ -273,12 +317,22 @@ export class ResourceService implements OnModuleInit {
     resourceCode: string,
   ): Promise<CredentialReference | undefined> {
     const normalizedUsername = username.trim().toLowerCase();
+    const resource = await this.resourceRepository.findOneBy({
+      code: resourceCode,
+    });
     const policy = await this.userAccessPolicyRepository.findOneBy({
       username: normalizedUsername,
       resourceCode,
     });
 
-    if (!policy?.credentialReferenceId) return undefined;
+    if (!policy?.credentialReferenceId) {
+      if (resource?.connectorType === 'postgres_broker') {
+        throw new ForbiddenException(
+          'Пользователю не назначена персональная учётная запись PostgreSQL',
+        );
+      }
+      return undefined;
+    }
 
     const reference = await this.credentialReferenceRepository.findOneBy({
       id: policy.credentialReferenceId,
@@ -287,7 +341,7 @@ export class ResourceService implements OnModuleInit {
 
     if (
       reference &&
-      resourceCode === 'postgres-demo' &&
+      resource?.connectorType === 'postgres_broker' &&
       reference.ownerUsername?.trim().toLowerCase() !== normalizedUsername
     ) {
       throw new ForbiddenException(
@@ -381,7 +435,7 @@ export class ResourceService implements OnModuleInit {
       }
 
       if (
-        resource.code === 'postgres-demo' &&
+        resource.connectorType === 'postgres_broker' &&
         reference.ownerUsername?.trim().toLowerCase() !== normalizedUsername
       ) {
         throw new BadRequestException(
@@ -528,7 +582,7 @@ export class ResourceService implements OnModuleInit {
       return false;
     }
 
-    return !reference.vaultPath.endsWith('/jit-manager');
+    return true;
   }
 
   private normalizeUserAccessPolicy(

@@ -1,6 +1,6 @@
 import type { FormEventHandler } from "react";
 
-import { ScrollableTable } from "./TablePagination";
+import { ScrollableTable, TablePagination } from "./TablePagination";
 import type { AuditLogSummary } from "./app-model";
 
 interface AuditLogPanelProps {
@@ -27,6 +27,15 @@ interface AuditLogPanelProps {
 const AUDIT_EVENT_LABELS: Record<string, string> = {
   USER_LOGIN_SUCCEEDED: "Успешный вход",
   USER_LOGIN_FAILED: "Ошибка входа",
+  TRUSTED_DEVICE_GRANT_ISSUED: "Рабочее место подтвердило сертификат",
+  TRUSTED_DEVICE_AUTH_SUCCEEDED: "Доверенное рабочее место подтверждено",
+  TRUSTED_DEVICE_AUTH_FAILED: "Ошибка проверки рабочего места",
+  TRUSTED_DEVICE_ACCESS_DENIED: "Доступ с недоверенного места запрещён",
+  TRUSTED_DEVICE_ENROLLMENT_TICKET_ISSUED: "Билет регистрации рабочего места выдан",
+  TRUSTED_DEVICE_DELETION_REQUESTED: "Удаление рабочего места запрошено",
+  TRUSTED_DEVICE_DELETION_CANCELLED: "Заявка удаления рабочего места отменена",
+  TRUSTED_DEVICE_DELETION_APPROVED: "Удаление рабочего места согласовано",
+  TRUSTED_DEVICE_DELETION_REJECTED: "Удаление рабочего места отклонено",
   ACCESS_REQUEST_CREATED: "Запрос доступа создан",
   LDAP_IDENTITY_RESOLVED: "Пользователь найден",
   LDAP_IDENTITY_FAILED: "Ошибка поиска пользователя",
@@ -42,6 +51,10 @@ const AUDIT_EVENT_LABELS: Record<string, string> = {
   SESSION_CLOSED: "Сессия закрыта",
   SESSION_EXPIRED: "Сессия истекла",
   CLIENT_CERTIFICATE_REVOKED: "Сертификат отозван",
+  CLIENT_CERTIFICATE_ACTION_REQUESTED: "Изменение сертификата запрошено",
+  CLIENT_CERTIFICATE_ACTION_CANCELLED: "Заявка изменения сертификата отменена",
+  CLIENT_CERTIFICATE_ACTION_APPROVED: "Изменение сертификата одобрено",
+  CLIENT_CERTIFICATE_ACTION_REJECTED: "Изменение сертификата отклонено",
   CLIENT_CERTIFICATE_SUSPENDED: "Сертификат приостановлен",
   CLIENT_CERTIFICATE_RESTORED: "Сертификат восстановлен",
   CLIENT_CERTIFICATE_ISSUED: "Сертификат выпущен",
@@ -72,8 +85,6 @@ const AUDIT_EVENT_LABELS: Record<string, string> = {
   ACCESS_APPROVAL_REJECTED: "Доступ отклонён",
   ACCESS_APPROVAL_CONSUMED: "Согласование использовано",
   ACCESS_APPROVAL_EXPIRED: "Согласование истекло",
-  JIT_ACCOUNT_CREATED: "Временная учётная запись создана",
-  JIT_ACCOUNT_REVOKED: "Временная учётная запись удалена",
   MANAGED_ACCOUNT_LIFECYCLE_UPDATED: "Жизненный цикл учётной записи изменён",
   MANAGED_ACCOUNT_VERIFIED: "Учётная запись проверена",
   MANAGED_ACCOUNT_OUT_OF_SYNC: "Учётная запись рассинхронизирована",
@@ -85,26 +96,16 @@ const AUDIT_EVENT_LABELS: Record<string, string> = {
   TOKEN_ENROLLMENT_APPROVED: "Регистрация токена одобрена",
   TOKEN_ENROLLMENT_REJECTED: "Регистрация токена отклонена",
   TOKEN_ENROLLMENT_TICKET_ISSUED: "Билет регистрации токена выдан",
-  TOKEN_ENROLLMENT_STATION_REGISTERED: "Служба регистрации зарегистрирована",
-  TOKEN_ENROLLMENT_STATION_DISABLED: "Служба регистрации отключена",
-  TOKEN_ENROLLMENT_STATION_AUTHORIZED: "Служба регистрации допущена",
   TOKEN_ENROLLMENT_CSR_ACCEPTED: "Запрос сертификата токена принят",
   TOKEN_ENROLLMENT_PROOF_VERIFIED: "Владение ключом токена подтверждено",
   TOKEN_ENROLLMENT_FAILED: "Ошибка регистрации токена",
   TOKEN_ENROLLMENT_CANCELLED: "Регистрация токена отменена",
-  ENROLLMENT_STATION_REQUESTED: "Регистрация службы запрошена",
-  ENROLLMENT_STATION_APPROVED: "Регистрация службы одобрена",
-  ENROLLMENT_STATION_REJECTED: "Регистрация службы отклонена",
-  ENROLLMENT_STATION_BOOTSTRAP_ISSUED: "Разрешение службы выдано",
-  ENROLLMENT_STATION_CSR_ACCEPTED: "Запрос сертификата службы принят",
-  ENROLLMENT_STATION_ACTIVATED: "Служба регистрации активирована",
-  ENROLLMENT_STATION_ONBOARDING_CANCELLED: "Регистрация службы отменена",
-  ENROLLMENT_STATION_ONBOARDING_FAILED: "Ошибка регистрации службы",
+  SOFTWARE_CERTIFICATE_ENROLLMENT_CANCELLED:
+    "Заявка на программный сертификат отменена",
   HARDWARE_TOKEN_FIRST_USE_ACTIVATED: "Токен активирован при первом входе",
   HARDWARE_TOKEN_CERTIFICATE_SETUP_COMPLETED: "Сертификат токена установлен",
   HARDWARE_TOKEN_SUSPENDED: "Токен приостановлен",
   HARDWARE_TOKEN_RESTORED: "Токен восстановлен",
-  HARDWARE_TOKEN_UNBOUND: "Токен отвязан",
   HARDWARE_TOKEN_ACTION_REQUESTED: "Изменение токена запрошено",
   HARDWARE_TOKEN_ACTION_APPROVED: "Изменение токена одобрено",
   HARDWARE_TOKEN_ACTION_REJECTED: "Изменение токена отклонено",
@@ -133,11 +134,13 @@ export function AuditLogPanel({
   applyFilters: applyAuditFilters,
   refreshAudit,
 }: AuditLogPanelProps) {
+  const currentPage = Math.floor(auditOffset / AUDIT_PAGE_SIZE);
+  const pageCount = currentPage + (hasNextAuditPage ? 2 : 1);
+
   return (
     <section className="audit-panel" id="audit-log">
       <div className="audit-heading">
         <div>
-          {/* <p className="eyebrow">Только для администратора</p> */}
           <h2>Последние события аудита</h2>
         </div>
         <div className="audit-actions">
@@ -253,41 +256,12 @@ export function AuditLogPanel({
           </tbody>
         </table>
       </ScrollableTable>
-      {(auditOffset > 0 || hasNextAuditPage) && (
-        <nav
-          className="large-table-pagination"
-          aria-label="Страницы журнала аудита"
-        >
-          <button
-            className="secondary"
-            type="button"
-            disabled={auditOffset === 0}
-            onClick={() =>
-              void refreshAudit(Math.max(0, auditOffset - AUDIT_PAGE_SIZE))
-            }
-          >
-            Назад
-          </button>
-          <div className="large-table-page-tabs">
-            <button
-              className="large-table-page-tab active"
-              type="button"
-              aria-current="page"
-              aria-label={`Страница ${Math.floor(auditOffset / AUDIT_PAGE_SIZE) + 1}`}
-            >
-              {Math.floor(auditOffset / AUDIT_PAGE_SIZE) + 1}
-            </button>
-          </div>
-          <button
-            className="secondary"
-            type="button"
-            disabled={!hasNextAuditPage}
-            onClick={() => void refreshAudit(auditOffset + AUDIT_PAGE_SIZE)}
-          >
-            Далее
-          </button>
-        </nav>
-      )}
+      <TablePagination
+        ariaLabel="Страницы журнала аудита"
+        currentPage={currentPage}
+        pageCount={pageCount}
+        onPageChange={(page) => void refreshAudit(page * AUDIT_PAGE_SIZE)}
+      />
     </section>
   );
 }

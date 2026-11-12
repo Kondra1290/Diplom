@@ -1,6 +1,6 @@
 ﻿[CmdletBinding()]
 param(
-  [string]$ApiUrl = 'https://localhost:3443',
+  [string]$ApiUrl = 'https://localhost:3543',
   [ValidatePattern('^[0-9a-fA-F-]{36}$')]
   [string]$RequestId,
   [string]$ProviderName = 'Aktiv ruToken CSP v1.0',
@@ -116,194 +116,6 @@ function Get-RutokenContainerNames {
   )
 }
 
-function Get-PamCertificateIdentity {
-  param(
-    [Parameter(Mandatory=$true)]
-    [Security.Cryptography.X509Certificates.X509Certificate2]$Certificate
-  )
-
-  $subjectAlternativeName = $Certificate.Extensions |
-    Where-Object { $_.Oid.Value -eq '2.5.29.17' } |
-    Select-Object -First 1
-  if ($null -ne $subjectAlternativeName) {
-    $formatted = $subjectAlternativeName.Format($false)
-    $match = [regex]::Match($formatted, 'urn:pam:user:(?<username>[A-Za-z0-9._-]+)')
-    if ($match.Success) {
-      return $match.Groups['username'].Value.ToLowerInvariant()
-    }
-  }
-
-  return $Certificate.GetNameInfo(
-    [Security.Cryptography.X509Certificates.X509NameType]::SimpleName,
-    $false
-  ).Trim().ToLowerInvariant()
-}
-
-function Get-ProjectSoftwareCertificates {
-  param(
-    [Parameter(Mandatory=$true)][string]$StoreName,
-    [Parameter(Mandatory=$true)][string]$Username
-  )
-
-  $store = [Security.Cryptography.X509Certificates.X509Store]::new($StoreName, 'CurrentUser')
-  try {
-    $store.Open(
-      [Security.Cryptography.X509Certificates.OpenFlags]::ReadOnly -bor
-      [Security.Cryptography.X509Certificates.OpenFlags]::IncludeArchived
-    )
-    return @(
-      $store.Certificates |
-        Where-Object {
-          $_.Issuer -eq 'CN=Password Manager Development CA' -and
-          $_.HasPrivateKey -and
-          $_.NotAfter -gt (Get-Date) -and
-          (Get-PamCertificateIdentity -Certificate $_) -eq $Username.Trim().ToLowerInvariant()
-        }
-    )
-  } finally {
-    $store.Close()
-  }
-}
-
-function Move-CertificateToArchiveBySerial {
-  param(
-    [Parameter(Mandatory=$true)][string]$CertificateSerial
-  )
-
-  $normalizedSerial = ($CertificateSerial -replace '[^0-9A-Fa-f]', '').ToUpperInvariant()
-  $candidates = @(
-    Get-ChildItem Cert:\CurrentUser\My |
-      Where-Object {
-        ($_.SerialNumber -replace '[^0-9A-Fa-f]', '').ToUpperInvariant() -eq
-          $normalizedSerial
-      }
-  )
-  if ($candidates.Count -eq 0) { return }
-
-  $personalStore = [Security.Cryptography.X509Certificates.X509Store]::new('My', 'CurrentUser')
-  $archiveStore = [Security.Cryptography.X509Certificates.X509Store]::new('Disallowed', 'CurrentUser')
-  try {
-    $personalStore.Open([Security.Cryptography.X509Certificates.OpenFlags]::ReadWrite)
-    $archiveStore.Open([Security.Cryptography.X509Certificates.OpenFlags]::ReadWrite)
-    foreach ($candidate in $candidates) {
-      $archiveStore.Add($candidate)
-      $personalStore.Remove($candidate)
-      Write-Output "Archived certificate: $($candidate.SerialNumber)"
-    }
-  } finally {
-    $archiveStore.Close()
-    $personalStore.Close()
-  }
-}
-
-function Restore-SourceSoftwareCertificate {
-  param(
-    [Parameter(Mandatory=$true)][string]$Username,
-    [Parameter(Mandatory=$true)][string]$HardwareCertificateSerial
-  )
-
-  $normalizedHardwareSerial = ($HardwareCertificateSerial -replace '[^0-9A-Fa-f]', '').ToUpperInvariant()
-  $personalCandidates = @(
-    Get-ProjectSoftwareCertificates -StoreName 'My' -Username $Username |
-      Where-Object {
-        ($_.SerialNumber -replace '[^0-9A-Fa-f]', '').ToUpperInvariant() -ne
-          $normalizedHardwareSerial
-      }
-  )
-  if ($personalCandidates.Count -gt 0) {
-    $selected = $personalCandidates |
-      Sort-Object -Property @(
-        @{ Expression = { $_.FriendlyName -match 'software' }; Descending = $true },
-        @{ Expression = { $_.NotAfter }; Descending = $true }
-      ) |
-      Select-Object -First 1
-    Write-Output "Demonstration certificate is ready for previous token owner ${Username}: $($selected.SerialNumber)"
-    return
-  }
-
-  $archivedCandidates = @(
-    Get-ProjectSoftwareCertificates -StoreName 'Disallowed' -Username $Username |
-      Where-Object {
-        ($_.SerialNumber -replace '[^0-9A-Fa-f]', '').ToUpperInvariant() -ne
-          $normalizedHardwareSerial
-      }
-  )
-  $certificate = $archivedCandidates |
-    Sort-Object -Property @(
-      @{ Expression = { $_.FriendlyName -match 'software' }; Descending = $true },
-      @{ Expression = { $_.NotAfter }; Descending = $true }
-    ) |
-    Select-Object -First 1
-  if ($null -eq $certificate) {
-    throw "No valid project demonstration certificate is available for previous token owner '$Username'."
-  }
-
-  $personalStore = [Security.Cryptography.X509Certificates.X509Store]::new('My', 'CurrentUser')
-  $archiveStore = [Security.Cryptography.X509Certificates.X509Store]::new('Disallowed', 'CurrentUser')
-  try {
-    $personalStore.Open([Security.Cryptography.X509Certificates.OpenFlags]::ReadWrite)
-    $archiveStore.Open([Security.Cryptography.X509Certificates.OpenFlags]::ReadWrite)
-    $personalStore.Add($certificate)
-    $archiveStore.Remove($certificate)
-  } finally {
-    $archiveStore.Close()
-    $personalStore.Close()
-  }
-  Write-Output "Restored demonstration certificate for previous token owner ${Username}: $($certificate.SerialNumber)"
-}
-
-function Assert-SourceSoftwareCertificateAvailable {
-  param(
-    [Parameter(Mandatory=$true)][string]$Username,
-    [Parameter(Mandatory=$true)][string]$HardwareCertificateSerial
-  )
-
-  $normalizedHardwareSerial = ($HardwareCertificateSerial -replace '[^0-9A-Fa-f]', '').ToUpperInvariant()
-  $available = @(
-    @(
-      Get-ProjectSoftwareCertificates -StoreName 'My' -Username $Username
-      Get-ProjectSoftwareCertificates -StoreName 'Disallowed' -Username $Username
-    ) | Where-Object {
-      ($_.SerialNumber -replace '[^0-9A-Fa-f]', '').ToUpperInvariant() -ne
-        $normalizedHardwareSerial
-    }
-  )
-  if ($available.Count -eq 0) {
-    $certificatePreparationScript = Join-Path $PSScriptRoot 'ensure-test-admin-software-certificate.ps1'
-    if (-not (Test-Path -LiteralPath $certificatePreparationScript -PathType Leaf)) {
-      throw "Test rebinding cannot prepare a fallback demonstration certificate for the current token owner '$Username': $certificatePreparationScript was not found."
-    }
-
-    Write-Output "Preparing a fallback demonstration certificate for previous token owner ${Username}."
-    $preparationOutput = @(
-      & $certificatePreparationScript -AdminUsername $Username
-    )
-    $preparedSerial = [string]($preparationOutput | Select-Object -Last 1)
-    $normalizedPreparedSerial = ($preparedSerial -replace '[^0-9A-Fa-f]', '').ToUpperInvariant()
-    if ([string]::IsNullOrWhiteSpace($normalizedPreparedSerial)) {
-      throw "Test rebinding could not prepare a fallback demonstration certificate for the current token owner '$Username'."
-    }
-
-    # Keep the fallback out of the active personal store while the hardware
-    # binding is still valid. It is restored only after a successful transfer.
-    Move-CertificateToArchiveBySerial -CertificateSerial $normalizedPreparedSerial
-
-    $available = @(
-      @(
-        Get-ProjectSoftwareCertificates -StoreName 'My' -Username $Username
-        Get-ProjectSoftwareCertificates -StoreName 'Disallowed' -Username $Username
-      ) | Where-Object {
-        ($_.SerialNumber -replace '[^0-9A-Fa-f]', '').ToUpperInvariant() -ne
-          $normalizedHardwareSerial
-      }
-    )
-  }
-
-  if ($available.Count -eq 0) {
-    throw "Test rebinding cannot start because no valid project demonstration certificate is available for the current token owner '$Username'."
-  }
-}
-
 try {
   if ([string]::IsNullOrWhiteSpace($EnrollmentSecret)) {
     $secureTicket = Read-Host 'Одноразовый билет службы регистрации аппаратных токенов' -AsSecureString
@@ -336,15 +148,6 @@ try {
   }
   Write-Output "Enrollment job: $($job.id)"
   Write-Output "Target user: $($job.username)"
-  if (
-    -not [string]::IsNullOrWhiteSpace([string]$job.testRebindSourceCertificateSerial) -and
-    ([string]$job.testRebindSourceOwner) -ne ([string]$job.username)
-  ) {
-    Assert-SourceSoftwareCertificateAvailable `
-      -Username ([string]$job.testRebindSourceOwner) `
-      -HardwareCertificateSerial ([string]$job.testRebindSourceCertificateSerial)
-    Write-Output "Demonstration certificate for previous token owner $($job.testRebindSourceOwner) is available."
-  }
   Write-Output 'Rutoken will request its PIN while creating a new non-exportable key container.'
   $rutokenControlCenter = @(Get-Process -Name 'rtcontrolcenter' -ErrorAction SilentlyContinue)
   $visibleRutokenControlCenter = @(
@@ -456,7 +259,7 @@ OID=1.3.6.1.5.5.7.3.2
       $csrPem = "-----BEGIN CERTIFICATE REQUEST-----`r`n$csrBody`r`n-----END CERTIFICATE REQUEST-----`r`n"
     }
   } else {
-    Write-Output 'Рутокен CSP создал ключ, но не создал запрос; служба регистрации аппаратных токенов завершает формирование запроса с существующим ключом.'
+    Write-Output 'ИНФОРМАЦИЯ: Рутокен CSP создал неэкспортируемый ключ без готового CSR. Это поддерживаемый сценарий; регистрация продолжается с тем же ключом.'
     $certificateRequest = [Security.Cryptography.X509Certificates.CertificateRequest]::new(
       "CN=$($job.username)",
       $hardwareKey,
@@ -484,6 +287,7 @@ OID=1.3.6.1.5.5.7.3.2
       [Base64FormattingOptions]::InsertLineBreaks
     )
     $csrPem = "-----BEGIN CERTIFICATE REQUEST-----`r`n$csrBody`r`n-----END CERTIFICATE REQUEST-----`r`n"
+    Write-Output 'CSR успешно сформирован с использованием закрытого ключа Рутокен.'
   }
 
   $issued = Invoke-EnrollmentAgentApi -Method POST -Path "/enrollment-agent/jobs/$($job.id)/csr" -Body @{
@@ -564,22 +368,15 @@ OID=1.3.6.1.5.5.7.3.2
   }
   $registrationCompleted = $true
 
-  Write-Output "Token registration completed with state: $($completed.status)"
-  Write-Output "Installed certificate: $($installed.FriendlyName)"
-  Write-Output "Certificate serial: $($installed.SerialNumber)"
-  if (-not [string]::IsNullOrWhiteSpace([string]$job.testRebindSourceCertificateSerial)) {
-    Move-ConflictingDemoCertificatesToArchive -Username ([string]$job.username) -KeepThumbprint $installedThumbprint
-    Move-CertificateToArchiveBySerial -CertificateSerial ([string]$job.testRebindSourceCertificateSerial)
-    if (([string]$job.testRebindSourceOwner) -ne ([string]$job.username)) {
-      Restore-SourceSoftwareCertificate `
-        -Username ([string]$job.testRebindSourceOwner) `
-        -HardwareCertificateSerial ([string]$job.testRebindSourceCertificateSerial)
-    }
+  Write-Output "Регистрация сертификата завершена. Состояние: $($completed.status)"
+  Write-Output "Установленный сертификат: $($installed.FriendlyName)"
+  Write-Output "Серийный номер сертификата: $($installed.SerialNumber)"
+  Write-Output 'Токен зарезервирован и ожидает первого входа владельца. До первого успешного входа он не считается активной привязкой.'
+  if ($job.activationExpiresAt) {
+    Write-Output "Выполнить первый вход необходимо до: $($job.activationExpiresAt)"
   }
-  Write-Output 'The token is FIRST_USE_PENDING until its owner completes the first mTLS login.'
-  Write-Output 'The hardware token is now the primary authentication method for its owner.'
-  Write-Output 'If the browser was already open, fully restart it and select the newly installed hardware certificate instead of the archived software certificate.'
-  Write-Output 'No PIN or private key was sent to the backend or written to the project.'
+  Write-Output 'Полностью перезапустите браузер и сразу войдите с новым сертификатом аппаратного токена.'
+  Write-Output 'PIN-код и закрытый ключ не передавались серверу и не записывались в проект.'
 } catch {
   $registrationError = $_
   if (-not $registrationCompleted -and $script:enrollmentSecret -match '^[A-Za-z0-9_-]{43}$') {

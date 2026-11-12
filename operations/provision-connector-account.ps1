@@ -5,10 +5,10 @@ param(
   [string]$Label,
 
   [Parameter(Mandatory)]
-  [ValidatePattern('^https://[^\s]+$')]
+  [ValidatePattern('^(https|ssh)://[^\s]+$')]
   [string]$TargetUrl,
 
-  [ValidateSet('http_basic', 'demo_cookie_proxy', 'grafana_basic_proxy', 'form_cookie_proxy')]
+  [ValidateSet('http_basic', 'demo_cookie_proxy', 'grafana_basic_proxy', 'form_cookie_proxy', 'ssh_broker', 'mail_broker')]
   [string]$ConnectorType = 'form_cookie_proxy',
 
   [string]$Username
@@ -39,7 +39,8 @@ if (-not $Username) {
   throw 'Логин служебной учётной записи не может быть пустым.'
 }
 
-$securePassword = Read-Host 'Пароль служебной учётной записи целевого сервиса' -AsSecureString
+$secretPrompt = if ($ConnectorType -eq 'mail_broker') { 'Обновляемый OAuth refresh token Microsoft' } else { 'Пароль служебной учётной записи целевого сервиса' }
+$securePassword = Read-Host $secretPrompt -AsSecureString
 $password = ConvertFrom-ProtectedString $securePassword
 if (-not $password) {
   throw 'Пароль служебной учётной записи не может быть пустым.'

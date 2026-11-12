@@ -1,0 +1,14 @@
+$kind: http-request
+name: "[CLEANUP] Отменить заявку доверенного устройства"
+url: "{{baseUrl}}/admin/trusted-devices/enrollment-requests/{{trustedDeviceEnrollmentId}}/cancel"
+method: POST
+headers:
+  Accept: application/json
+scripts:
+  - type: beforeRequest
+    code: if (!pm.environment.get('trustedDeviceEnrollmentId')) pm.execution.skipRequest();
+    language: text/javascript
+  - type: afterResponse
+    code: pm.test('Заявка устройства отменена', () => pm.expect(pm.response.code).to.be.oneOf([200, 201])); pm.environment.unset('trustedDeviceEnrollmentId');
+    language: text/javascript
+order: 6000

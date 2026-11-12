@@ -60,7 +60,6 @@ export function ResourceCatalogPanel({
     <section className="admin-panel" id="resource-catalog">
       <div className="audit-heading">
         <div>
-          {/* <p className="eyebrow">Только для администратора</p> */}
           <h2>Каталог ресурсов</h2>
         </div>
         <div className="catalog-heading-actions">
@@ -163,7 +162,9 @@ export function ResourceCatalogPanel({
                       <button
                         className="secondary table-action"
                         type="button"
-                        disabled={isResourceActionLoading}
+                        disabled={
+                          isResourceActionLoading || item.criticalResource
+                        }
                         onClick={() =>
                           void (item.approvalPolicyLocked
                             ? requestApprovalPolicyChange(item)
@@ -173,7 +174,7 @@ export function ResourceCatalogPanel({
                         }
                       >
                         {item.approvalRequired
-                          ? `Согласование: включено${item.approvalPolicyLocked ? " (защищено)" : ""}`
+                          ? `Согласование: включено${item.criticalResource ? " (обязательно)" : item.approvalPolicyLocked ? " (защищено)" : ""}`
                           : `Согласование: выключено${item.approvalPolicyLocked ? " (защищено)" : ""}`}
                       </button>
                     </div>

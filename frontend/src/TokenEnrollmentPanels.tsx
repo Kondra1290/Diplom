@@ -1,8 +1,8 @@
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import type { FormEvent } from "react";
 import { ScrollableTable, TablePagination } from "./TablePagination";
 import { usePaginatedRows } from "./useTablePagination";
-import { requestJson } from "./api";
+import { csrfFetch, requestJson } from "./api";
 import { useVisibilityPolling } from "./useVisibilityPolling";
 
 type EnrollmentStatus =
@@ -26,10 +26,10 @@ interface EnrollmentRequest {
   requestedBy: string;
   requestedAt: string;
   enrollmentTicketExpiresAt: string | null;
+  activationExpiresAt: string | null;
+  deviceSerial: string | null;
+  tokenId: string | null;
   failureMessage: string | null;
-  testRebindSourceTokenId: string | null;
-  testRebindSourceOwner: string | null;
-  testRebindSourceCertificateSerial: string | null;
 }
 
 interface HardwareToken {
@@ -53,7 +53,7 @@ interface HardwareTokenActionRequest {
   id: string;
   tokenId: string;
   token: HardwareToken;
-  action: "SUSPEND" | "REVOKE";
+  action: "SUSPEND" | "RESTORE" | "REVOKE";
   status: "PENDING" | "APPROVED" | "REJECTED" | "CANCELLED";
   requestedBy: string;
   requestedAt: string;
@@ -67,13 +67,53 @@ interface TrustedDevice {
   name: string;
   platform: "WINDOWS" | "LINUX" | "MACOS" | "OTHER";
   assuranceLevel: "SOFTWARE" | "TPM_DECLARED" | "TPM_ATTESTED";
-  status: "PENDING_PROOF" | "ACTIVE" | "SUSPENDED" | "REVOKED";
+  status: "PENDING_PROOF" | "ACTIVE" | "SUSPENDED" | "REVOKED" | "DELETED";
   certificateSerial: string;
   certificateNotAfter: string;
   registeredBy: string;
   registeredAt: string;
   activatedAt: string | null;
   lastSeenAt: string | null;
+}
+
+interface TrustedDeviceDeletionRequest {
+  id: string;
+  deviceId: string;
+  device: TrustedDevice;
+  status: "PENDING" | "APPROVED" | "REJECTED" | "CANCELLED";
+  requestedBy: string;
+  requestedAt: string;
+  decidedBy: string | null;
+  decidedAt: string | null;
+  decisionComment: string | null;
+}
+
+interface TrustedDeviceEnrollmentRequest {
+  id: string;
+  deviceName: string;
+  platform: "WINDOWS" | "LINUX" | "MACOS" | "OTHER";
+  validityDays: number;
+  justification: string;
+  inventoryNumber: string | null;
+  status:
+    | "PENDING"
+    | "APPROVED"
+    | "REJECTED"
+    | "CANCELLED"
+    | "PACKAGE_ISSUED"
+    | "COMPLETED"
+    | "EXPIRED"
+    | "FAILED";
+  requestedBy: string;
+  requestedAt: string;
+  decidedBy: string | null;
+  decidedAt: string | null;
+  decisionComment: string | null;
+  enrollmentId: string | null;
+  packageIssuedAt: string | null;
+  packageSha256: string | null;
+  completedAt: string | null;
+  failureMessage: string | null;
 }
 
 export interface EnrollmentUserOption {
@@ -85,6 +125,8 @@ interface Props {
   mode: "admin" | "approver";
   users?: EnrollmentUserOption[];
   embedded?: boolean;
+  currentUsername?: string;
+  view?: "hardware" | "trusted-devices";
 }
 
 const STATUS_LABELS: Record<EnrollmentStatus, string> = {
@@ -113,6 +155,7 @@ const TOKEN_ACTION_LABELS: Record<
   string
 > = {
   SUSPEND: "Приостановление",
+  RESTORE: "Восстановление",
   REVOKE: "Окончательный отзыв",
 };
 const TOKEN_ACTION_STATUS_LABELS: Record<
@@ -129,6 +172,29 @@ const TRUSTED_DEVICE_STATUS_LABELS: Record<TrustedDevice["status"], string> = {
   ACTIVE: "Активно",
   SUSPENDED: "Приостановлено",
   REVOKED: "Отозвано",
+  DELETED: "Удалено",
+};
+const TRUSTED_DEVICE_DELETION_STATUS_LABELS: Record<
+  TrustedDeviceDeletionRequest["status"],
+  string
+> = {
+  PENDING: "Ожидает согласования",
+  APPROVED: "Согласована и выполнена",
+  REJECTED: "Отклонена",
+  CANCELLED: "Отменена",
+};
+const TRUSTED_DEVICE_ENROLLMENT_STATUS_LABELS: Record<
+  TrustedDeviceEnrollmentRequest["status"],
+  string
+> = {
+  PENDING: "Ожидает согласования",
+  APPROVED: "Согласована — пакет готов к выдаче",
+  REJECTED: "Отклонена",
+  CANCELLED: "Отменена",
+  PACKAGE_ISSUED: "Пакет выдан — ожидается установка",
+  COMPLETED: "Регистрация завершена",
+  EXPIRED: "Пакет истёк",
+  FAILED: "Ошибка регистрации",
 };
 const TRUSTED_DEVICE_ASSURANCE_LABELS: Record<
   TrustedDevice["assuranceLevel"],
@@ -153,6 +219,8 @@ export function TokenEnrollmentPanels({
   mode,
   users = [],
   embedded = false,
+  currentUsername,
+  view = "hardware",
 }: Props) {
   const [requests, setRequests] = useState<EnrollmentRequest[]>([]);
   const [tokens, setTokens] = useState<HardwareToken[]>([]);
@@ -160,6 +228,16 @@ export function TokenEnrollmentPanels({
     HardwareTokenActionRequest[]
   >([]);
   const [trustedDevices, setTrustedDevices] = useState<TrustedDevice[]>([]);
+  const [deviceDeletionRequests, setDeviceDeletionRequests] = useState<
+    TrustedDeviceDeletionRequest[]
+  >([]);
+  const [deviceEnrollmentRequests, setDeviceEnrollmentRequests] = useState<
+    TrustedDeviceEnrollmentRequest[]
+  >([]);
+  const [deviceName, setDeviceName] = useState("");
+  const [deviceValidityDays, setDeviceValidityDays] = useState(365);
+  const [deviceJustification, setDeviceJustification] = useState("");
+  const [deviceInventoryNumber, setDeviceInventoryNumber] = useState("");
   const [username, setUsername] = useState("");
   const [operation, setOperation] =
     useState<EnrollmentRequest["operation"]>("NEW");
@@ -167,10 +245,39 @@ export function TokenEnrollmentPanels({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string>();
   const [message, setMessage] = useState<string>();
+  const openEnrollmentUsernames = useMemo(
+    () =>
+      new Set(
+        requests
+          .filter((item) =>
+            [
+              "PENDING_APPROVAL",
+              "APPROVED",
+              "READY_FOR_ENROLLMENT",
+              "CSR_RECEIVED",
+              "CERTIFICATE_ISSUED",
+              "FIRST_USE_PENDING",
+            ].includes(item.status),
+          )
+          .map((item) => item.username.toLowerCase()),
+      ),
+    [requests],
+  );
+  const pendingFirstUseRequests = useMemo(
+    () => requests.filter((item) => item.status === "FIRST_USE_PENDING"),
+    [requests],
+  );
+  const historicalAndActiveTokens = useMemo(
+    () => tokens.filter((item) => item.status !== "FIRST_USE_PENDING"),
+    [tokens],
+  );
   const requestPages = usePaginatedRows(requests);
-  const tokenPages = usePaginatedRows(tokens);
+  const pendingFirstUsePages = usePaginatedRows(pendingFirstUseRequests);
+  const tokenPages = usePaginatedRows(historicalAndActiveTokens);
   const tokenActionPages = usePaginatedRows(tokenActions);
   const trustedDevicePages = usePaginatedRows(trustedDevices);
+  const deviceDeletionPages = usePaginatedRows(deviceDeletionRequests);
+  const deviceEnrollmentPages = usePaginatedRows(deviceEnrollmentRequests);
   const endpoint =
     mode === "admin"
       ? "/admin/token-enrollments"
@@ -192,32 +299,69 @@ export function TokenEnrollmentPanels({
     async (quiet = false) => {
       if (!quiet) setLoading(true);
       try {
-        if (mode === "admin") {
-          const [requestRows, tokenRows, tokenActionRows, deviceRows] = await Promise.all([
-            request<EnrollmentRequest[]>(endpoint),
-            request<HardwareToken[]>("/admin/token-enrollments/tokens"),
-            request<HardwareTokenActionRequest[]>(
-              "/admin/token-enrollments/token-actions",
+        const failures: string[] = [];
+        const load = async <T,>(
+          label: string,
+          path: string,
+          apply: (rows: T) => void,
+        ) => {
+          try {
+            apply(await request<T>(path));
+          } catch (caught) {
+            failures.push(
+              `${label}: ${caught instanceof Error ? caught.message : "ошибка загрузки"}`,
+            );
+          }
+        };
+
+        const loads: Promise<void>[] = [];
+
+        if (view !== "trusted-devices") {
+          loads.push(
+            load<EnrollmentRequest[]>(
+              "Заявки на токены",
+              endpoint,
+              setRequests,
             ),
-            request<TrustedDevice[]>("/admin/trusted-devices"),
-          ]);
-          setRequests(requestRows);
-          setTokens(tokenRows);
-          setTokenActions(tokenActionRows);
-          setTrustedDevices(deviceRows);
-        } else {
-          const [requestRows, tokenActionRows, deviceRows] = await Promise.all([
-            request<EnrollmentRequest[]>(endpoint),
-            request<HardwareTokenActionRequest[]>(
-              "/approver/token-enrollments/token-actions",
+            load<HardwareTokenActionRequest[]>(
+              "Заявки на операции с токенами",
+              `/${mode}/token-enrollments/token-actions`,
+              setTokenActions,
             ),
-            request<TrustedDevice[]>("/approver/trusted-devices"),
-          ]);
-          setRequests(requestRows);
-          setTokenActions(tokenActionRows);
-          setTrustedDevices(deviceRows);
+          );
+          if (mode === "admin") {
+            loads.push(
+              load<HardwareToken[]>(
+                "Аппаратные токены",
+                "/admin/token-enrollments/tokens",
+                setTokens,
+              ),
+            );
+          }
         }
-        setError(undefined);
+
+        if (view !== "hardware") {
+          loads.push(
+            load<TrustedDeviceEnrollmentRequest[]>(
+              "Заявки на добавление рабочих мест",
+              `/${mode}/trusted-devices/enrollment-requests`,
+              setDeviceEnrollmentRequests,
+            ),
+            load<TrustedDevice[]>(
+              "Доверенные устройства",
+              `/${mode}/trusted-devices`,
+              setTrustedDevices,
+            ),
+            load<TrustedDeviceDeletionRequest[]>(
+              "Заявки на удаление рабочих мест",
+              `/${mode}/trusted-devices/deletion-requests`,
+              setDeviceDeletionRequests,
+            ),
+          );
+        }
+
+        await Promise.all(loads);
+        setError(failures.length > 0 ? failures.join("; ") : undefined);
       } catch (caught) {
         setError(
           caught instanceof Error
@@ -228,7 +372,7 @@ export function TokenEnrollmentPanels({
         if (!quiet) setLoading(false);
       }
     },
-    [endpoint, mode, request],
+    [endpoint, mode, request, view],
   );
 
   useVisibilityPolling(() => refresh(true), 1_000, true, true);
@@ -253,37 +397,6 @@ export function TokenEnrollmentPanels({
     }
   }
 
-  async function createTokenAction(
-    token: HardwareToken,
-    action: HardwareTokenActionRequest["action"],
-  ) {
-    setLoading(true);
-    setError(undefined);
-    setMessage(undefined);
-    try {
-      const created = await request<HardwareTokenActionRequest>(
-        `/admin/token-enrollments/tokens/${token.id}/${action === "SUSPEND" ? "suspend" : "revoke"}`,
-        { method: "POST" },
-      );
-      setTokenActions((current) => [
-        created,
-        ...current.filter((item) => item.id !== created.id),
-      ]);
-      tokenActionPages.setPage(0);
-      setMessage(
-        action === "SUSPEND"
-          ? "Заявка на приостановление отправлена согласующему"
-          : "Заявка на отзыв отправлена согласующему",
-      );
-    } catch (caught) {
-      setError(
-        caught instanceof Error ? caught.message : "Заявка не создана",
-      );
-    } finally {
-      setLoading(false);
-    }
-  }
-
   async function cancelTokenAction(item: HardwareTokenActionRequest) {
     setLoading(true);
     setError(undefined);
@@ -300,9 +413,7 @@ export function TokenEnrollmentPanels({
       );
       setMessage("Заявка отменена");
     } catch (caught) {
-      setError(
-        caught instanceof Error ? caught.message : "Заявка не отменена",
-      );
+      setError(caught instanceof Error ? caught.message : "Заявка не отменена");
     } finally {
       setLoading(false);
     }
@@ -333,6 +444,158 @@ export function TokenEnrollmentPanels({
     } catch (caught) {
       setError(
         caught instanceof Error ? caught.message : "Решение не сохранено",
+      );
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function requestDeviceDeletion(device: TrustedDevice) {
+    if (
+      !window.confirm(
+        `Создать заявку на удаление рабочего места «${device.name}»? После согласования его сертификат и все активные сессии перестанут действовать.`,
+      )
+    )
+      return;
+    await mutate(
+      `/admin/trusted-devices/${device.id}/request-deletion`,
+      undefined,
+      "Заявка на удаление отправлена согласующему",
+    );
+    deviceDeletionPages.setPage(0);
+  }
+
+  async function cancelDeviceDeletion(item: TrustedDeviceDeletionRequest) {
+    await mutate(
+      `/admin/trusted-devices/deletion-requests/${item.id}/cancel`,
+      undefined,
+      "Заявка удаления отменена",
+    );
+  }
+
+  async function decideDeviceDeletion(
+    item: TrustedDeviceDeletionRequest,
+    decision: "approve" | "reject",
+  ) {
+    await mutate(
+      `/approver/trusted-devices/deletion-requests/${item.id}/${decision}`,
+      {},
+      decision === "approve"
+        ? "Удаление согласовано и выполнено"
+        : "Заявка удаления отклонена",
+    );
+  }
+
+  async function createDeviceEnrollmentRequest(
+    event: FormEvent<HTMLFormElement>,
+  ) {
+    event.preventDefault();
+    setLoading(true);
+    setError(undefined);
+    setMessage(undefined);
+    try {
+      const created = await request<TrustedDeviceEnrollmentRequest>(
+        "/admin/trusted-devices/enrollment-requests",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            name: deviceName,
+            platform: "WINDOWS",
+            validityDays: deviceValidityDays,
+            justification: deviceJustification,
+            inventoryNumber: deviceInventoryNumber || undefined,
+          }),
+        },
+      );
+      setDeviceEnrollmentRequests((current) => [created, ...current]);
+      deviceEnrollmentPages.setPage(0);
+      setDeviceName("");
+      setDeviceJustification("");
+      setDeviceInventoryNumber("");
+      setMessage("Заявка на добавление рабочего места отправлена согласующему");
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Заявка не создана");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function cancelDeviceEnrollmentRequest(
+    item: TrustedDeviceEnrollmentRequest,
+  ) {
+    await mutate(
+      `/admin/trusted-devices/enrollment-requests/${item.id}/cancel`,
+      undefined,
+      "Заявка добавления рабочего места отменена",
+    );
+  }
+
+  async function decideDeviceEnrollmentRequest(
+    item: TrustedDeviceEnrollmentRequest,
+    decision: "approve" | "reject",
+  ) {
+    const comment = window.prompt(
+      decision === "approve"
+        ? "Комментарий согласующего (необязательно)"
+        : "Укажите причину отклонения",
+      "",
+    );
+    if (comment === null || (decision === "reject" && !comment.trim())) return;
+    await mutate(
+      `/approver/trusted-devices/enrollment-requests/${item.id}/${decision}`,
+      { comment: comment.trim() || undefined },
+      decision === "approve" ? "Добавление согласовано" : "Заявка отклонена",
+    );
+  }
+
+  async function downloadDeviceEnrollmentPackage(
+    item: TrustedDeviceEnrollmentRequest,
+  ) {
+    setLoading(true);
+    setError(undefined);
+    setMessage(undefined);
+    try {
+      const response = await csrfFetch(
+        `${apiUrl}/admin/trusted-devices/enrollment-requests/${item.id}/download-package`,
+        {
+          method: "POST",
+          cache: "no-store",
+          credentials: "include",
+          headers: { Accept: "application/zip" },
+        },
+      );
+      if (!response.ok) {
+        const text = await response.text();
+        let payload: unknown = text;
+        try {
+          payload = JSON.parse(text) as unknown;
+        } catch {
+          // Infrastructure errors may be plain text.
+        }
+        throw new Error(normalizeError(payload, `HTTP ${response.status}`));
+      }
+      const disposition = response.headers.get("Content-Disposition") ?? "";
+      const filename =
+        disposition.match(/filename="([^"]+)"/i)?.[1] ??
+        `trusted-workstation-${item.id.slice(0, 8)}.zip`;
+      const checksum = response.headers.get("X-Package-SHA256") ?? "";
+      const downloadUrl = URL.createObjectURL(await response.blob());
+      const link = document.createElement("a");
+      link.href = downloadUrl;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(downloadUrl);
+      setMessage(
+        `Автономный пакет скачан. SHA-256: ${checksum || "см. запись заявки после обновления"}. Распакуйте ZIP на новой машине и выполните одну команду: powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\\Enroll-TrustedWorkstation.ps1"`,
+      );
+      await refresh(true);
+    } catch (caught) {
+      setError(
+        caught instanceof Error
+          ? caught.message
+          : "Не удалось скачать пакет регистрации",
       );
     } finally {
       setLoading(false);
@@ -383,7 +646,7 @@ export function TokenEnrollmentPanels({
     setError(undefined);
     setMessage(undefined);
     try {
-      const response = await fetch(
+      const response = await csrfFetch(
         `${apiUrl}/admin/token-enrollments/${item.id}/download-script`,
         {
           method: "POST",
@@ -415,6 +678,13 @@ export function TokenEnrollmentPanels({
       link.click();
       link.remove();
       URL.revokeObjectURL(downloadUrl);
+      setRequests((current) =>
+        current.map((requestItem) =>
+          requestItem.id === item.id
+            ? { ...requestItem, status: "READY_FOR_ENROLLMENT" }
+            : requestItem,
+        ),
+      );
       setMessage(
         `Одноразовый файл скачан. Вставьте указанный токен и выполните .\\Регистрация-токена-${item.username}.cmd. Дополнительные параметры не требуются; после первой попытки эта копия больше не действует.`,
       );
@@ -438,15 +708,24 @@ export function TokenEnrollmentPanels({
           ? `client-authentication-mode-content token-enrollment-panel token-enrollment-panel-${mode}`
           : `admin-panel token-enrollment-panel token-enrollment-panel-${mode}`
       }
-      id={embedded ? undefined : "hardware-tokens"}
+      id={
+        embedded
+          ? undefined
+          : view === "trusted-devices"
+            ? "trusted-devices-page"
+            : "hardware-tokens"
+      }
     >
       <div className="audit-heading">
         <div>
-          <p className="eyebrow">Основной способ аутентификации</p>
           <h2>
-            {mode === "admin"
-              ? "Выдача и привязка аппаратных токенов"
-              : "Согласование выдачи аппаратных токенов"}
+            {view === "trusted-devices"
+              ? mode === "admin"
+                ? "Управление доверенными рабочими местами"
+                : "Согласование доверенных рабочих мест"
+              : mode === "admin"
+                ? "Выдача и привязка аппаратных токенов"
+                : "Согласование выдачи аппаратных токенов"}
           </h2>
         </div>
         <button
@@ -458,153 +737,237 @@ export function TokenEnrollmentPanels({
           Обновить
         </button>
       </div>
-      <p>
-        Аппаратный токен является основным способом входа. Программные
-        сертификаты применяются только в демонстрационном контуре из-за
-        наличия одного физического токена и не используются параллельно с
-        токеном одного пользователя. Постоянная привязка рабочего места
-        отсутствует. После согласования
-        администратор скачивает одноразовый скрипт. Файлы проекта на рабочем
-        месте не требуются; PIN-код запрашивает системное окно криптопровайдера.
-      </p>
       {error && <p className="certificate-feedback error-text">{error}</p>}
       {message && (
         <p className="certificate-feedback success-text">{message}</p>
       )}
 
-      {mode === "admin" && (
-        <form
-          className="admin-form compact-form"
-          onSubmit={(event) => void createEnrollment(event)}
-        >
-          <label>
-            Пользователь
-            <select
-              required
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
+      {view !== "trusted-devices" && (
+        <>
+          {mode === "admin" && (
+            <form
+              className="admin-form compact-form"
+              onSubmit={(event) => void createEnrollment(event)}
             >
-              <option value="">Выберите пользователя</option>
-              {users.map((user) => (
-                <option key={user.username} value={user.username}>
-                  {user.displayName} ({user.username})
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Операция
-            <select
-              value={operation}
-              onChange={(e) =>
-                setOperation(e.target.value as EnrollmentRequest["operation"])
-              }
-            >
-              <option value="NEW">Новый токен</option>
-              <option value="REENROLL">Перевыпуск</option>
-              <option value="REPLACE">Замена</option>
-            </select>
-          </label>
-          <label>
-            Срок, дней
-            <input
-              type="number"
-              min={1}
-              max={825}
-              value={validityDays}
-              onChange={(e) => setValidityDays(Number(e.target.value))}
-            />
-          </label>
-          <button type="submit" disabled={loading || !username}>
-            Создать заявку
-          </button>
-        </form>
-      )}
+              <label>
+                Пользователь
+                <select
+                  required
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                >
+                  <option value="">Выберите пользователя</option>
+                  {users.map((user) => (
+                    <option
+                      key={user.username}
+                      value={user.username}
+                      disabled={openEnrollmentUsernames.has(
+                        user.username.toLowerCase(),
+                      )}
+                    >
+                      {user.displayName} ({user.username})
+                      {openEnrollmentUsernames.has(user.username.toLowerCase())
+                        ? " — заявка уже создана"
+                        : ""}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Операция
+                <select
+                  value={operation}
+                  onChange={(e) =>
+                    setOperation(
+                      e.target.value as EnrollmentRequest["operation"],
+                    )
+                  }
+                >
+                  <option value="NEW">Новый токен</option>
+                  <option value="REENROLL">Перевыпуск</option>
+                  <option value="REPLACE">Замена</option>
+                </select>
+              </label>
+              <label>
+                Срок, дней
+                <input
+                  type="number"
+                  min={1}
+                  max={825}
+                  value={validityDays}
+                  onChange={(e) => setValidityDays(Number(e.target.value))}
+                />
+              </label>
+              <button
+                type="submit"
+                disabled={
+                  loading ||
+                  !username ||
+                  openEnrollmentUsernames.has(username.toLowerCase())
+                }
+              >
+                Создать заявку
+              </button>
+            </form>
+          )}
 
-      <h3>Заявки</h3>
-      <ScrollableTable
-        ariaLabel="Заявки регистрации токенов"
-        resetKey={`${requestPages.currentPage}:${requests.length}`}
-      >
-        <table>
-          <thead>
-            <tr>
-              <th>Пользователь</th>
-              <th>Операция</th>
-              <th>Статус</th>
-              <th>Создана</th>
-              <th>Действие</th>
-            </tr>
-          </thead>
-          <tbody>
-            {requestPages.pageRows.map((item) => (
-              <tr key={item.id}>
-                <td>
-                  <code>{item.username}</code>
-                  <small>Администратор: {item.requestedBy}</small>
-                </td>
-                <td>{item.operation}</td>
-                <td>
-                  <span
-                    className={`approval-status approval-status-${item.status.toLowerCase()}`}
-                  >
-                    {STATUS_LABELS[item.status]}
-                  </span>
-                  {item.failureMessage && <small>{item.failureMessage}</small>}
-                </td>
-                <td>{new Date(item.requestedAt).toLocaleString("ru-RU")}</td>
-                <td>
-                  <div className="table-action-group">
-                    {mode === "approver" &&
-                      item.status === "PENDING_APPROVAL" && (
-                        <>
+          <h3>Заявки</h3>
+          <ScrollableTable
+            ariaLabel="Заявки регистрации токенов"
+            resetKey={`${requestPages.currentPage}:${requests.length}`}
+          >
+            <table>
+              <thead>
+                <tr>
+                  <th>Пользователь</th>
+                  <th>Операция</th>
+                  <th>Статус</th>
+                  <th>Создана</th>
+                  <th>Действие</th>
+                </tr>
+              </thead>
+              <tbody>
+                {requestPages.pageRows.map((item) => (
+                  <tr key={item.id}>
+                    <td>
+                      <code>{item.username}</code>
+                      <small>Администратор: {item.requestedBy}</small>
+                    </td>
+                    <td>{item.operation}</td>
+                    <td>
+                      <span
+                        className={`approval-status approval-status-${item.status.toLowerCase()}`}
+                      >
+                        {STATUS_LABELS[item.status]}
+                      </span>
+                      {item.failureMessage && (
+                        <small>{item.failureMessage}</small>
+                      )}
+                    </td>
+                    <td>
+                      {new Date(item.requestedAt).toLocaleString("ru-RU")}
+                    </td>
+                    <td>
+                      <div className="table-action-group">
+                        {mode === "approver" &&
+                          item.status === "PENDING_APPROVAL" && (
+                            <>
+                              <button
+                                type="button"
+                                disabled={loading}
+                                onClick={() =>
+                                  void mutate(
+                                    `${endpoint}/${item.id}/approve`,
+                                    {},
+                                    "Заявка одобрена",
+                                  )
+                                }
+                              >
+                                Одобрить
+                              </button>
+                              <button
+                                type="button"
+                                className="danger table-action"
+                                disabled={loading}
+                                onClick={() =>
+                                  void mutate(
+                                    `${endpoint}/${item.id}/reject`,
+                                    {},
+                                    "Заявка отклонена",
+                                  )
+                                }
+                              >
+                                Отклонить
+                              </button>
+                            </>
+                          )}
+                        {mode === "admin" && item.status === "APPROVED" && (
                           <button
                             type="button"
                             disabled={loading}
-                            onClick={() =>
-                              void mutate(
-                                `${endpoint}/${item.id}/approve`,
-                                {},
-                                "Заявка одобрена",
-                              )
-                            }
+                            onClick={() => void downloadEnrollmentScript(item)}
                           >
-                            Одобрить
+                            Скачать скрипт
                           </button>
-                          <button
-                            type="button"
-                            className="danger table-action"
-                            disabled={loading}
-                            onClick={() =>
-                              void mutate(
-                                `${endpoint}/${item.id}/reject`,
-                                {},
-                                "Заявка отклонена",
-                              )
-                            }
-                          >
-                            Отклонить
-                          </button>
-                        </>
-                      )}
-                    {mode === "admin" &&
-                      ["APPROVED", "FAILED"].includes(item.status) && (
-                        <button
-                          type="button"
-                          disabled={loading}
-                          onClick={() => void downloadEnrollmentScript(item)}
-                        >
-                          {item.status === "FAILED"
-                            ? "Скачать новый скрипт"
-                            : "Начать регистрацию"}
-                        </button>
-                      )}
-                    {mode === "admin" &&
-                      [
-                        "PENDING_APPROVAL",
-                        "APPROVED",
-                        "READY_FOR_ENROLLMENT",
-                      ].includes(item.status) && (
+                        )}
+                        {mode === "admin" &&
+                          [
+                            "PENDING_APPROVAL",
+                            "APPROVED",
+                            "READY_FOR_ENROLLMENT",
+                          ].includes(item.status) &&
+                          item.requestedBy.toLowerCase() ===
+                            (currentUsername ?? "").toLowerCase() && (
+                            <button
+                              type="button"
+                              className="secondary table-action"
+                              disabled={loading}
+                              onClick={() =>
+                                void mutate(
+                                  `${endpoint}/${item.id}/cancel`,
+                                  {},
+                                  "Заявка отменена",
+                                )
+                              }
+                            >
+                              Отменить
+                            </button>
+                          )}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+                {requests.length === 0 && (
+                  <tr>
+                    <td colSpan={5}>Заявок нет.</td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </ScrollableTable>
+          <TablePagination
+            ariaLabel="Страницы заявок регистрации токенов"
+            currentPage={requestPages.currentPage}
+            pageCount={requestPages.pageCount}
+            onPageChange={requestPages.setPage}
+          />
+
+          <h3>Ожидают первого входа</h3>
+          <ScrollableTable
+            ariaLabel="Токены, зарезервированные до первого входа"
+            resetKey={`${pendingFirstUsePages.currentPage}:${pendingFirstUseRequests.length}`}
+          >
+            <table>
+              <thead>
+                <tr>
+                  <th>Предполагаемый владелец</th>
+                  <th>Устройство</th>
+                  <th>Состояние</th>
+                  <th>Активировать до</th>
+                  <th>Действие</th>
+                </tr>
+              </thead>
+              <tbody>
+                {pendingFirstUsePages.pageRows.map((item) => (
+                  <tr key={`pending-${item.id}`}>
+                    <td>
+                      <code>{item.username}</code>
+                    </td>
+                    <td>
+                      <code>{item.deviceSerial ?? "—"}</code>
+                    </td>
+                    <td>Ожидает первого входа</td>
+                    <td>
+                      {item.activationExpiresAt
+                        ? new Date(item.activationExpiresAt).toLocaleString(
+                            "ru-RU",
+                          )
+                        : "—"}
+                    </td>
+                    <td>
+                      {mode === "admin" &&
+                      item.requestedBy.toLowerCase() ===
+                        (currentUsername ?? "").toLowerCase() ? (
                         <button
                           type="button"
                           className="secondary table-action"
@@ -613,223 +976,584 @@ export function TokenEnrollmentPanels({
                             void mutate(
                               `${endpoint}/${item.id}/cancel`,
                               {},
-                              "Заявка отменена",
+                              "Регистрация отменена",
                             )
                           }
                         >
-                          Отменить
+                          Отменить регистрацию
                         </button>
+                      ) : (
+                        "—"
                       )}
-                  </div>
-                </td>
-              </tr>
-            ))}
-            {requests.length === 0 && (
-              <tr>
-                <td colSpan={5}>Заявок нет.</td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      </ScrollableTable>
-      <TablePagination
-        ariaLabel="Страницы заявок регистрации токенов"
-        currentPage={requestPages.currentPage}
-        pageCount={requestPages.pageCount}
-        onPageChange={requestPages.setPage}
-      />
+                    </td>
+                  </tr>
+                ))}
+                {pendingFirstUseRequests.length === 0 && (
+                  <tr>
+                    <td colSpan={5}>Токенов, ожидающих первого входа, нет.</td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </ScrollableTable>
+          <TablePagination
+            ariaLabel="Страницы токенов, ожидающих первого входа"
+            currentPage={pendingFirstUsePages.currentPage}
+            pageCount={pendingFirstUsePages.pageCount}
+            onPageChange={pendingFirstUsePages.setPage}
+          />
 
-      <h3>Заявки на изменение состояния токенов</h3>
-      <ScrollableTable
-        ariaLabel="Заявки на приостановление и отзыв аппаратных токенов"
-        resetKey={`${mode}:${tokenActionPages.currentPage}:${tokenActions.length}`}
-      >
-        <table>
-          <thead>
-            <tr>
-              <th>Владелец и токен</th>
-              <th>Операция</th>
-              <th>Статус</th>
-              <th>Инициатор</th>
-              <th>Действие</th>
-            </tr>
-          </thead>
-          <tbody>
-            {tokenActionPages.pageRows.map((item) => (
-              <tr key={item.id}>
-                <td>
-                  <code>{item.token.ownerUsername}</code>
-                  <small>
-                    Устройство: {item.token.deviceSerial ?? item.token.id}
-                  </small>
-                </td>
-                <td>{TOKEN_ACTION_LABELS[item.action]}</td>
-                <td>
-                  <span
-                    className={`approval-status approval-status-${item.status.toLowerCase()}`}
-                  >
-                    {TOKEN_ACTION_STATUS_LABELS[item.status]}
-                  </span>
-                  {item.decidedBy && (
-                    <small>
-                      {item.status === "CANCELLED" ? "Отменил" : "Согласующий"}: {item.decidedBy}
-                    </small>
-                  )}
-                  {item.decisionComment && (
-                    <small>{item.decisionComment}</small>
-                  )}
-                </td>
-                <td>
-                  <code>{item.requestedBy}</code>
-                  <small>
-                    {new Date(item.requestedAt).toLocaleString("ru-RU")}
-                  </small>
-                </td>
-                <td>
-                  {mode === "approver" && item.status === "PENDING" ? (
-                    <div className="table-action-group">
-                      <button
-                        type="button"
-                        disabled={loading}
-                        onClick={() => void decideTokenAction(item, "approve")}
+          <h3>Заявки на изменение состояния токенов</h3>
+          <ScrollableTable
+            ariaLabel="Заявки на приостановление и отзыв аппаратных токенов"
+            resetKey={`${mode}:${tokenActionPages.currentPage}:${tokenActions.length}`}
+          >
+            <table>
+              <thead>
+                <tr>
+                  <th>Владелец и токен</th>
+                  <th>Операция</th>
+                  <th>Статус</th>
+                  <th>Инициатор</th>
+                  <th>Действие</th>
+                </tr>
+              </thead>
+              <tbody>
+                {tokenActionPages.pageRows.map((item) => (
+                  <tr key={item.id}>
+                    <td>
+                      <code>{item.token.ownerUsername}</code>
+                      <small>
+                        Устройство: {item.token.deviceSerial ?? item.token.id}
+                      </small>
+                    </td>
+                    <td>{TOKEN_ACTION_LABELS[item.action]}</td>
+                    <td>
+                      <span
+                        className={`approval-status approval-status-${item.status.toLowerCase()}`}
                       >
-                        Согласовать
-                      </button>
-                      <button
-                        type="button"
-                        className="danger table-action"
-                        disabled={loading}
-                        onClick={() => void decideTokenAction(item, "reject")}
+                        {TOKEN_ACTION_STATUS_LABELS[item.status]}
+                      </span>
+                      {item.decidedBy && (
+                        <small>
+                          {item.status === "CANCELLED"
+                            ? "Отменил"
+                            : "Согласующий"}
+                          : {item.decidedBy}
+                        </small>
+                      )}
+                      {item.decisionComment && (
+                        <small>{item.decisionComment}</small>
+                      )}
+                    </td>
+                    <td>
+                      <code>{item.requestedBy}</code>
+                      <small>
+                        {new Date(item.requestedAt).toLocaleString("ru-RU")}
+                      </small>
+                    </td>
+                    <td>
+                      {mode === "approver" && item.status === "PENDING" ? (
+                        <div className="table-action-group">
+                          <button
+                            type="button"
+                            disabled={loading}
+                            onClick={() =>
+                              void decideTokenAction(item, "approve")
+                            }
+                          >
+                            Согласовать
+                          </button>
+                          <button
+                            type="button"
+                            className="danger table-action"
+                            disabled={loading}
+                            onClick={() =>
+                              void decideTokenAction(item, "reject")
+                            }
+                          >
+                            Отклонить
+                          </button>
+                        </div>
+                      ) : mode === "admin" && item.status === "PENDING" ? (
+                        <button
+                          type="button"
+                          className="secondary table-action"
+                          disabled={loading}
+                          onClick={() => void cancelTokenAction(item)}
+                        >
+                          Отменить заявку
+                        </button>
+                      ) : (
+                        "—"
+                      )}
+                    </td>
+                  </tr>
+                ))}
+                {tokenActions.length === 0 && (
+                  <tr>
+                    <td colSpan={5}>
+                      Заявок на изменение состояния токенов нет.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </ScrollableTable>
+          <TablePagination
+            ariaLabel="Страницы заявок на изменение состояния токенов"
+            currentPage={tokenActionPages.currentPage}
+            pageCount={tokenActionPages.pageCount}
+            onPageChange={tokenActionPages.setPage}
+          />
+        </>
+      )}
+
+      {view !== "hardware" && (
+        <>
+          <h3 id="trusted-device-enrollment">
+            Добавление доверенного рабочего места
+          </h3>
+          {mode === "admin" && (
+            <form
+              className="admin-form compact-form"
+              onSubmit={(event) => void createDeviceEnrollmentRequest(event)}
+            >
+              <label>
+                Название машины
+                <input
+                  required
+                  minLength={3}
+                  maxLength={128}
+                  value={deviceName}
+                  onChange={(event) => setDeviceName(event.target.value)}
+                  placeholder="WINDOWS-VM"
+                />
+              </label>
+              <label>
+                Платформа
+                <select value="WINDOWS" disabled>
+                  <option value="WINDOWS">Windows с TPM 2.0</option>
+                </select>
+              </label>
+              <label>
+                Срок сертификата, дней
+                <input
+                  required
+                  type="number"
+                  min={1}
+                  max={825}
+                  value={deviceValidityDays}
+                  onChange={(event) =>
+                    setDeviceValidityDays(Number(event.target.value))
+                  }
+                />
+              </label>
+              <label>
+                Инвентарный номер
+                <input
+                  maxLength={128}
+                  value={deviceInventoryNumber}
+                  onChange={(event) =>
+                    setDeviceInventoryNumber(event.target.value)
+                  }
+                  placeholder="Необязательно"
+                />
+              </label>
+              <label className="full-width-field">
+                Обоснование
+                <textarea
+                  required
+                  minLength={10}
+                  maxLength={1000}
+                  value={deviceJustification}
+                  onChange={(event) =>
+                    setDeviceJustification(event.target.value)
+                  }
+                  placeholder="Для чего требуется новое доверенное рабочее место"
+                />
+              </label>
+              <button type="submit" disabled={loading}>
+                Создать заявку
+              </button>
+            </form>
+          )}
+
+          <ScrollableTable
+            ariaLabel="Заявки на добавление доверенных рабочих мест"
+            resetKey={`${mode}:${deviceEnrollmentPages.currentPage}:${deviceEnrollmentRequests.length}`}
+          >
+            <table>
+              <thead>
+                <tr>
+                  <th>Рабочее место</th>
+                  <th>Параметры</th>
+                  <th>Обоснование</th>
+                  <th>Статус</th>
+                  <th>Инициатор и решение</th>
+                  <th>Действие</th>
+                </tr>
+              </thead>
+              <tbody>
+                {deviceEnrollmentPages.pageRows.map((item) => (
+                  <tr key={item.id}>
+                    <td>
+                      {item.deviceName}
+                      <small>
+                        ID заявки: <code>{item.id}</code>
+                      </small>
+                      {item.inventoryNumber && (
+                        <small>Инв. № {item.inventoryNumber}</small>
+                      )}
+                    </td>
+                    <td>
+                      {item.platform}
+                      <small>Сертификат: {item.validityDays} дн.</small>
+                      {item.packageIssuedAt && (
+                        <small>
+                          Пакет выдан:{" "}
+                          {new Date(item.packageIssuedAt).toLocaleString(
+                            "ru-RU",
+                          )}
+                        </small>
+                      )}
+                    </td>
+                    <td>{item.justification}</td>
+                    <td>
+                      <span
+                        className={`approval-status approval-status-${item.status.toLowerCase()}`}
                       >
-                        Отклонить
-                      </button>
-                    </div>
-                  ) : mode === "admin" && item.status === "PENDING" ? (
-                    <button
-                      type="button"
-                      className="secondary table-action"
-                      disabled={loading}
-                      onClick={() => void cancelTokenAction(item)}
-                    >
-                      Отменить заявку
-                    </button>
-                  ) : (
-                    "—"
-                  )}
-                </td>
-              </tr>
-            ))}
-            {tokenActions.length === 0 && (
-              <tr>
-                <td colSpan={5}>Заявок на изменение состояния токенов нет.</td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      </ScrollableTable>
-      <TablePagination
-        ariaLabel="Страницы заявок на изменение состояния токенов"
-        currentPage={tokenActionPages.currentPage}
-        pageCount={tokenActionPages.pageCount}
-        onPageChange={tokenActionPages.setPage}
-      />
+                        {TRUSTED_DEVICE_ENROLLMENT_STATUS_LABELS[item.status]}
+                      </span>
+                      {item.packageSha256 && (
+                        <small>
+                          SHA-256: <code>{item.packageSha256}</code>
+                        </small>
+                      )}
+                      {item.failureMessage && (
+                        <small>{item.failureMessage}</small>
+                      )}
+                    </td>
+                    <td>
+                      <code>{item.requestedBy}</code>
+                      <small>
+                        {new Date(item.requestedAt).toLocaleString("ru-RU")}
+                      </small>
+                      {item.decidedBy && (
+                        <small>
+                          Решение: <code>{item.decidedBy}</code>
+                        </small>
+                      )}
+                      {item.decisionComment && (
+                        <small>{item.decisionComment}</small>
+                      )}
+                    </td>
+                    <td>
+                      {mode === "approver" && item.status === "PENDING" ? (
+                        <div className="table-action-group">
+                          <button
+                            type="button"
+                            disabled={loading}
+                            onClick={() =>
+                              void decideDeviceEnrollmentRequest(
+                                item,
+                                "approve",
+                              )
+                            }
+                          >
+                            Согласовать
+                          </button>
+                          <button
+                            type="button"
+                            className="danger table-action"
+                            disabled={loading}
+                            onClick={() =>
+                              void decideDeviceEnrollmentRequest(item, "reject")
+                            }
+                          >
+                            Отклонить
+                          </button>
+                        </div>
+                      ) : mode === "admin" &&
+                        item.status === "PENDING" &&
+                        item.requestedBy.toLowerCase() ===
+                          currentUsername?.toLowerCase() ? (
+                        <button
+                          type="button"
+                          className="secondary table-action"
+                          disabled={loading}
+                          onClick={() =>
+                            void cancelDeviceEnrollmentRequest(item)
+                          }
+                        >
+                          Отменить заявку
+                        </button>
+                      ) : mode === "admin" &&
+                        ["APPROVED", "FAILED", "EXPIRED"].includes(
+                          item.status,
+                        ) &&
+                        item.requestedBy.toLowerCase() ===
+                          currentUsername?.toLowerCase() ? (
+                        <button
+                          type="button"
+                          disabled={loading}
+                          onClick={() =>
+                            void downloadDeviceEnrollmentPackage(item)
+                          }
+                        >
+                          {item.status === "APPROVED"
+                            ? "Скачать пакет регистрации"
+                            : "Повторить регистрацию и скачать новый пакет"}
+                        </button>
+                      ) : (
+                        "—"
+                      )}
+                    </td>
+                  </tr>
+                ))}
+                {deviceEnrollmentRequests.length === 0 && (
+                  <tr>
+                    <td colSpan={6}>
+                      Заявок на добавление доверенных рабочих мест нет.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </ScrollableTable>
+          <TablePagination
+            ariaLabel="Страницы заявок на добавление доверенных рабочих мест"
+            currentPage={deviceEnrollmentPages.currentPage}
+            pageCount={deviceEnrollmentPages.pageCount}
+            onPageChange={deviceEnrollmentPages.setPage}
+          />
 
-      <h3 id="trusted-devices">Доверенные устройства</h3>
-      <p>
-        Реестр рабочих мест, для которых выпущен отдельный сертификат
-        устройства. Сейчас записи используются в экспериментальном сценарии
-        автоматической установки программного сертификата.
-      </p>
-      <ScrollableTable
-        ariaLabel="Реестр доверенных устройств"
-        resetKey={`${mode}:${trustedDevicePages.currentPage}:${trustedDevices.length}`}
-      >
-        <table>
-          <thead>
-            <tr>
-              <th>Устройство</th>
-              <th>Платформа и защита ключа</th>
-              <th>Статус</th>
-              <th>Сертификат устройства</th>
-              <th>Регистрация и активность</th>
-            </tr>
-          </thead>
-          <tbody>
-            {trustedDevicePages.pageRows.map((device) => (
-              <tr key={device.id}>
-                <td>
-                  {device.name}
-                  <small>
-                    ID: <code>{device.id}</code>
-                  </small>
-                </td>
-                <td>
-                  {device.platform}
-                  <small>
-                    {TRUSTED_DEVICE_ASSURANCE_LABELS[device.assuranceLevel]}
-                  </small>
-                </td>
-                <td>
-                  <span
-                    className={`approval-status approval-status-${device.status.toLowerCase()}`}
-                  >
-                    {TRUSTED_DEVICE_STATUS_LABELS[device.status]}
-                  </span>
-                  {device.activatedAt && (
-                    <small>
-                      Активировано: {new Date(device.activatedAt).toLocaleString("ru-RU")}
-                    </small>
-                  )}
-                </td>
-                <td>
-                  <code className="serial-number">
-                    {device.certificateSerial}
-                  </code>
-                  <small>
-                    Действует до{" "}
-                    {new Date(device.certificateNotAfter).toLocaleString("ru-RU")}
-                  </small>
-                </td>
-                <td>
-                  <code>{device.registeredBy}</code>
-                  <small>
-                    Зарегистрировано: {new Date(device.registeredAt).toLocaleString("ru-RU")}
-                  </small>
-                  <small>
-                    Последняя проверка: {device.lastSeenAt
-                      ? new Date(device.lastSeenAt).toLocaleString("ru-RU")
-                      : "—"}
-                  </small>
-                </td>
-              </tr>
-            ))}
-            {trustedDevices.length === 0 && (
-              <tr>
-                <td colSpan={5}>Доверенные устройства ещё не зарегистрированы.</td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      </ScrollableTable>
-      <TablePagination
-        ariaLabel="Страницы доверенных устройств"
-        currentPage={trustedDevicePages.currentPage}
-        pageCount={trustedDevicePages.pageCount}
-        onPageChange={trustedDevicePages.setPage}
-      />
+          <h3 id="trusted-devices">Доверенные устройства</h3>
+          <ScrollableTable
+            ariaLabel="Реестр доверенных устройств"
+            resetKey={`${mode}:${trustedDevicePages.currentPage}:${trustedDevices.length}`}
+          >
+            <table>
+              <thead>
+                <tr>
+                  <th>Устройство</th>
+                  <th>Платформа и защита ключа</th>
+                  <th>Статус</th>
+                  <th>Сертификат устройства</th>
+                  <th>Регистрация и активность</th>
+                  <th>Действие</th>
+                </tr>
+              </thead>
+              <tbody>
+                {trustedDevicePages.pageRows.map((device) => (
+                  <tr key={device.id}>
+                    <td>
+                      {device.name}
+                      <small>
+                        ID: <code>{device.id}</code>
+                      </small>
+                    </td>
+                    <td>
+                      {device.platform}
+                      <small>
+                        {TRUSTED_DEVICE_ASSURANCE_LABELS[device.assuranceLevel]}
+                      </small>
+                    </td>
+                    <td>
+                      <span
+                        className={`approval-status approval-status-${device.status.toLowerCase()}`}
+                      >
+                        {TRUSTED_DEVICE_STATUS_LABELS[device.status]}
+                      </span>
+                      {device.activatedAt && (
+                        <small>
+                          Активировано:{" "}
+                          {new Date(device.activatedAt).toLocaleString("ru-RU")}
+                        </small>
+                      )}
+                    </td>
+                    <td>
+                      <code className="serial-number">
+                        {device.certificateSerial}
+                      </code>
+                      <small>
+                        Действует до{" "}
+                        {new Date(device.certificateNotAfter).toLocaleString(
+                          "ru-RU",
+                        )}
+                      </small>
+                    </td>
+                    <td>
+                      <code>{device.registeredBy}</code>
+                      <small>
+                        Зарегистрировано:{" "}
+                        {new Date(device.registeredAt).toLocaleString("ru-RU")}
+                      </small>
+                      <small>
+                        Последняя проверка:{" "}
+                        {device.lastSeenAt
+                          ? new Date(device.lastSeenAt).toLocaleString("ru-RU")
+                          : "—"}
+                      </small>
+                    </td>
+                    <td>
+                      {mode === "admin"
+                        ? (() => {
+                            const pending = deviceDeletionRequests.find(
+                              (item) =>
+                                item.deviceId === device.id &&
+                                item.status === "PENDING",
+                            );
+                            return pending ? (
+                              <small>Удаление ожидает согласования</small>
+                            ) : (
+                              <button
+                                type="button"
+                                className="danger table-action"
+                                disabled={loading}
+                                onClick={() =>
+                                  void requestDeviceDeletion(device)
+                                }
+                              >
+                                Запросить удаление
+                              </button>
+                            );
+                          })()
+                        : "—"}
+                    </td>
+                  </tr>
+                ))}
+                {trustedDevices.length === 0 && (
+                  <tr>
+                    <td colSpan={6}>
+                      Доверенные устройства ещё не зарегистрированы.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </ScrollableTable>
+          <TablePagination
+            ariaLabel="Страницы доверенных устройств"
+            currentPage={trustedDevicePages.currentPage}
+            pageCount={trustedDevicePages.pageCount}
+            onPageChange={trustedDevicePages.setPage}
+          />
 
-      {mode === "admin" && (
+          <h3>Заявки на удаление доверенных устройств</h3>
+          <ScrollableTable
+            ariaLabel="Заявки на удаление доверенных устройств"
+            resetKey={`${mode}:${deviceDeletionPages.currentPage}:${deviceDeletionRequests.length}`}
+          >
+            <table>
+              <thead>
+                <tr>
+                  <th>Рабочее место</th>
+                  <th>Статус</th>
+                  <th>Инициатор</th>
+                  <th>Решение</th>
+                  <th>Действие</th>
+                </tr>
+              </thead>
+              <tbody>
+                {deviceDeletionPages.pageRows.map((item) => (
+                  <tr key={item.id}>
+                    <td>
+                      {item.device.name}
+                      <small>
+                        ID: <code>{item.deviceId}</code>
+                      </small>
+                    </td>
+                    <td>
+                      <span
+                        className={`approval-status approval-status-${item.status.toLowerCase()}`}
+                      >
+                        {TRUSTED_DEVICE_DELETION_STATUS_LABELS[item.status]}
+                      </span>
+                    </td>
+                    <td>
+                      <code>{item.requestedBy}</code>
+                      <small>
+                        {new Date(item.requestedAt).toLocaleString("ru-RU")}
+                      </small>
+                    </td>
+                    <td>
+                      {item.decidedBy ? <code>{item.decidedBy}</code> : "—"}
+                      {item.decidedAt && (
+                        <small>
+                          {new Date(item.decidedAt).toLocaleString("ru-RU")}
+                        </small>
+                      )}
+                      {item.decisionComment && (
+                        <small>{item.decisionComment}</small>
+                      )}
+                    </td>
+                    <td>
+                      {mode === "approver" && item.status === "PENDING" ? (
+                        <div className="table-action-group">
+                          <button
+                            type="button"
+                            disabled={loading}
+                            onClick={() =>
+                              void decideDeviceDeletion(item, "approve")
+                            }
+                          >
+                            Согласовать
+                          </button>
+                          <button
+                            type="button"
+                            className="danger table-action"
+                            disabled={loading}
+                            onClick={() =>
+                              void decideDeviceDeletion(item, "reject")
+                            }
+                          >
+                            Отклонить
+                          </button>
+                        </div>
+                      ) : mode === "admin" &&
+                        item.status === "PENDING" &&
+                        item.requestedBy.toLowerCase() ===
+                          currentUsername?.toLowerCase() ? (
+                        <button
+                          type="button"
+                          className="secondary table-action"
+                          disabled={loading}
+                          onClick={() => void cancelDeviceDeletion(item)}
+                        >
+                          Отменить заявку
+                        </button>
+                      ) : (
+                        "—"
+                      )}
+                    </td>
+                  </tr>
+                ))}
+                {deviceDeletionRequests.length === 0 && (
+                  <tr>
+                    <td colSpan={5}>
+                      Заявок на удаление доверенных устройств нет.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </ScrollableTable>
+          <TablePagination
+            ariaLabel="Страницы заявок на удаление доверенных устройств"
+            currentPage={deviceDeletionPages.currentPage}
+            pageCount={deviceDeletionPages.pageCount}
+            onPageChange={deviceDeletionPages.setPage}
+          />
+        </>
+      )}
+
+      {mode === "admin" && view !== "trusted-devices" && (
         <>
           <h3>Аппаратные токены</h3>
-          <p>
-            Реестр содержит только токены, регистрация которых была завершена в
-            PAM. Подключённый, но ещё не зарегистрированный токен владельца в
-            PAM не имеет. Записи со статусами «Заменён» и «Отозван» сохраняются
-            как история прежних привязок.
-          </p>
           <ScrollableTable
             ariaLabel="Реестр аппаратных токенов"
-            resetKey={`${tokenPages.currentPage}:${tokens.length}`}
+            resetKey={`${tokenPages.currentPage}:${historicalAndActiveTokens.length}`}
           >
             <table>
               <thead>
@@ -838,16 +1562,10 @@ export function TokenEnrollmentPanels({
                   <th>Устройство</th>
                   <th>Статус</th>
                   <th>Сертификат</th>
-                  <th>Действие</th>
                 </tr>
               </thead>
               <tbody>
-                {tokenPages.pageRows.map((item) => {
-                  const pendingAction = tokenActions.find(
-                    (action) =>
-                      action.tokenId === item.id && action.status === "PENDING",
-                  );
-                  return (
+                {tokenPages.pageRows.map((item) => (
                   <tr key={item.id}>
                     <td>
                       <code>{item.ownerUsername}</code>
@@ -879,75 +1597,11 @@ export function TokenEnrollmentPanels({
                         )}
                       </small>
                     </td>
-                    <td>
-                      <div className="table-action-group">
-                        {pendingAction ? (
-                          <button
-                            type="button"
-                            className="secondary table-action"
-                            disabled={loading}
-                            onClick={() => void cancelTokenAction(pendingAction)}
-                          >
-                            Отменить заявку на{" "}
-                            {pendingAction.action === "SUSPEND"
-                              ? "приостановление"
-                              : "отзыв"}
-                          </button>
-                        ) : item.status === "SUSPENDED" ? (
-                          <button
-                            type="button"
-                            disabled={loading}
-                            onClick={() =>
-                              void mutate(
-                                `/admin/token-enrollments/tokens/${item.id}/restore`,
-                                {},
-                                "Токен восстановлен",
-                              )
-                            }
-                          >
-                            Восстановить
-                          </button>
-                        ) : (
-                          !["UNBOUND", "REVOKED", "REPLACED"].includes(
-                            item.status,
-                          ) && (
-                            <button
-                              type="button"
-                              className="secondary table-action"
-                              disabled={loading}
-                              onClick={() =>
-                                void createTokenAction(item, "SUSPEND")
-                              }
-                            >
-                              Запросить приостановление
-                            </button>
-                          )
-                        )}
-                        {!pendingAction && !["UNBOUND", "REVOKED", "REPLACED"].includes(
-                          item.status,
-                        ) && (
-                          <button
-                            type="button"
-                            className="danger table-action"
-                            disabled={loading}
-                            onClick={() =>
-                              window.confirm(
-                                "Отправить согласующему заявку на окончательный отзыв токена?",
-                              ) &&
-                              void createTokenAction(item, "REVOKE")
-                            }
-                          >
-                            Запросить отзыв
-                          </button>
-                        )}
-                      </div>
-                    </td>
                   </tr>
-                  );
-                })}
-                {tokens.length === 0 && (
+                ))}
+                {historicalAndActiveTokens.length === 0 && (
                   <tr>
-                    <td colSpan={5}>
+                    <td colSpan={4}>
                       Аппаратные токены ещё не зарегистрированы; определить их
                       владельца по данным PAM пока невозможно.
                     </td>

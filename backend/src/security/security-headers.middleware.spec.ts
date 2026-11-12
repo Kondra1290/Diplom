@@ -64,6 +64,35 @@ describe('browserOriginProtectionMiddleware', () => {
     );
   });
 
+  it('allows the same HTTPS origin on a temporary user mTLS port', () => {
+    const middleware = browserOriginProtectionMiddleware(allowedOrigins);
+    const request = {
+      get: jest.fn((name: string) =>
+        name === 'origin' ? 'https://localhost:49152' : 'localhost:49152',
+      ),
+    } as unknown as Request;
+    const next = jest.fn() as NextFunction;
+
+    middleware(request, {} as Response, next);
+
+    expect(next).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not treat an HTTP origin as a temporary user portal', () => {
+    const middleware = browserOriginProtectionMiddleware(allowedOrigins);
+    const request = {
+      get: jest.fn((name: string) =>
+        name === 'origin' ? 'http://localhost:49152' : 'localhost:49152',
+      ),
+    } as unknown as Request;
+    const json = jest.fn();
+    const status = jest.fn().mockReturnValue({ json });
+
+    middleware(request, { status } as unknown as Response, jest.fn());
+
+    expect(status).toHaveBeenCalledWith(403);
+  });
+
   it('allows non-browser clients without an Origin header', () => {
     const middleware = browserOriginProtectionMiddleware(allowedOrigins);
     const request = {
@@ -74,5 +103,42 @@ describe('browserOriginProtectionMiddleware', () => {
     middleware(request, {} as Response, next);
 
     expect(next).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not depend on browser Origin for the one-time device login POST', () => {
+    const middleware = browserOriginProtectionMiddleware(
+      allowedOrigins,
+      new Set(['/ldap/device-login']),
+    );
+    const get = jest.fn().mockReturnValue('null');
+    const request = {
+      method: 'POST',
+      path: '/ldap/device-login',
+      get,
+    } as unknown as Request;
+    const next = jest.fn() as NextFunction;
+
+    middleware(request, {} as Response, next);
+
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(get).not.toHaveBeenCalled();
+  });
+
+  it('keeps Origin protection on non-POST requests to the login path', () => {
+    const middleware = browserOriginProtectionMiddleware(
+      allowedOrigins,
+      new Set(['/ldap/device-login']),
+    );
+    const request = {
+      method: 'GET',
+      path: '/ldap/device-login',
+      get: jest.fn().mockReturnValue('https://attacker.example'),
+    } as unknown as Request;
+    const json = jest.fn();
+    const status = jest.fn().mockReturnValue({ json });
+
+    middleware(request, { status } as unknown as Response, jest.fn());
+
+    expect(status).toHaveBeenCalledWith(403);
   });
 });

@@ -31,6 +31,7 @@ import {
 export type AuditEventTypeCode =
   | 'USER_LOGIN_SUCCEEDED'
   | 'USER_LOGIN_FAILED'
+  | 'AUTHORIZATION_DENIED'
   | 'ACCESS_REQUEST_CREATED'
   | 'LDAP_IDENTITY_RESOLVED'
   | 'LDAP_IDENTITY_FAILED'
@@ -49,6 +50,10 @@ export type AuditEventTypeCode =
   | 'CLIENT_CERTIFICATE_SUSPENDED'
   | 'CLIENT_CERTIFICATE_RESTORED'
   | 'CLIENT_CERTIFICATE_ISSUED'
+  | 'CLIENT_CERTIFICATE_ACTION_REQUESTED'
+  | 'CLIENT_CERTIFICATE_ACTION_CANCELLED'
+  | 'CLIENT_CERTIFICATE_ACTION_APPROVED'
+  | 'CLIENT_CERTIFICATE_ACTION_REJECTED'
   | 'RESOURCE_CREATED'
   | 'RESOURCE_UPDATED'
   | 'RESOURCE_DISABLED_ACCESS_DENIED'
@@ -76,8 +81,6 @@ export type AuditEventTypeCode =
   | 'ACCESS_APPROVAL_REJECTED'
   | 'ACCESS_APPROVAL_CONSUMED'
   | 'ACCESS_APPROVAL_EXPIRED'
-  | 'JIT_ACCOUNT_CREATED'
-  | 'JIT_ACCOUNT_REVOKED'
   | 'MANAGED_ACCOUNT_LIFECYCLE_UPDATED'
   | 'MANAGED_ACCOUNT_VERIFIED'
   | 'MANAGED_ACCOUNT_OUT_OF_SYNC'
@@ -91,26 +94,15 @@ export type AuditEventTypeCode =
   | 'TOKEN_ENROLLMENT_TICKET_ISSUED'
   | 'TOKEN_ENROLLMENT_SCRIPT_STARTED'
   | 'TOKEN_ENROLLMENT_SCRIPT_FAILED'
-  | 'TOKEN_ENROLLMENT_STATION_REGISTERED'
-  | 'TOKEN_ENROLLMENT_STATION_DISABLED'
-  | 'TOKEN_ENROLLMENT_STATION_AUTHORIZED'
   | 'TOKEN_ENROLLMENT_CSR_ACCEPTED'
   | 'TOKEN_ENROLLMENT_PROOF_VERIFIED'
   | 'TOKEN_ENROLLMENT_FAILED'
   | 'TOKEN_ENROLLMENT_CANCELLED'
-  | 'ENROLLMENT_STATION_REQUESTED'
-  | 'ENROLLMENT_STATION_APPROVED'
-  | 'ENROLLMENT_STATION_REJECTED'
-  | 'ENROLLMENT_STATION_BOOTSTRAP_ISSUED'
-  | 'ENROLLMENT_STATION_CSR_ACCEPTED'
-  | 'ENROLLMENT_STATION_ACTIVATED'
-  | 'ENROLLMENT_STATION_ONBOARDING_CANCELLED'
-  | 'ENROLLMENT_STATION_ONBOARDING_FAILED'
+  | 'TOKEN_ENROLLMENT_ACTIVATION_EXPIRED'
   | 'HARDWARE_TOKEN_FIRST_USE_ACTIVATED'
   | 'HARDWARE_TOKEN_CERTIFICATE_SETUP_COMPLETED'
   | 'HARDWARE_TOKEN_SUSPENDED'
   | 'HARDWARE_TOKEN_RESTORED'
-  | 'HARDWARE_TOKEN_UNBOUND'
   | 'HARDWARE_TOKEN_ACTION_REQUESTED'
   | 'HARDWARE_TOKEN_ACTION_CANCELLED'
   | 'HARDWARE_TOKEN_ACTION_APPROVED'
@@ -119,7 +111,27 @@ export type AuditEventTypeCode =
   | 'DEVICE_CERTIFICATE_ISSUED'
   | 'TRUSTED_DEVICE_PROOF_CHALLENGE_RENEWED'
   | 'TRUSTED_DEVICE_ACTIVATED'
+  | 'TRUSTED_DEVICE_GRANT_ISSUED'
+  | 'TRUSTED_DEVICE_AUTH_SUCCEEDED'
+  | 'TRUSTED_DEVICE_AUTH_FAILED'
+  | 'TRUSTED_DEVICE_ACCESS_DENIED'
+  | 'TRUSTED_DEVICE_ENROLLMENT_TICKET_ISSUED'
+  | 'TRUSTED_DEVICE_ENROLLMENT_REQUESTED'
+  | 'TRUSTED_DEVICE_ENROLLMENT_REQUEST_CANCELLED'
+  | 'TRUSTED_DEVICE_ENROLLMENT_REQUEST_APPROVED'
+  | 'TRUSTED_DEVICE_ENROLLMENT_REQUEST_REJECTED'
+  | 'TRUSTED_DEVICE_ENROLLMENT_PACKAGE_ISSUED'
+  | 'TRUSTED_DEVICE_ENROLLMENT_COMPLETED'
+  | 'TRUSTED_DEVICE_ENROLLMENT_FAILED'
+  | 'TRUSTED_DEVICE_DELETION_REQUESTED'
+  | 'TRUSTED_DEVICE_DELETION_CANCELLED'
+  | 'TRUSTED_DEVICE_DELETION_APPROVED'
+  | 'TRUSTED_DEVICE_DELETION_REJECTED'
   | 'SOFTWARE_CERTIFICATE_ENROLLMENT_CREATED'
+  | 'SOFTWARE_CERTIFICATE_ENROLLMENT_APPROVED'
+  | 'SOFTWARE_CERTIFICATE_ENROLLMENT_REJECTED'
+  | 'SOFTWARE_CERTIFICATE_ENROLLMENT_CANCELLED'
+  | 'SOFTWARE_CERTIFICATE_INSTALLER_ISSUED'
   | 'SOFTWARE_CERTIFICATE_ENROLLMENT_CLAIMED'
   | 'SOFTWARE_CERTIFICATE_ENROLLMENT_ISSUED'
   | 'SOFTWARE_CERTIFICATE_ENROLLMENT_COMPLETED'
@@ -149,13 +161,13 @@ export type AuditActionCode =
   | 'rotate_credential'
   | 'use_resource_session'
   | 'approve_access'
-  | 'manage_jit_account'
   | 'update_managed_account_lifecycle'
   | 'verify_managed_account'
   | 'enroll_station'
   | 'enroll_hardware_token'
   | 'manage_hardware_token'
-  | 'manage_trusted_device';
+  | 'manage_trusted_device'
+  | 'authenticate_device';
 
 export type AuditObjectTypeCode =
   | 'SECRET_RESOURCE'
@@ -220,6 +232,7 @@ export interface AuditLogSummary {
 const EVENT_TYPES: Record<AuditEventTypeCode, string> = {
   USER_LOGIN_SUCCEEDED: 'Пользователь успешно вошёл в систему',
   USER_LOGIN_FAILED: 'Неуспешная попытка входа в систему',
+  AUTHORIZATION_DENIED: 'Запрос отклонён из-за недостаточных полномочий',
   ACCESS_REQUEST_CREATED: 'Создан запрос доступа',
   LDAP_IDENTITY_RESOLVED: 'Пользователь найден в LDAP',
   LDAP_IDENTITY_FAILED: 'Ошибка определения пользователя в LDAP',
@@ -239,6 +252,14 @@ const EVENT_TYPES: Record<AuditEventTypeCode, string> = {
     'Действие клиентского сертификата приостановлено',
   CLIENT_CERTIFICATE_RESTORED: 'Клиентский сертификат восстановлен',
   CLIENT_CERTIFICATE_ISSUED: 'Клиентский сертификат выпущен',
+  CLIENT_CERTIFICATE_ACTION_REQUESTED:
+    'Запрошено изменение состояния клиентского сертификата',
+  CLIENT_CERTIFICATE_ACTION_CANCELLED:
+    'Заявка изменения состояния клиентского сертификата отменена',
+  CLIENT_CERTIFICATE_ACTION_APPROVED:
+    'Изменение состояния клиентского сертификата согласовано',
+  CLIENT_CERTIFICATE_ACTION_REJECTED:
+    'Изменение состояния клиентского сертификата отклонено',
   RESOURCE_CREATED: 'Ресурс добавлен в каталог',
   RESOURCE_UPDATED: 'Ресурс изменён',
   RESOURCE_DISABLED_ACCESS_DENIED: 'Доступ к отключённому ресурсу заблокирован',
@@ -268,8 +289,6 @@ const EVENT_TYPES: Record<AuditEventTypeCode, string> = {
   ACCESS_APPROVAL_REJECTED: 'Согласование доступа отклонено',
   ACCESS_APPROVAL_CONSUMED: 'Согласование использовано',
   ACCESS_APPROVAL_EXPIRED: 'Срок согласования истёк',
-  JIT_ACCOUNT_CREATED: 'Создана динамическая учётная запись',
-  JIT_ACCOUNT_REVOKED: 'Динамическая учётная запись удалена',
   MANAGED_ACCOUNT_LIFECYCLE_UPDATED:
     'Обновлён жизненный цикл управляемой учётной записи',
   MANAGED_ACCOUNT_VERIFIED: 'Управляемая учётная запись проверена',
@@ -291,35 +310,19 @@ const EVENT_TYPES: Record<AuditEventTypeCode, string> = {
     'Запущен одноразовый скрипт регистрации аппаратного токена',
   TOKEN_ENROLLMENT_SCRIPT_FAILED:
     'Одноразовый скрипт регистрации завершился ошибкой',
-  TOKEN_ENROLLMENT_STATION_REGISTERED:
-    'Доверенная Enrollment Station зарегистрирована',
-  TOKEN_ENROLLMENT_STATION_DISABLED: 'Доверенная Enrollment Station отключена',
-  TOKEN_ENROLLMENT_STATION_AUTHORIZED:
-    'Enrollment Station допущена к регистрации токена',
   TOKEN_ENROLLMENT_CSR_ACCEPTED: 'CSR аппаратного токена принят',
   TOKEN_ENROLLMENT_PROOF_VERIFIED:
     'Владение закрытым ключом аппаратного токена подтверждено',
   TOKEN_ENROLLMENT_FAILED: 'Регистрация аппаратного токена завершилась ошибкой',
   TOKEN_ENROLLMENT_CANCELLED: 'Регистрация аппаратного токена отменена',
-  ENROLLMENT_STATION_REQUESTED:
-    'Запрошена регистрация доверенной Enrollment Station',
-  ENROLLMENT_STATION_APPROVED: 'Регистрация Enrollment Station согласована',
-  ENROLLMENT_STATION_REJECTED: 'Регистрация Enrollment Station отклонена',
-  ENROLLMENT_STATION_BOOTSTRAP_ISSUED:
-    'Выдано одноразовое разрешение Enrollment Station',
-  ENROLLMENT_STATION_CSR_ACCEPTED: 'CSR Enrollment Station принят',
-  ENROLLMENT_STATION_ACTIVATED: 'Enrollment Station активирована',
-  ENROLLMENT_STATION_ONBOARDING_CANCELLED:
-    'Регистрация Enrollment Station отменена',
-  ENROLLMENT_STATION_ONBOARDING_FAILED:
-    'Регистрация Enrollment Station завершилась ошибкой',
+  TOKEN_ENROLLMENT_ACTIVATION_EXPIRED:
+    'Истёк срок первого входа с аппаратным токеном',
   HARDWARE_TOKEN_FIRST_USE_ACTIVATED:
     'Аппаратный токен активирован при первом входе',
   HARDWARE_TOKEN_CERTIFICATE_SETUP_COMPLETED:
     'Публичный сертификат аппаратного токена установлен на рабочем месте',
   HARDWARE_TOKEN_SUSPENDED: 'Аппаратный токен приостановлен',
   HARDWARE_TOKEN_RESTORED: 'Аппаратный токен восстановлен',
-  HARDWARE_TOKEN_UNBOUND: 'Аппаратный токен отвязан от пользователя',
   HARDWARE_TOKEN_ACTION_REQUESTED:
     'Запрошено изменение состояния аппаратного токена',
   HARDWARE_TOKEN_ACTION_CANCELLED:
@@ -333,8 +336,47 @@ const EVENT_TYPES: Record<AuditEventTypeCode, string> = {
   TRUSTED_DEVICE_PROOF_CHALLENGE_RENEWED:
     'Обновлена проверка владения ключом доверенного устройства',
   TRUSTED_DEVICE_ACTIVATED: 'Доверенное устройство активировано',
+  TRUSTED_DEVICE_GRANT_ISSUED:
+    'Доверенному устройству выдан одноразовый mTLS grant',
+  TRUSTED_DEVICE_AUTH_SUCCEEDED:
+    'Проверка доверенного рабочего места выполнена',
+  TRUSTED_DEVICE_AUTH_FAILED: 'Ошибка проверки доверенного рабочего места',
+  TRUSTED_DEVICE_ACCESS_DENIED:
+    'Доступ с неподтверждённого рабочего места запрещён',
+  TRUSTED_DEVICE_ENROLLMENT_TICKET_ISSUED:
+    'Выдан билет регистрации доверенного рабочего места',
+  TRUSTED_DEVICE_ENROLLMENT_REQUESTED:
+    'Запрошено добавление доверенного рабочего места',
+  TRUSTED_DEVICE_ENROLLMENT_REQUEST_CANCELLED:
+    'Заявка добавления доверенного рабочего места отменена',
+  TRUSTED_DEVICE_ENROLLMENT_REQUEST_APPROVED:
+    'Добавление доверенного рабочего места согласовано',
+  TRUSTED_DEVICE_ENROLLMENT_REQUEST_REJECTED:
+    'Добавление доверенного рабочего места отклонено',
+  TRUSTED_DEVICE_ENROLLMENT_PACKAGE_ISSUED:
+    'Выдан автономный пакет регистрации доверенного рабочего места',
+  TRUSTED_DEVICE_ENROLLMENT_COMPLETED:
+    'Автоматическая регистрация доверенного рабочего места завершена',
+  TRUSTED_DEVICE_ENROLLMENT_FAILED:
+    'Автоматическая регистрация доверенного рабочего места завершилась ошибкой',
+  TRUSTED_DEVICE_DELETION_REQUESTED:
+    'Запрошено удаление доверенного рабочего места',
+  TRUSTED_DEVICE_DELETION_CANCELLED:
+    'Заявка удаления доверенного рабочего места отменена',
+  TRUSTED_DEVICE_DELETION_APPROVED:
+    'Удаление доверенного рабочего места согласовано',
+  TRUSTED_DEVICE_DELETION_REJECTED:
+    'Удаление доверенного рабочего места отклонено',
   SOFTWARE_CERTIFICATE_ENROLLMENT_CREATED:
-    'Подготовлен файл установки сертификата',
+    'Создана заявка на выпуск программного сертификата',
+  SOFTWARE_CERTIFICATE_ENROLLMENT_APPROVED:
+    'Выпуск программного сертификата согласован',
+  SOFTWARE_CERTIFICATE_ENROLLMENT_REJECTED:
+    'Выпуск программного сертификата отклонён',
+  SOFTWARE_CERTIFICATE_ENROLLMENT_CANCELLED:
+    'Заявка на выпуск программного сертификата отменена',
+  SOFTWARE_CERTIFICATE_INSTALLER_ISSUED:
+    'Выдан одноразовый установщик программного сертификата',
   SOFTWARE_CERTIFICATE_ENROLLMENT_CLAIMED:
     'Начата установка сертифика на рабочем месте',
   SOFTWARE_CERTIFICATE_ENROLLMENT_ISSUED:
@@ -380,7 +422,6 @@ const ACTIONS: Record<AuditActionCode, string> = {
   rotate_credential: 'Ротация учётных данных ресурса',
   use_resource_session: 'Работа внутри целевого ресурса',
   approve_access: 'Согласование доступа',
-  manage_jit_account: 'Управление динамической учётной записью',
   update_managed_account_lifecycle:
     'Настройка жизненного цикла управляемой учётной записи',
   verify_managed_account: 'Проверка управляемой учётной записи',
@@ -388,6 +429,7 @@ const ACTIONS: Record<AuditActionCode, string> = {
   enroll_hardware_token: 'Регистрация аппаратного токена',
   manage_hardware_token: 'Управление аппаратным токеном',
   manage_trusted_device: 'Управление доверенным устройством',
+  authenticate_device: 'Проверка доверенного рабочего места',
 };
 
 @Injectable()

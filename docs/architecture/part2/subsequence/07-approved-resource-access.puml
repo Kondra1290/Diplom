@@ -1,0 +1,98 @@
+@startuml
+!include _sequence-style.puml
+title Доступ к ресурсу с обязательным согласованием
+autonumber
+
+actor "Пользователь" as User
+actor "Согласующий" as Approver
+boundary "Пользовательская консоль" as UserConsole
+boundary "Консоль согласования" as ApprovalConsole
+control "ClientCertificateGuard" as Guard
+control "AccessRequestOrchestratorService" as Access
+control "AccessApprovalService" as Approvals
+database "OpenLDAP" as LDAP
+participant "OPA" as OPA
+database "PostgreSQL" as DB
+collections "Vault" as Vault
+control "Соединитель ресурса" as Connector
+participant "Целевой ресурс" as Target
+control "AuditService" as Audit
+
+User -> UserConsole : Запросить доступ и передать обоснование
+UserConsole -> Guard : POST /access/request
+Guard -> DB : Проверить сертификат или доверенную сессию
+DB --> Guard : Подтверждённая идентичность
+Guard -> Access : Передать запрос
+Access -> DB : Прочитать активный ресурс и создать PENDING
+Access -> LDAP : Получить актуальные группы пользователя
+LDAP --> Access : Идентичность и группы
+Access -> OPA : Проверить техническую политику
+OPA --> Access : allow
+Access -> DB : Установить, что approvalRequired = true
+Access -> Approvals : Создать согласование
+Approvals -> DB : Сохранить PENDING и срок действия
+Approvals -> Audit : Записать ACCESS_APPROVAL_REQUESTED
+Audit -> DB : Добавить событие
+Access -> DB : Сохранить AWAITING_APPROVAL
+Access --> UserConsole : pendingApproval, approvalId, correlationId
+
+Approver -> ApprovalConsole : Открыть ожидающие заявки
+ApprovalConsole -> Guard : Получить список заявок
+Guard -> LDAP : Подтвердить роль и группы согласующего
+LDAP --> Guard : Разрешённая согласующая идентичность
+Guard -> Approvals : Запросить PENDING
+Approvals -> DB : Прочитать заявки
+DB --> Approvals : Ожидающие согласования
+Approvals --> ApprovalConsole : Безопасные сведения заявок
+Approver -> ApprovalConsole : Передать решение
+ApprovalConsole -> Approvals : APPROVED или REJECTED
+
+alt Заявка отклонена
+  Approvals -> DB : Транзакционно сохранить REJECTED\nи перевести запрос в DENIED
+  Approvals -> Audit : Записать решение DENY
+  Audit -> DB : Добавить событие
+  Approvals --> ApprovalConsole : Решение сохранено
+  UserConsole -> Approvals : Проверить состояние своей заявки
+  Approvals --> UserConsole : REJECTED
+else Заявка одобрена
+  Approvals -> DB : Атомарно сохранить APPROVED,\nрешившего и время решения
+  Approvals -> Audit : Записать решение ALLOW
+  Audit -> DB : Добавить событие
+  Approvals --> ApprovalConsole : Решение сохранено
+
+  User -> UserConsole : Повторить запрос с approvalId
+  UserConsole -> Guard : POST /access/request с approvalId
+  Guard -> Access : Передать подтверждённую идентичность
+  Access -> DB : Повторно проверить ресурс и создать запрос
+  Access -> LDAP : Повторно получить группы пользователя
+  LDAP --> Access : Актуальная идентичность
+  Access -> OPA : Повторно вычислить техническую политику
+  OPA --> Access : allow
+  Access -> Approvals : Потребить согласование для пользователя и ресурса
+  Approvals -> DB : Заблокировать APPROVED, сохранить CONSUMED\nи закрыть исходный ожидающий запрос
+
+  alt Срок истёк, решение уже потреблено или данные не совпали
+    DB --> Approvals : Потребление запрещено
+    Approvals --> Access : Отказ
+    Access --> UserConsole : Доступ не создан
+  else Согласование потреблено
+    DB --> Approvals : Успешная транзакция
+    Access -> Vault : Получить назначенный секрет
+    Vault --> Access : Реквизит в памяти сервера
+    Access -> Connector : Создать целевой сеанс
+    Connector -> Target : Аутентифицироваться
+    Target --> Connector : Сеанс создан
+    Connector --> Access : Состояние соединителя
+    Access -> DB : Сохранить ACTIVE и sessionId
+    Access -> Audit : Записать SESSION_OPENED
+    Audit -> DB : Добавить событие
+    Access --> UserConsole : Разрешённый сеанс и launchUrl
+  end
+end
+
+note over Access,Approvals
+  Согласование не заменяет LDAP и OPA.
+  Техническая политика повторно проверяется перед чтением Vault.
+end note
+@enduml
+

@@ -7,9 +7,10 @@ $projectRoot = Split-Path -Parent $PSScriptRoot
 . (Join-Path $projectRoot 'operations\common.ps1')
 $environmentPath = Join-Path $projectRoot 'backend\.env'
 $schemaPath = Join-Path $PSScriptRoot 'postgres-demo-schema.sql'
-$jitSchemaPath = Join-Path $PSScriptRoot 'postgres-jit-executor.sql'
+$staticAccountCleanupPath = Join-Path $PSScriptRoot 'postgres-static-account-cleanup.sql'
 $migrationScript = Join-Path $PSScriptRoot 'apply-schema.ps1'
 $vaultConfigureScript = Join-Path $projectRoot 'vault\configure-resource.mjs'
+$vaultRemoveScript = Join-Path $projectRoot 'vault\remove-resource.mjs'
 $psqlPath = 'C:\Program Files\PostgreSQL\18\bin\psql.exe'
 $temporaryRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
 $temporaryDirectory = Join-Path $temporaryRoot "password-manager-postgres-demo-$([Guid]::NewGuid().ToString('N'))"
@@ -121,7 +122,6 @@ $superuserSecurePassword = Read-Host "Password for PostgreSQL role $superuser" -
 $superuserPassword = ConvertFrom-ProtectedString $superuserSecurePassword
 $editorPassword = New-RolePassword
 $readerPassword = New-RolePassword
-$jitExecutorPassword = New-RolePassword
 $settings = Read-EnvironmentSettings
 
 foreach ($requiredSetting in @(
@@ -171,16 +171,13 @@ try {
   )
   [void](Invoke-PsqlInput -Arguments $arguments -InputText $psqlInput -Password $superuserPassword)
 
-  $jitSchema = Get-Content -LiteralPath $jitSchemaPath -Raw
-  $jitInput = "\set jit_executor_password $jitExecutorPassword`n$jitSchema"
-  [void](Invoke-PsqlInput -Arguments $arguments -InputText $jitInput -Password $superuserPassword)
+  $staticAccountCleanup = Get-Content -LiteralPath $staticAccountCleanupPath -Raw
+  [void](Invoke-PsqlInput -Arguments $arguments -InputText $staticAccountCleanup -Password $superuserPassword)
 
   $editorSecretPath = Join-Path $temporaryDirectory 'petrov.json'
   $readerSecretPath = Join-Path $temporaryDirectory 'ivanov.json'
-  $jitExecutorSecretPath = Join-Path $temporaryDirectory 'jit-executor.json'
   Write-VaultSecretFile -Path $editorSecretPath -Username 'petrov' -Password $editorPassword
   Write-VaultSecretFile -Path $readerSecretPath -Username 'ivanov' -Password $readerPassword
-  Write-VaultSecretFile -Path $jitExecutorSecretPath -Username 'pm_jit_executor' -Password $jitExecutorPassword
 
   Push-Location $projectRoot
 
@@ -197,10 +194,10 @@ try {
       throw "Ivanov PostgreSQL Vault configuration failed with exit code $LASTEXITCODE."
     }
 
-    & (Get-Command node.exe).Source $vaultConfigureScript --mount secret --path postgres-demo/jit-manager --secret-file $jitExecutorSecretPath --overwrite
+    & (Get-Command node.exe).Source $vaultRemoveScript --mount secret --path postgres-demo/jit-manager
 
     if ($LASTEXITCODE -ne 0) {
-      throw "PostgreSQL JIT executor Vault configuration failed with exit code $LASTEXITCODE."
+      throw "Retired PostgreSQL manager secret cleanup failed with exit code $LASTEXITCODE."
     }
   } finally {
     Pop-Location
@@ -229,7 +226,7 @@ try {
     '-p', $settings['PGPORT'],
     '-U', $settings['PGUSER'],
     '-d', $settings['PGDATABASE'],
-    '-c', "UPDATE resources SET target_url = '$postgresResourceTarget', active = true, updated_at = now() WHERE code = 'postgres-demo'; UPDATE resources SET target_url = '$postgresResourceTarget', updated_at = now() WHERE code = 'postgres-superuser-test'; UPDATE credential_references SET target_url = '$postgresResourceTarget', updated_at = now() WHERE id IN (SELECT credential_reference_id FROM resources WHERE code IN ('postgres-demo', 'postgres-superuser-test')) OR vault_path IN ('postgres-demo/petrov', 'postgres-demo/ivanov', 'postgres-demo/jit-manager');"
+    '-c', "UPDATE resources SET target_url = '$postgresResourceTarget', active = true, updated_at = now() WHERE code = 'postgres-demo'; UPDATE resources SET target_url = '$postgresResourceTarget', updated_at = now() WHERE code = 'postgres-superuser-test'; UPDATE credential_references SET target_url = '$postgresResourceTarget', updated_at = now() WHERE id IN (SELECT credential_reference_id FROM resources WHERE code IN ('postgres-demo', 'postgres-superuser-test')) OR vault_path IN ('postgres-demo/petrov', 'postgres-demo/ivanov');"
   )
   [void](Invoke-PsqlInput -Arguments $activateArguments -InputText '' -Password $settings['PGPASSWORD'])
 
@@ -241,11 +238,9 @@ try {
   $superuserPassword = $null
   $editorPassword = $null
   $readerPassword = $null
-  $jitExecutorPassword = $null
   $psqlInput = $null
   $schema = $null
-  $jitSchema = $null
-  $jitInput = $null
+  $staticAccountCleanup = $null
   $resolvedTemporaryDirectory = [IO.Path]::GetFullPath($temporaryDirectory)
 
   if (

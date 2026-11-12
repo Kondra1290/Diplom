@@ -60,11 +60,13 @@ export interface ResourceAdministrationSummary {
     id: string;
     label: string;
     ownerUsername: string | null;
+    accountType?: string;
   };
   credentialReferences: Array<{
     id: string;
     label: string;
     ownerUsername: string | null;
+    accountType?: string;
   }>;
   allowedAction: string;
   connectorType: string;
@@ -76,7 +78,6 @@ export interface ResourceAdministrationSummary {
   criticalResource: boolean;
   approvalPolicyLocked: boolean;
   approvalTtlSeconds: number;
-  dynamicAccounts: boolean;
   active: boolean;
   accessAllowedCidrs: string[];
   accessTimezone: string;
@@ -336,7 +337,9 @@ export class ResourceAdministrationService {
       connectorType ??
       (new URL(normalizedTarget).protocol === 'postgresql:'
         ? 'postgres_broker'
-        : 'http_basic');
+        : new URL(normalizedTarget).protocol === 'ssh:'
+          ? 'ssh_broker'
+          : 'http_basic');
     this.requireAllowedTarget(normalizedTarget, preliminaryConnectorType);
     const [references, resources] = await Promise.all([
       this.dataSource.getRepository(CredentialReference).find({
@@ -509,8 +512,7 @@ export class ResourceAdministrationService {
           : (input.approvalRequired ?? false),
         criticalResource,
         approvalPolicyLocked: criticalResource,
-        approvalTtlSeconds: input.approvalTtlSeconds ?? 900,
-        dynamicAccounts: false,
+        approvalTtlSeconds: input.approvalTtlSeconds ?? 60,
         active: input.active ?? true,
         accessAllowedCidrs: this.normalizeAllowedCidrs(
           input.accessAllowedCidrs ?? DEFAULT_ACCESS_CIDRS,
@@ -703,16 +705,21 @@ export class ResourceAdministrationService {
         throw new Error(`Credential reference is missing for ${resource.code}`);
       }
 
-      const approvalPolicyWasLocked = resource.approvalPolicyLocked === true;
-      if (
+      const selectedCredentialRequiresCriticalResource =
         credentialReference.accountType === 'INTERACTIVE_ADMIN' ||
-        credentialReference.accountType === 'EMERGENCY'
+        credentialReference.accountType === 'EMERGENCY';
+      if (
+        selectedCredentialRequiresCriticalResource &&
+        !resource.criticalResource
       ) {
-        resource.criticalResource = true;
+        throw new ConflictException(
+          'Тип ресурса нельзя изменить после создания. Для привилегированной учётной записи создайте новый критический ресурс',
+        );
+      }
+
+      if (resource.criticalResource) {
+        resource.approvalRequired = true;
         resource.approvalPolicyLocked = true;
-        if (!approvalPolicyWasLocked) {
-          resource.approvalRequired = true;
-        }
       }
 
       if (input.allowedAction !== undefined) {
@@ -733,6 +740,11 @@ export class ResourceAdministrationService {
       }
 
       if (input.approvalRequired !== undefined) {
+        if (resource.criticalResource && !input.approvalRequired) {
+          throw new ConflictException(
+            'Для критического ресурса обязательное согласование нельзя отключить',
+          );
+        }
         if (
           resource.approvalPolicyLocked &&
           input.approvalRequired !== resource.approvalRequired
@@ -747,8 +759,6 @@ export class ResourceAdministrationService {
       if (input.approvalTtlSeconds !== undefined) {
         resource.approvalTtlSeconds = input.approvalTtlSeconds;
       }
-
-      resource.dynamicAccounts = false;
 
       if (input.active !== undefined) {
         resource.active = input.active;
@@ -834,12 +844,14 @@ export class ResourceAdministrationService {
         id: credentialReference.id,
         label: credentialReference.label,
         ownerUsername: credentialReference.ownerUsername ?? null,
+        accountType: credentialReference.accountType,
       },
       credentialReferences: compatibleReferences
         .map((reference) => ({
           id: reference.id,
           label: reference.label,
           ownerUsername: reference.ownerUsername ?? null,
+          accountType: reference.accountType,
         }))
         .sort((left, right) => left.label.localeCompare(right.label, 'ru')),
       allowedAction: resource.allowedAction,
@@ -856,7 +868,6 @@ export class ResourceAdministrationService {
       criticalResource: resource.criticalResource ?? false,
       approvalPolicyLocked: resource.approvalPolicyLocked ?? false,
       approvalTtlSeconds: resource.approvalTtlSeconds,
-      dynamicAccounts: resource.dynamicAccounts,
       active: resource.active,
       accessAllowedCidrs: resource.accessAllowedCidrs ?? ['0.0.0.0/0', '::/0'],
       accessTimezone: resource.accessTimezone ?? 'Europe/Moscow',
@@ -892,9 +903,7 @@ export class ResourceAdministrationService {
       return false;
     }
 
-    // The JIT manager is an internal control account used to create temporary
-    // roles.  It must never appear as a user-selectable database identity.
-    return !reference.vaultPath.endsWith('/jit-manager');
+    return true;
   }
 
   private normalizeOptionalTarget(targetUrl: string | null): string {
@@ -1057,6 +1066,47 @@ export class ResourceAdministrationService {
       return;
     }
 
+    if (connectorType === 'ssh_broker') {
+      const authority = `${url.hostname.toLowerCase()}:${url.port || '22'}`;
+      const loopback = ['127.0.0.1', 'localhost', '::1'].includes(
+        url.hostname.toLowerCase(),
+      );
+      const allowedTargets = this.allowedTargetAuthorities();
+
+      if (
+        url.protocol !== 'ssh:' ||
+        url.username ||
+        url.password ||
+        (!loopback && !allowedTargets.has(authority)) ||
+        (url.pathname !== '' && url.pathname !== '/') ||
+        url.search
+      ) {
+        throw new BadRequestException(
+          'SSH broker target must be a credential-free ssh://host:port endpoint from ACCESS_TARGET_ALLOWLIST',
+        );
+      }
+
+      return;
+    }
+
+    if (connectorType === 'mail_broker') {
+      if (
+        url.protocol !== 'https:' ||
+        url.hostname.toLowerCase() !== 'graph.microsoft.com' ||
+        url.port ||
+        url.username ||
+        url.password ||
+        url.pathname.replace(/\/+$/, '') !== '/v1.0' ||
+        url.search
+      ) {
+        throw new BadRequestException(
+          'Outlook mail broker target must be exactly https://graph.microsoft.com/v1.0/',
+        );
+      }
+
+      return;
+    }
+
     if (url.protocol !== 'https:' || url.username || url.password) {
       throw new BadRequestException(
         'Целевой URL не соответствует требованиям безопасности',
@@ -1090,6 +1140,11 @@ export class ResourceAdministrationService {
       return 'postgres_broker';
     }
 
+    if (url.protocol === 'ssh:') {
+      this.requireAllowedTarget(target, 'ssh_broker');
+      return 'ssh_broker';
+    }
+
     this.requireAllowedTarget(target, 'http_basic');
 
     const manifestCandidates = [
@@ -1101,7 +1156,12 @@ export class ResourceAdministrationService {
       const manifest = await this.probeJson(candidate);
       const connectorType = asConnectorType(manifest?.connectorType);
 
-      if (connectorType && connectorType !== 'postgres_broker') {
+      if (
+        connectorType &&
+        connectorType !== 'postgres_broker' &&
+        connectorType !== 'ssh_broker' &&
+        connectorType !== 'mail_broker'
+      ) {
         return connectorType;
       }
     }

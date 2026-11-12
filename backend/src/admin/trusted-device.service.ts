@@ -13,7 +13,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { Not, Repository } from 'typeorm';
 
 import { AuditService } from '../audit/audit.service';
 import { normalizeCertificateSerialNumber } from '../auth/certificate-serial';
@@ -56,9 +56,33 @@ export class TrustedDeviceService {
   ) {}
 
   async list(): Promise<TrustedDeviceSummary[]> {
-    return (await this.devices.find({ order: { registeredAt: 'DESC' } })).map(
-      (device) => this.toSummary(device),
-    );
+    return (
+      await this.devices.find({
+        where: { status: Not('DELETED') },
+        order: { registeredAt: 'DESC' },
+      })
+    ).map((device) => this.toSummary(device));
+  }
+
+  async assertInitialBootstrapIssuanceAllowed(): Promise<void> {
+    if ((await this.devices.count()) !== 0) {
+      throw new ConflictException(
+        'Прямая выдача сертификата доступна только для первого рабочего места; создайте согласуемую заявку добавления',
+      );
+    }
+  }
+
+  async assertInitialBootstrapActivationAllowed(id: string): Promise<void> {
+    const device = await this.devices.findOneBy({ id });
+    if (
+      !device ||
+      device.status !== 'PENDING_PROOF' ||
+      (await this.devices.count({ where: { id: Not(id) } })) !== 0
+    ) {
+      throw new ConflictException(
+        'Прямая активация доступна только для первого bootstrap-рабочего места',
+      );
+    }
   }
 
   async verifyWorkstationProof(
@@ -78,9 +102,9 @@ export class TrustedDeviceService {
         'Рабочее место не имеет активного доверия',
       );
     }
-    if (device.platform !== 'WINDOWS') {
+    if (!['WINDOWS', 'LINUX'].includes(device.platform)) {
       throw new ConflictException(
-        'Экспериментальная автоматическая установка пока поддерживает только Windows',
+        'Автоматическая установка поддерживает только доверенные Windows- и Linux-устройства',
       );
     }
     if (!['TPM_DECLARED', 'TPM_ATTESTED'].includes(device.assuranceLevel)) {
@@ -183,6 +207,7 @@ export class TrustedDeviceService {
       lastSeenAt: null,
       suspendedAt: null,
       revokedAt: null,
+      deletedAt: null,
     });
     const saved = await this.devices.save(device);
 

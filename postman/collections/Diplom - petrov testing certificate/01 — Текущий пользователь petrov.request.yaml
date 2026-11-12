@@ -1,0 +1,13 @@
+$kind: http-request
+url: "{{baseUrl}}/ldap/me"
+method: GET
+headers:
+  Accept: application/json
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Сертификат принят', () => pm.response.to.have.status(200));
+      pm.test('Определён пользователь petrov', () => { const body = pm.response.json(); pm.expect(body.username).to.eql(pm.environment.get('expectedUsername')); });
+      pm.test('Нет административных прав и роли согласующего', () => { const body = pm.response.json(); pm.expect(body.canManageSystem).to.eql(false); pm.expect(body.canApproveAccess).to.eql(false); pm.expect(body.role).to.eql('user'); });
+    language: text/javascript
+order: 1000

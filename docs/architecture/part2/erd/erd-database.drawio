@@ -1,0 +1,463 @@
+<?xml version='1.0' encoding='utf-8'?>
+<mxfile host="app.diagrams.net" modified="2026-10-29T00:00:00+03:00" agent="Codex" version="24.7.17" type="device" pages="5">
+  <diagram id="overview" name="Общая схема">
+    <mxGraphModel dx="1400" dy="900" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="2800" pageHeight="1900" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="title" value="Схема данных программного комплекса — обзор сущностей" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;fontSize=22;fontStyle=1;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="40" y="20" width="2720" height="42" />
+        </mxCell>
+        <mxCell id="overview-domain-1" value="Ресурсы и управление доступом" style="swimlane;html=1;horizontal=1;startSize=32;rounded=0;collapsible=0;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=14;fontStyle=1;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="40" y="90" width="1320" height="780" />
+        </mxCell>
+        <mxCell id="overview-table-credential_references" value="&lt;div style='font-size:13px'&gt;&lt;b&gt;credential_references&lt;/b&gt;&lt;/div&gt;&lt;hr&gt;[PK] id" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacing=8;fontSize=10;fillColor=#ffffff;strokeColor=#6c8ebf;strokeWidth=1;shadow=0;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="60.0" y="142" width="414.67" height="58" />
+        </mxCell>
+        <mxCell id="overview-table-managed_account_dependencies" value="&lt;div style='font-size:13px'&gt;&lt;b&gt;managed_account_dependencies&lt;/b&gt;&lt;/div&gt;&lt;hr&gt;[PK] id" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacing=8;fontSize=10;fillColor=#ffffff;strokeColor=#6c8ebf;strokeWidth=1;shadow=0;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="492.67" y="142" width="414.67" height="58" />
+        </mxCell>
+        <mxCell id="overview-table-resources" value="&lt;div style='font-size:13px'&gt;&lt;b&gt;resources&lt;/b&gt;&lt;/div&gt;&lt;hr&gt;[PK] id" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacing=8;fontSize=10;fillColor=#ffffff;strokeColor=#6c8ebf;strokeWidth=1;shadow=0;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="925.33" y="142" width="414.67" height="58" />
+        </mxCell>
+        <mxCell id="overview-table-user_resource_access_policies" value="&lt;div style='font-size:13px'&gt;&lt;b&gt;user_resource_access_policies&lt;/b&gt;&lt;/div&gt;&lt;hr&gt;[PK] id" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacing=8;fontSize=10;fillColor=#ffffff;strokeColor=#6c8ebf;strokeWidth=1;shadow=0;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="60.0" y="218" width="414.67" height="58" />
+        </mxCell>
+        <mxCell id="overview-table-access_requests" value="&lt;div style='font-size:13px'&gt;&lt;b&gt;access_requests&lt;/b&gt;&lt;/div&gt;&lt;hr&gt;[PK] correlation_id" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacing=8;fontSize=10;fillColor=#ffffff;strokeColor=#6c8ebf;strokeWidth=1;shadow=0;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="492.67" y="218" width="414.67" height="58" />
+        </mxCell>
+        <mxCell id="overview-table-access_approvals" value="&lt;div style='font-size:13px'&gt;&lt;b&gt;access_approvals&lt;/b&gt;&lt;/div&gt;&lt;hr&gt;[PK] id" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacing=8;fontSize=10;fillColor=#ffffff;strokeColor=#6c8ebf;strokeWidth=1;shadow=0;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="925.33" y="218" width="414.67" height="58" />
+        </mxCell>
+        <mxCell id="overview-table-credential_rotation_jobs" value="&lt;div style='font-size:13px'&gt;&lt;b&gt;credential_rotation_jobs&lt;/b&gt;&lt;/div&gt;&lt;hr&gt;[PK] id" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacing=8;fontSize=10;fillColor=#ffffff;strokeColor=#6c8ebf;strokeWidth=1;shadow=0;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="492.67" y="294" width="414.67" height="58" />
+        </mxCell>
+        <mxCell id="overview-table-resource_approval_policy_changes" value="&lt;div style='font-size:13px'&gt;&lt;b&gt;resource_approval_policy_changes&lt;/b&gt;&lt;/div&gt;&lt;hr&gt;[PK] id" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacing=8;fontSize=10;fillColor=#ffffff;strokeColor=#6c8ebf;strokeWidth=1;shadow=0;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="925.33" y="294" width="414.67" height="58" />
+        </mxCell>
+        <mxCell id="overview-table-resource_health_statuses" value="&lt;div style='font-size:13px'&gt;&lt;b&gt;resource_health_statuses&lt;/b&gt;&lt;/div&gt;&lt;hr&gt;[PK,FK] resource_code" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacing=8;fontSize=10;fillColor=#ffffff;strokeColor=#6c8ebf;strokeWidth=1;shadow=0;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="60.0" y="370" width="414.67" height="58" />
+        </mxCell>
+        <mxCell id="overview-domain-2" value="Аппаратные средства аутентификации" style="swimlane;html=1;horizontal=1;startSize=32;rounded=0;collapsible=0;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=14;fontStyle=1;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="1400" y="90" width="1320" height="780" />
+        </mxCell>
+        <mxCell id="overview-table-hardware_tokens" value="&lt;div style='font-size:13px'&gt;&lt;b&gt;hardware_tokens&lt;/b&gt;&lt;/div&gt;&lt;hr&gt;[PK] id" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacing=8;fontSize=10;fillColor=#ffffff;strokeColor=#d6b656;strokeWidth=1;shadow=0;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="1420.0" y="142" width="414.67" height="58" />
+        </mxCell>
+        <mxCell id="overview-table-token_enrollment_requests" value="&lt;div style='font-size:13px'&gt;&lt;b&gt;token_enrollment_requests&lt;/b&gt;&lt;/div&gt;&lt;hr&gt;[PK] id" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacing=8;fontSize=10;fillColor=#ffffff;strokeColor=#d6b656;strokeWidth=1;shadow=0;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="1852.67" y="142" width="414.67" height="58" />
+        </mxCell>
+        <mxCell id="overview-table-token_setup_challenges" value="&lt;div style='font-size:13px'&gt;&lt;b&gt;token_setup_challenges&lt;/b&gt;&lt;/div&gt;&lt;hr&gt;[PK] id" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacing=8;fontSize=10;fillColor=#ffffff;strokeColor=#d6b656;strokeWidth=1;shadow=0;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="2285.33" y="142" width="414.67" height="58" />
+        </mxCell>
+        <mxCell id="overview-table-hardware_token_action_requests" value="&lt;div style='font-size:13px'&gt;&lt;b&gt;hardware_token_action_requests&lt;/b&gt;&lt;/div&gt;&lt;hr&gt;[PK] id" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacing=8;fontSize=10;fillColor=#ffffff;strokeColor=#d6b656;strokeWidth=1;shadow=0;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="1420.0" y="218" width="414.67" height="58" />
+        </mxCell>
+        <mxCell id="overview-table-hardware_token_certificate_quarantine" value="&lt;div style='font-size:13px'&gt;&lt;b&gt;hardware_token_certificate_quarantine&lt;/b&gt;&lt;/div&gt;&lt;hr&gt;[PK] certificate_serial" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacing=8;fontSize=10;fillColor=#ffffff;strokeColor=#d6b656;strokeWidth=1;shadow=0;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="1852.67" y="218" width="414.67" height="58" />
+        </mxCell>
+        <mxCell id="overview-table-enrollment_stations" value="&lt;div style='font-size:13px'&gt;&lt;b&gt;enrollment_stations&lt;/b&gt;&lt;/div&gt;&lt;hr&gt;[PK] id" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacing=8;fontSize=10;fillColor=#ffffff;strokeColor=#d6b656;strokeWidth=1;shadow=0;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="2285.33" y="218" width="414.67" height="58" />
+        </mxCell>
+        <mxCell id="overview-table-enrollment_station_requests" value="&lt;div style='font-size:13px'&gt;&lt;b&gt;enrollment_station_requests&lt;/b&gt;&lt;/div&gt;&lt;hr&gt;[PK] id" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacing=8;fontSize=10;fillColor=#ffffff;strokeColor=#d6b656;strokeWidth=1;shadow=0;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="1420.0" y="294" width="414.67" height="58" />
+        </mxCell>
+        <mxCell id="overview-domain-3" value="Доверенные рабочие места" style="swimlane;html=1;horizontal=1;startSize=32;rounded=0;collapsible=0;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=14;fontStyle=1;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="40" y="910" width="1320" height="780" />
+        </mxCell>
+        <mxCell id="overview-table-trusted_devices" value="&lt;div style='font-size:13px'&gt;&lt;b&gt;trusted_devices&lt;/b&gt;&lt;/div&gt;&lt;hr&gt;[PK] id" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacing=8;fontSize=10;fillColor=#ffffff;strokeColor=#82b366;strokeWidth=1;shadow=0;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="60.0" y="962" width="414.67" height="58" />
+        </mxCell>
+        <mxCell id="overview-table-trusted_device_enrollments" value="&lt;div style='font-size:13px'&gt;&lt;b&gt;trusted_device_enrollments&lt;/b&gt;&lt;/div&gt;&lt;hr&gt;[PK] id" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacing=8;fontSize=10;fillColor=#ffffff;strokeColor=#82b366;strokeWidth=1;shadow=0;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="492.67" y="962" width="414.67" height="58" />
+        </mxCell>
+        <mxCell id="overview-table-trusted_device_enrollment_requests" value="&lt;div style='font-size:13px'&gt;&lt;b&gt;trusted_device_enrollment_requests&lt;/b&gt;&lt;/div&gt;&lt;hr&gt;[PK] id" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacing=8;fontSize=10;fillColor=#ffffff;strokeColor=#82b366;strokeWidth=1;shadow=0;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="925.33" y="962" width="414.67" height="58" />
+        </mxCell>
+        <mxCell id="overview-table-trusted_device_deletion_requests" value="&lt;div style='font-size:13px'&gt;&lt;b&gt;trusted_device_deletion_requests&lt;/b&gt;&lt;/div&gt;&lt;hr&gt;[PK] id" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacing=8;fontSize=10;fillColor=#ffffff;strokeColor=#82b366;strokeWidth=1;shadow=0;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="60.0" y="1038" width="414.67" height="58" />
+        </mxCell>
+        <mxCell id="overview-table-trusted_device_auth_grants" value="&lt;div style='font-size:13px'&gt;&lt;b&gt;trusted_device_auth_grants&lt;/b&gt;&lt;/div&gt;&lt;hr&gt;[PK] id" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacing=8;fontSize=10;fillColor=#ffffff;strokeColor=#82b366;strokeWidth=1;shadow=0;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="492.67" y="1038" width="414.67" height="58" />
+        </mxCell>
+        <mxCell id="overview-table-trusted_device_sessions" value="&lt;div style='font-size:13px'&gt;&lt;b&gt;trusted_device_sessions&lt;/b&gt;&lt;/div&gt;&lt;hr&gt;[PK] id" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacing=8;fontSize=10;fillColor=#ffffff;strokeColor=#82b366;strokeWidth=1;shadow=0;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="925.33" y="1038" width="414.67" height="58" />
+        </mxCell>
+        <mxCell id="overview-table-software_certificate_enrollments" value="&lt;div style='font-size:13px'&gt;&lt;b&gt;software_certificate_enrollments&lt;/b&gt;&lt;/div&gt;&lt;hr&gt;[PK] id" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacing=8;fontSize=10;fillColor=#ffffff;strokeColor=#82b366;strokeWidth=1;shadow=0;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="60.0" y="1114" width="414.67" height="58" />
+        </mxCell>
+        <mxCell id="overview-domain-4" value="Аудит и контроль" style="swimlane;html=1;horizontal=1;startSize=32;rounded=0;collapsible=0;fillColor=#f8cecc;strokeColor=#b85450;fontSize=14;fontStyle=1;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="1400" y="910" width="1320" height="780" />
+        </mxCell>
+        <mxCell id="overview-table-audit_logs" value="&lt;div style='font-size:13px'&gt;&lt;b&gt;audit_logs&lt;/b&gt;&lt;/div&gt;&lt;hr&gt;[PK] id" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacing=8;fontSize=10;fillColor=#ffffff;strokeColor=#b85450;strokeWidth=1;shadow=0;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="1420.0" y="962" width="414.67" height="58" />
+        </mxCell>
+        <mxCell id="overview-table-audit_event_types" value="&lt;div style='font-size:13px'&gt;&lt;b&gt;audit_event_types&lt;/b&gt;&lt;/div&gt;&lt;hr&gt;[PK] id" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacing=8;fontSize=10;fillColor=#ffffff;strokeColor=#b85450;strokeWidth=1;shadow=0;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="1852.67" y="962" width="414.67" height="58" />
+        </mxCell>
+        <mxCell id="overview-table-audit_sources" value="&lt;div style='font-size:13px'&gt;&lt;b&gt;audit_sources&lt;/b&gt;&lt;/div&gt;&lt;hr&gt;[PK] id" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacing=8;fontSize=10;fillColor=#ffffff;strokeColor=#b85450;strokeWidth=1;shadow=0;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="2285.33" y="962" width="414.67" height="58" />
+        </mxCell>
+        <mxCell id="overview-table-audit_results" value="&lt;div style='font-size:13px'&gt;&lt;b&gt;audit_results&lt;/b&gt;&lt;/div&gt;&lt;hr&gt;[PK] id" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacing=8;fontSize=10;fillColor=#ffffff;strokeColor=#b85450;strokeWidth=1;shadow=0;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="1420.0" y="1038" width="414.67" height="58" />
+        </mxCell>
+        <mxCell id="overview-table-audit_severity_levels" value="&lt;div style='font-size:13px'&gt;&lt;b&gt;audit_severity_levels&lt;/b&gt;&lt;/div&gt;&lt;hr&gt;[PK] id" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacing=8;fontSize=10;fillColor=#ffffff;strokeColor=#b85450;strokeWidth=1;shadow=0;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="1852.67" y="1038" width="414.67" height="58" />
+        </mxCell>
+        <mxCell id="overview-table-audit_actions" value="&lt;div style='font-size:13px'&gt;&lt;b&gt;audit_actions&lt;/b&gt;&lt;/div&gt;&lt;hr&gt;[PK] id" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacing=8;fontSize=10;fillColor=#ffffff;strokeColor=#b85450;strokeWidth=1;shadow=0;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="2285.33" y="1038" width="414.67" height="58" />
+        </mxCell>
+        <mxCell id="overview-table-audit_object_types" value="&lt;div style='font-size:13px'&gt;&lt;b&gt;audit_object_types&lt;/b&gt;&lt;/div&gt;&lt;hr&gt;[PK] id" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacing=8;fontSize=10;fillColor=#ffffff;strokeColor=#b85450;strokeWidth=1;shadow=0;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="1420.0" y="1114" width="414.67" height="58" />
+        </mxCell>
+        <mxCell id="overview-table-security_alerts" value="&lt;div style='font-size:13px'&gt;&lt;b&gt;security_alerts&lt;/b&gt;&lt;/div&gt;&lt;hr&gt;[PK] id" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacing=8;fontSize=10;fillColor=#ffffff;strokeColor=#b85450;strokeWidth=1;shadow=0;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="1852.67" y="1114" width="414.67" height="58" />
+        </mxCell>
+        <mxCell id="overview-table-notification_outbox" value="&lt;div style='font-size:13px'&gt;&lt;b&gt;notification_outbox&lt;/b&gt;&lt;/div&gt;&lt;hr&gt;[PK] id" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacing=8;fontSize=10;fillColor=#ffffff;strokeColor=#b85450;strokeWidth=1;shadow=0;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="2285.33" y="1114" width="414.67" height="58" />
+        </mxCell>
+        <mxCell id="overview-table-access_review_campaigns" value="&lt;div style='font-size:13px'&gt;&lt;b&gt;access_review_campaigns&lt;/b&gt;&lt;/div&gt;&lt;hr&gt;[PK] id" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacing=8;fontSize=10;fillColor=#ffffff;strokeColor=#b85450;strokeWidth=1;shadow=0;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="1420.0" y="1190" width="414.67" height="58" />
+        </mxCell>
+        <mxCell id="overview-table-access_review_items" value="&lt;div style='font-size:13px'&gt;&lt;b&gt;access_review_items&lt;/b&gt;&lt;/div&gt;&lt;hr&gt;[PK] id" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacing=8;fontSize=10;fillColor=#ffffff;strokeColor=#b85450;strokeWidth=1;shadow=0;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="1852.67" y="1190" width="414.67" height="58" />
+        </mxCell>
+        <mxCell id="overview-edge-1" value="correlation_id → correlation_id" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;startArrow=ERone;startFill=0;endArrow=ERone;endFill=0;strokeColor=#666666;fontSize=9;labelBackgroundColor=#ffffff;" parent="1" edge="1" source="overview-table-access_requests" target="overview-table-access_approvals">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="overview-edge-2" value="managed_account_id → id" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;strokeColor=#666666;fontSize=9;labelBackgroundColor=#ffffff;" parent="1" edge="1" source="overview-table-credential_references" target="overview-table-access_requests">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="overview-edge-3" value="resource_id → id" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;strokeColor=#666666;fontSize=9;labelBackgroundColor=#ffffff;" parent="1" edge="1" source="overview-table-resources" target="overview-table-access_requests">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="overview-edge-4" value="campaign_id → id; ON DELETE CASCADE" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;strokeColor=#666666;fontSize=9;labelBackgroundColor=#ffffff;" parent="1" edge="1" source="overview-table-access_review_campaigns" target="overview-table-access_review_items">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="overview-edge-5" value="policy_id → id; ON DELETE SET NULL" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;strokeColor=#666666;fontSize=9;labelBackgroundColor=#ffffff;" parent="1" edge="1" source="overview-table-user_resource_access_policies" target="overview-table-access_review_items">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="overview-edge-6" value="action_id → id" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;strokeColor=#666666;fontSize=9;labelBackgroundColor=#ffffff;" parent="1" edge="1" source="overview-table-audit_actions" target="overview-table-audit_logs">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="overview-edge-7" value="event_type_id → id" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;strokeColor=#666666;fontSize=9;labelBackgroundColor=#ffffff;" parent="1" edge="1" source="overview-table-audit_event_types" target="overview-table-audit_logs">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="overview-edge-8" value="object_type_id → id" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;strokeColor=#666666;fontSize=9;labelBackgroundColor=#ffffff;" parent="1" edge="1" source="overview-table-audit_object_types" target="overview-table-audit_logs">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="overview-edge-9" value="result_id → id" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;strokeColor=#666666;fontSize=9;labelBackgroundColor=#ffffff;" parent="1" edge="1" source="overview-table-audit_results" target="overview-table-audit_logs">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="overview-edge-10" value="severity_id → id" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;strokeColor=#666666;fontSize=9;labelBackgroundColor=#ffffff;" parent="1" edge="1" source="overview-table-audit_severity_levels" target="overview-table-audit_logs">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="overview-edge-11" value="source_id → id" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;strokeColor=#666666;fontSize=9;labelBackgroundColor=#ffffff;" parent="1" edge="1" source="overview-table-audit_sources" target="overview-table-audit_logs">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="overview-edge-12" value="resource_id → id" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;strokeColor=#666666;fontSize=9;labelBackgroundColor=#ffffff;" parent="1" edge="1" source="overview-table-resources" target="overview-table-credential_rotation_jobs">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="overview-edge-13" value="credential_reference_id → id" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;strokeColor=#666666;fontSize=9;labelBackgroundColor=#ffffff;" parent="1" edge="1" source="overview-table-credential_references" target="overview-table-credential_rotation_jobs">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="overview-edge-14" value="station_id → id" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;strokeColor=#666666;fontSize=9;labelBackgroundColor=#ffffff;" parent="1" edge="1" source="overview-table-enrollment_stations" target="overview-table-enrollment_station_requests">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="overview-edge-15" value="token_id → id; ON DELETE RESTRICT" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;strokeColor=#666666;fontSize=9;labelBackgroundColor=#ffffff;" parent="1" edge="1" source="overview-table-hardware_tokens" target="overview-table-hardware_token_action_requests">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="overview-edge-16" value="enrollment_request_id → id" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;strokeColor=#666666;fontSize=9;labelBackgroundColor=#ffffff;" parent="1" edge="1" source="overview-table-token_enrollment_requests" target="overview-table-hardware_token_certificate_quarantine">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="overview-edge-18" value="credential_reference_id → id; ON DELETE CASCADE" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;strokeColor=#666666;fontSize=9;labelBackgroundColor=#ffffff;" parent="1" edge="1" source="overview-table-credential_references" target="overview-table-managed_account_dependencies">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="overview-edge-19" value="alert_id → id; ON DELETE CASCADE" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;strokeColor=#666666;fontSize=9;labelBackgroundColor=#ffffff;" parent="1" edge="1" source="overview-table-security_alerts" target="overview-table-notification_outbox">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="overview-edge-20" value="resource_code → code; ON DELETE CASCADE" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;strokeColor=#666666;fontSize=9;labelBackgroundColor=#ffffff;" parent="1" edge="1" source="overview-table-resources" target="overview-table-resource_approval_policy_changes">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="overview-edge-21" value="resource_code → code; ON DELETE CASCADE" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;startArrow=ERone;startFill=0;endArrow=ERone;endFill=0;strokeColor=#666666;fontSize=9;labelBackgroundColor=#ffffff;" parent="1" edge="1" source="overview-table-resources" target="overview-table-resource_health_statuses">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="overview-edge-22" value="credential_reference_id → id; ON DELETE RESTRICT" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;strokeColor=#666666;fontSize=9;labelBackgroundColor=#ffffff;" parent="1" edge="1" source="overview-table-credential_references" target="overview-table-resources">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="overview-edge-23" value="audit_log_id → id" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;strokeColor=#666666;fontSize=9;labelBackgroundColor=#ffffff;" parent="1" edge="1" source="overview-table-audit_logs" target="overview-table-security_alerts">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="overview-edge-24" value="trusted_device_id → id" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;strokeColor=#666666;fontSize=9;labelBackgroundColor=#ffffff;" parent="1" edge="1" source="overview-table-trusted_devices" target="overview-table-software_certificate_enrollments">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="overview-edge-25" value="station_id → id" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;strokeColor=#666666;fontSize=9;labelBackgroundColor=#ffffff;" parent="1" edge="1" source="overview-table-enrollment_stations" target="overview-table-token_enrollment_requests">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="overview-edge-26" value="token_id → id" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;strokeColor=#666666;fontSize=9;labelBackgroundColor=#ffffff;" parent="1" edge="1" source="overview-table-hardware_tokens" target="overview-table-token_enrollment_requests">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="overview-edge-27" value="token_id → id; ON DELETE CASCADE" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;strokeColor=#666666;fontSize=9;labelBackgroundColor=#ffffff;" parent="1" edge="1" source="overview-table-hardware_tokens" target="overview-table-token_setup_challenges">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="overview-edge-28" value="device_id → id" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;strokeColor=#666666;fontSize=9;labelBackgroundColor=#ffffff;" parent="1" edge="1" source="overview-table-trusted_devices" target="overview-table-trusted_device_auth_grants">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="overview-edge-29" value="device_id → id; ON DELETE RESTRICT" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;strokeColor=#666666;fontSize=9;labelBackgroundColor=#ffffff;" parent="1" edge="1" source="overview-table-trusted_devices" target="overview-table-trusted_device_deletion_requests">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="overview-edge-30" value="enrollment_id → id; ON DELETE RESTRICT" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;startArrow=ERone;startFill=0;endArrow=ERone;endFill=0;strokeColor=#666666;fontSize=9;labelBackgroundColor=#ffffff;" parent="1" edge="1" source="overview-table-trusted_device_enrollments" target="overview-table-trusted_device_enrollment_requests">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="overview-edge-31" value="device_id → id" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;strokeColor=#666666;fontSize=9;labelBackgroundColor=#ffffff;" parent="1" edge="1" source="overview-table-trusted_devices" target="overview-table-trusted_device_sessions">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="overview-edge-32" value="credential_reference_id → id; ON DELETE RESTRICT" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;strokeColor=#666666;fontSize=9;labelBackgroundColor=#ffffff;" parent="1" edge="1" source="overview-table-credential_references" target="overview-table-user_resource_access_policies">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="overview-edge-33" value="resource_code → code; ON DELETE CASCADE" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;strokeColor=#666666;fontSize=9;labelBackgroundColor=#ffffff;" parent="1" edge="1" source="overview-table-resources" target="overview-table-user_resource_access_policies">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+  <diagram id="resources-access" name="Ресурсы и управление доступом">
+    <mxGraphModel dx="1400" dy="900" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="2600" pageHeight="1400" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="title" value="Ресурсы и управление доступом" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;fontSize=22;fontStyle=1;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="40" y="20" width="2520" height="42" />
+        </mxCell>
+        <mxCell id="resources-access-table-credential_references" value="&lt;div style='font-size:13px'&gt;&lt;b&gt;credential_references&lt;/b&gt;&lt;/div&gt;&lt;hr&gt;[PK] id : uuid&lt;br&gt;[UQ] label : character varying(255)&lt;br&gt;vault_mount : character varying(128)&lt;br&gt;vault_path : character varying(512)&lt;br&gt;active : boolean&lt;br&gt;created_at : timestamp with time zone&lt;br&gt;updated_at : timestamp with time zone&lt;br&gt;connector_type : character varying(64)?&lt;br&gt;target_url : text?&lt;br&gt;account_type : character varying(32)&lt;br&gt;dependency_mode : character varying(32)&lt;br&gt;rotation_enabled : boolean&lt;br&gt;rotation_interval_seconds : integer&lt;br&gt;last_rotation_at : timestamp with time zone?&lt;br&gt;next_rotation_at : timestamp with time zone?&lt;br&gt;last_verified_at : timestamp with time zone?&lt;br&gt;verification_status : character varying(32)&lt;br&gt;verification_error : character varying(500)?&lt;br&gt;owner_username : character varying(64)?" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacing=8;fontSize=9;fillColor=#dae8fc;strokeColor=#6c8ebf;strokeWidth=1;shadow=0;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="50" y="95" width="560" height="346" />
+        </mxCell>
+        <mxCell id="resources-access-table-managed_account_dependencies" value="&lt;div style='font-size:13px'&gt;&lt;b&gt;managed_account_dependencies&lt;/b&gt;&lt;/div&gt;&lt;hr&gt;[PK] id : uuid&lt;br&gt;[FK] credential_reference_id : uuid&lt;br&gt;dependency_type : character varying(64)&lt;br&gt;target : character varying(512)&lt;br&gt;enabled : boolean&lt;br&gt;last_verified_at : timestamp with time zone?&lt;br&gt;verification_status : character varying(32)&lt;br&gt;verification_error : character varying(500)?&lt;br&gt;created_at : timestamp with time zone&lt;br&gt;updated_at : timestamp with time zone" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacing=8;fontSize=9;fillColor=#dae8fc;strokeColor=#6c8ebf;strokeWidth=1;shadow=0;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="665" y="95" width="560" height="202" />
+        </mxCell>
+        <mxCell id="resources-access-table-resources" value="&lt;div style='font-size:13px'&gt;&lt;b&gt;resources&lt;/b&gt;&lt;/div&gt;&lt;hr&gt;[PK] id : integer&lt;br&gt;[UQ] code : character varying(128)&lt;br&gt;name : character varying(255)&lt;br&gt;description : text?&lt;br&gt;allowed_action : character varying(64)&lt;br&gt;active : boolean&lt;br&gt;created_at : timestamp with time zone&lt;br&gt;updated_at : timestamp with time zone&lt;br&gt;connector_type : character varying(64)&lt;br&gt;target_url : text?&lt;br&gt;session_ttl_seconds : integer&lt;br&gt;[FK] credential_reference_id : uuid&lt;br&gt;access_allowed_cidrs : jsonb&lt;br&gt;access_timezone : character varying(128)&lt;br&gt;access_start_hour : integer&lt;br&gt;access_end_hour : integer&lt;br&gt;access_allowed_weekdays : jsonb&lt;br&gt;approval_required : boolean&lt;br&gt;approval_ttl_seconds : integer&lt;br&gt;critical_resource : boolean&lt;br&gt;approval_policy_locked : boolean&lt;br&gt;connector_profile_code : character varying(64)&lt;br&gt;connector_config : jsonb" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacing=8;fontSize=9;fillColor=#dae8fc;strokeColor=#6c8ebf;strokeWidth=1;shadow=0;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="1280" y="95" width="560" height="426" />
+        </mxCell>
+        <mxCell id="resources-access-table-user_resource_access_policies" value="&lt;div style='font-size:13px'&gt;&lt;b&gt;user_resource_access_policies&lt;/b&gt;&lt;/div&gt;&lt;hr&gt;[PK] id : uuid&lt;br&gt;username : character varying(64)&lt;br&gt;[FK] resource_code : character varying(128)&lt;br&gt;allowed_cidrs : jsonb&lt;br&gt;timezone : character varying(128)&lt;br&gt;start_hour : integer&lt;br&gt;end_hour : integer&lt;br&gt;allowed_weekdays : jsonb&lt;br&gt;created_at : timestamp with time zone&lt;br&gt;updated_at : timestamp with time zone&lt;br&gt;assigned_at : timestamp with time zone&lt;br&gt;assigned_by : character varying(128)&lt;br&gt;last_reviewed_at : timestamp with time zone?&lt;br&gt;last_reviewed_by : character varying(128)?&lt;br&gt;review_due_at : timestamp with time zone&lt;br&gt;[FK] credential_reference_id : uuid?" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacing=8;fontSize=9;fillColor=#dae8fc;strokeColor=#6c8ebf;strokeWidth=1;shadow=0;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="1895" y="95" width="560" height="298" />
+        </mxCell>
+        <mxCell id="resources-access-table-access_requests" value="&lt;div style='font-size:13px'&gt;&lt;b&gt;access_requests&lt;/b&gt;&lt;/div&gt;&lt;hr&gt;[PK] correlation_id : uuid&lt;br&gt;[FK] resource_id : integer&lt;br&gt;requested_at : timestamp with time zone&lt;br&gt;decided_at : timestamp with time zone?&lt;br&gt;actor_username : character varying(128)&lt;br&gt;actor_role : character varying(64)?&lt;br&gt;actor_groups : text?&lt;br&gt;action : character varying(64)&lt;br&gt;status : character varying(32)&lt;br&gt;ip_address : character varying(64)?&lt;br&gt;session_id : uuid?&lt;br&gt;certificate_serial : character varying(128)?&lt;br&gt;[FK] managed_account_id : uuid?&lt;br&gt;connector_type : character varying(64)?&lt;br&gt;session_opened_at : timestamp with time zone?&lt;br&gt;session_closed_at : timestamp with time zone?&lt;br&gt;termination_reason : character varying(32)?&lt;br&gt;activity_count : integer&lt;br&gt;error_count : integer&lt;br&gt;last_activity_at : timestamp with time zone?" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacing=8;fontSize=9;fillColor=#dae8fc;strokeColor=#6c8ebf;strokeWidth=1;shadow=0;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="665" y="352" width="560" height="362" />
+        </mxCell>
+        <mxCell id="resources-access-table-access_approvals" value="&lt;div style='font-size:13px'&gt;&lt;b&gt;access_approvals&lt;/b&gt;&lt;/div&gt;&lt;hr&gt;[PK] id : uuid&lt;br&gt;[FK,UQ] correlation_id : uuid&lt;br&gt;requester_username : character varying(128)&lt;br&gt;resource_code : character varying(128)&lt;br&gt;justification : character varying(1000)&lt;br&gt;status : character varying(32)&lt;br&gt;requested_at : timestamp with time zone&lt;br&gt;expires_at : timestamp with time zone&lt;br&gt;decided_at : timestamp with time zone?&lt;br&gt;decided_by : character varying(128)?&lt;br&gt;decision_comment : character varying(1000)?&lt;br&gt;consumed_at : timestamp with time zone?" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacing=8;fontSize=9;fillColor=#dae8fc;strokeColor=#6c8ebf;strokeWidth=1;shadow=0;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="1895" y="448" width="560" height="234" />
+        </mxCell>
+        <mxCell id="resources-access-table-credential_rotation_jobs" value="&lt;div style='font-size:13px'&gt;&lt;b&gt;credential_rotation_jobs&lt;/b&gt;&lt;/div&gt;&lt;hr&gt;[PK] id : uuid&lt;br&gt;[FK] resource_id : integer&lt;br&gt;resource_code : character varying(128)&lt;br&gt;actor_username : character varying(255)&lt;br&gt;status : character varying(32)&lt;br&gt;previous_vault_version : integer?&lt;br&gt;new_vault_version : integer?&lt;br&gt;error_code : character varying(64)?&lt;br&gt;message : character varying(500)?&lt;br&gt;resource_was_active : boolean&lt;br&gt;started_at : timestamp with time zone&lt;br&gt;completed_at : timestamp with time zone?&lt;br&gt;last_recovery_attempt_at : timestamp with time zone?&lt;br&gt;recovery_attempts : integer&lt;br&gt;recovery_context : jsonb?&lt;br&gt;phase : character varying(32)&lt;br&gt;[FK] credential_reference_id : uuid" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacing=8;fontSize=9;fillColor=#dae8fc;strokeColor=#6c8ebf;strokeWidth=1;shadow=0;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="1280" y="576" width="560" height="314" />
+        </mxCell>
+        <mxCell id="resources-access-table-resource_approval_policy_changes" value="&lt;div style='font-size:13px'&gt;&lt;b&gt;resource_approval_policy_changes&lt;/b&gt;&lt;/div&gt;&lt;hr&gt;[PK] id : uuid&lt;br&gt;[FK] resource_code : character varying(128)&lt;br&gt;requested_approval_required : boolean&lt;br&gt;justification : character varying(1000)&lt;br&gt;status : character varying(32)&lt;br&gt;requested_by : character varying(128)&lt;br&gt;requested_at : timestamp with time zone&lt;br&gt;decided_by : character varying(128)?&lt;br&gt;decided_at : timestamp with time zone?&lt;br&gt;decision_comment : character varying(1000)?" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacing=8;fontSize=9;fillColor=#dae8fc;strokeColor=#6c8ebf;strokeWidth=1;shadow=0;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="1895" y="737" width="560" height="202" />
+        </mxCell>
+        <mxCell id="resources-access-table-resource_health_statuses" value="&lt;div style='font-size:13px'&gt;&lt;b&gt;resource_health_statuses&lt;/b&gt;&lt;/div&gt;&lt;hr&gt;[PK,FK] resource_code : character varying(128)&lt;br&gt;status : character varying(32)&lt;br&gt;failure_code : character varying(64)?&lt;br&gt;safe_message : character varying(500)?&lt;br&gt;latency_ms : integer?&lt;br&gt;checked_at : timestamp with time zone&lt;br&gt;last_success_at : timestamp with time zone?&lt;br&gt;status_changed_at : timestamp with time zone?&lt;br&gt;consecutive_failures : integer&lt;br&gt;updated_at : timestamp with time zone" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacing=8;fontSize=9;fillColor=#dae8fc;strokeColor=#6c8ebf;strokeWidth=1;shadow=0;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="50" y="769" width="560" height="202" />
+        </mxCell>
+        <mxCell id="resources-access-edge-1" value="correlation_id → correlation_id" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;startArrow=ERone;startFill=0;endArrow=ERone;endFill=0;strokeColor=#666666;fontSize=9;labelBackgroundColor=#ffffff;" parent="1" edge="1" source="resources-access-table-access_requests" target="resources-access-table-access_approvals">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="resources-access-edge-2" value="managed_account_id → id" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;strokeColor=#666666;fontSize=9;labelBackgroundColor=#ffffff;" parent="1" edge="1" source="resources-access-table-credential_references" target="resources-access-table-access_requests">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="resources-access-edge-3" value="resource_id → id" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;strokeColor=#666666;fontSize=9;labelBackgroundColor=#ffffff;" parent="1" edge="1" source="resources-access-table-resources" target="resources-access-table-access_requests">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="resources-access-edge-4" value="resource_id → id" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;strokeColor=#666666;fontSize=9;labelBackgroundColor=#ffffff;" parent="1" edge="1" source="resources-access-table-resources" target="resources-access-table-credential_rotation_jobs">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="resources-access-edge-5" value="credential_reference_id → id" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;strokeColor=#666666;fontSize=9;labelBackgroundColor=#ffffff;" parent="1" edge="1" source="resources-access-table-credential_references" target="resources-access-table-credential_rotation_jobs">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="resources-access-edge-7" value="credential_reference_id → id; ON DELETE CASCADE" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;strokeColor=#666666;fontSize=9;labelBackgroundColor=#ffffff;" parent="1" edge="1" source="resources-access-table-credential_references" target="resources-access-table-managed_account_dependencies">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="resources-access-edge-8" value="resource_code → code; ON DELETE CASCADE" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;strokeColor=#666666;fontSize=9;labelBackgroundColor=#ffffff;" parent="1" edge="1" source="resources-access-table-resources" target="resources-access-table-resource_approval_policy_changes">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="resources-access-edge-9" value="resource_code → code; ON DELETE CASCADE" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;startArrow=ERone;startFill=0;endArrow=ERone;endFill=0;strokeColor=#666666;fontSize=9;labelBackgroundColor=#ffffff;" parent="1" edge="1" source="resources-access-table-resources" target="resources-access-table-resource_health_statuses">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="resources-access-edge-10" value="credential_reference_id → id; ON DELETE RESTRICT" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;strokeColor=#666666;fontSize=9;labelBackgroundColor=#ffffff;" parent="1" edge="1" source="resources-access-table-credential_references" target="resources-access-table-resources">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="resources-access-edge-11" value="credential_reference_id → id; ON DELETE RESTRICT" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;strokeColor=#666666;fontSize=9;labelBackgroundColor=#ffffff;" parent="1" edge="1" source="resources-access-table-credential_references" target="resources-access-table-user_resource_access_policies">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="resources-access-edge-12" value="resource_code → code; ON DELETE CASCADE" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;strokeColor=#666666;fontSize=9;labelBackgroundColor=#ffffff;" parent="1" edge="1" source="resources-access-table-resources" target="resources-access-table-user_resource_access_policies">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+  <diagram id="hardware-auth" name="Аппаратные средства аутентификации">
+    <mxGraphModel dx="1400" dy="900" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="2600" pageHeight="1400" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="title" value="Аппаратные средства аутентификации" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;fontSize=22;fontStyle=1;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="40" y="20" width="2520" height="42" />
+        </mxCell>
+        <mxCell id="hardware-auth-table-hardware_tokens" value="&lt;div style='font-size:13px'&gt;&lt;b&gt;hardware_tokens&lt;/b&gt;&lt;/div&gt;&lt;hr&gt;[PK] id : uuid&lt;br&gt;owner_username : character varying(64)&lt;br&gt;manufacturer : character varying(128)&lt;br&gt;model : character varying(128)&lt;br&gt;device_serial : character varying(256)?&lt;br&gt;provider_name : character varying(256)&lt;br&gt;container_id : character varying(512)&lt;br&gt;public_key_fingerprint : character varying(128)&lt;br&gt;[UQ] certificate_serial : character varying(256)&lt;br&gt;[UQ] certificate_fingerprint : character varying(128)&lt;br&gt;certificate_not_after : timestamp with time zone&lt;br&gt;assurance_level : character varying(32)&lt;br&gt;status : character varying(32)&lt;br&gt;first_used_at : timestamp with time zone?&lt;br&gt;suspended_at : timestamp with time zone?&lt;br&gt;revoked_at : timestamp with time zone?&lt;br&gt;created_at : timestamp with time zone&lt;br&gt;updated_at : timestamp with time zone&lt;br&gt;certificate_pem : text?&lt;br&gt;certificate_chain_pem : text?&lt;br&gt;setup_challenge_hash : character varying(128)?&lt;br&gt;setup_challenge_expires_at : timestamp with time zone?&lt;br&gt;last_suspended_at : timestamp with time zone?&lt;br&gt;last_restored_at : timestamp with time zone?" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacing=8;fontSize=9;fillColor=#fff2cc;strokeColor=#d6b656;strokeWidth=1;shadow=0;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="50" y="95" width="720" height="426" />
+        </mxCell>
+        <mxCell id="hardware-auth-table-token_enrollment_requests" value="&lt;div style='font-size:13px'&gt;&lt;b&gt;token_enrollment_requests&lt;/b&gt;&lt;/div&gt;&lt;hr&gt;[PK] id : uuid&lt;br&gt;username : character varying(64)&lt;br&gt;operation : character varying(32)&lt;br&gt;status : character varying(40)&lt;br&gt;requested_by : character varying(128)&lt;br&gt;requested_at : timestamp with time zone&lt;br&gt;expires_at : timestamp with time zone&lt;br&gt;requested_validity_days : integer&lt;br&gt;decided_by : character varying(128)?&lt;br&gt;decided_at : timestamp with time zone?&lt;br&gt;decision_comment : character varying(1000)?&lt;br&gt;[FK] station_id : uuid?&lt;br&gt;station_authorized_at : timestamp with time zone?&lt;br&gt;station_authorization_expires_at : timestamp with time zone?&lt;br&gt;manufacturer : character varying(128)?&lt;br&gt;model : character varying(128)?&lt;br&gt;device_serial : character varying(256)?&lt;br&gt;provider_name : character varying(256)?&lt;br&gt;container_id : character varying(512)?&lt;br&gt;assurance_level : character varying(32)?&lt;br&gt;csr_pem : text?&lt;br&gt;public_key_fingerprint : character varying(128)?&lt;br&gt;certificate_pem : text?&lt;br&gt;certificate_chain_pem : text?&lt;br&gt;certificate_serial : character varying(256)?&lt;br&gt;certificate_fingerprint : character varying(128)?&lt;br&gt;certificate_not_after : timestamp with time zone?&lt;br&gt;proof_challenge_hash : character varying(128)?&lt;br&gt;proof_expires_at : timestamp with time zone?&lt;br&gt;[FK] token_id : uuid?&lt;br&gt;completed_at : timestamp with time zone?&lt;br&gt;failure_code : character varying(128)?&lt;br&gt;failure_message : character varying(500)?&lt;br&gt;enrollment_secret_hash : character varying(128)?&lt;br&gt;enrollment_secret_expires_at : timestamp with time zone?&lt;br&gt;enrollment_secret_attempts : integer&lt;br&gt;enrollment_secret_consumed_at : timestamp with time zone?&lt;br&gt;enrollment_run_secret_hash : character varying(128)?&lt;br&gt;enrollment_run_expires_at : timestamp with time zone?&lt;br&gt;enrollment_run_claimed_at : timestamp with time zone?" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacing=8;fontSize=9;fillColor=#fff2cc;strokeColor=#d6b656;strokeWidth=1;shadow=0;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="825" y="95" width="720" height="682" />
+        </mxCell>
+        <mxCell id="hardware-auth-table-token_setup_challenges" value="&lt;div style='font-size:13px'&gt;&lt;b&gt;token_setup_challenges&lt;/b&gt;&lt;/div&gt;&lt;hr&gt;[PK] id : uuid&lt;br&gt;[FK] token_id : uuid&lt;br&gt;challenge_hash : character varying(128)&lt;br&gt;expires_at : timestamp with time zone&lt;br&gt;attempts : integer&lt;br&gt;consumed_at : timestamp with time zone?&lt;br&gt;requested_ip : character varying(64)?&lt;br&gt;created_at : timestamp with time zone" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacing=8;fontSize=9;fillColor=#fff2cc;strokeColor=#d6b656;strokeWidth=1;shadow=0;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="1600" y="95" width="720" height="170" />
+        </mxCell>
+        <mxCell id="hardware-auth-table-hardware_token_action_requests" value="&lt;div style='font-size:13px'&gt;&lt;b&gt;hardware_token_action_requests&lt;/b&gt;&lt;/div&gt;&lt;hr&gt;[PK] id : uuid&lt;br&gt;[FK] token_id : uuid&lt;br&gt;action : character varying(16)&lt;br&gt;status : character varying(16)&lt;br&gt;requested_by : character varying(128)&lt;br&gt;requested_at : timestamp with time zone&lt;br&gt;decided_by : character varying(128)?&lt;br&gt;decided_at : timestamp with time zone?&lt;br&gt;decision_comment : character varying(1000)?" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacing=8;fontSize=9;fillColor=#fff2cc;strokeColor=#d6b656;strokeWidth=1;shadow=0;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="1600" y="320" width="720" height="186" />
+        </mxCell>
+        <mxCell id="hardware-auth-table-hardware_token_certificate_quarantine" value="&lt;div style='font-size:13px'&gt;&lt;b&gt;hardware_token_certificate_quarantine&lt;/b&gt;&lt;/div&gt;&lt;hr&gt;[PK] certificate_serial : character varying(256)&lt;br&gt;[FK] enrollment_request_id : uuid&lt;br&gt;owner_username : character varying(64)&lt;br&gt;quarantined_at : timestamp with time zone" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacing=8;fontSize=9;fillColor=#fff2cc;strokeColor=#d6b656;strokeWidth=1;shadow=0;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="1600" y="561" width="720" height="106" />
+        </mxCell>
+        <mxCell id="hardware-auth-table-enrollment_stations" value="&lt;div style='font-size:13px'&gt;&lt;b&gt;enrollment_stations&lt;/b&gt;&lt;/div&gt;&lt;hr&gt;[PK] id : uuid&lt;br&gt;name : character varying(128)&lt;br&gt;[UQ] certificate_serial : character varying(256)&lt;br&gt;active : boolean&lt;br&gt;created_by : character varying(128)&lt;br&gt;created_at : timestamp with time zone&lt;br&gt;disabled_at : timestamp with time zone?&lt;br&gt;administrator_username : character varying(128)&lt;br&gt;registered_ip_address : character varying(64)?" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacing=8;fontSize=9;fillColor=#fff2cc;strokeColor=#d6b656;strokeWidth=1;shadow=0;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="50" y="576" width="720" height="186" />
+        </mxCell>
+        <mxCell id="hardware-auth-table-enrollment_station_requests" value="&lt;div style='font-size:13px'&gt;&lt;b&gt;enrollment_station_requests&lt;/b&gt;&lt;/div&gt;&lt;hr&gt;[PK] id : uuid&lt;br&gt;name : character varying(128)&lt;br&gt;host_name : character varying(255)&lt;br&gt;description : character varying(500)?&lt;br&gt;status : character varying(40)&lt;br&gt;requested_by : character varying(128)&lt;br&gt;requested_at : timestamp with time zone&lt;br&gt;expires_at : timestamp with time zone&lt;br&gt;requested_validity_days : integer&lt;br&gt;decided_by : character varying(128)?&lt;br&gt;decided_at : timestamp with time zone?&lt;br&gt;decision_comment : character varying(1000)?&lt;br&gt;bootstrap_code_hash : character varying(128)?&lt;br&gt;bootstrap_expires_at : timestamp with time zone?&lt;br&gt;bootstrap_attempts : integer&lt;br&gt;csr_pem : text?&lt;br&gt;public_key_fingerprint : character varying(128)?&lt;br&gt;certificate_pem : text?&lt;br&gt;certificate_chain_pem : text?&lt;br&gt;certificate_serial : character varying(256)?&lt;br&gt;certificate_fingerprint : character varying(128)?&lt;br&gt;certificate_not_after : timestamp with time zone?&lt;br&gt;proof_challenge_hash : character varying(128)?&lt;br&gt;proof_expires_at : timestamp with time zone?&lt;br&gt;[FK] station_id : uuid?&lt;br&gt;completed_at : timestamp with time zone?&lt;br&gt;failure_code : character varying(128)?&lt;br&gt;failure_message : character varying(500)?&lt;br&gt;administrator_username : character varying(128)" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacing=8;fontSize=9;fillColor=#fff2cc;strokeColor=#d6b656;strokeWidth=1;shadow=0;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="50" y="817" width="720" height="506" />
+        </mxCell>
+        <mxCell id="hardware-auth-edge-1" value="station_id → id" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;strokeColor=#666666;fontSize=9;labelBackgroundColor=#ffffff;" parent="1" edge="1" source="hardware-auth-table-enrollment_stations" target="hardware-auth-table-enrollment_station_requests">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="hardware-auth-edge-2" value="token_id → id; ON DELETE RESTRICT" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;strokeColor=#666666;fontSize=9;labelBackgroundColor=#ffffff;" parent="1" edge="1" source="hardware-auth-table-hardware_tokens" target="hardware-auth-table-hardware_token_action_requests">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="hardware-auth-edge-3" value="enrollment_request_id → id" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;strokeColor=#666666;fontSize=9;labelBackgroundColor=#ffffff;" parent="1" edge="1" source="hardware-auth-table-token_enrollment_requests" target="hardware-auth-table-hardware_token_certificate_quarantine">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="hardware-auth-edge-4" value="station_id → id" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;strokeColor=#666666;fontSize=9;labelBackgroundColor=#ffffff;" parent="1" edge="1" source="hardware-auth-table-enrollment_stations" target="hardware-auth-table-token_enrollment_requests">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="hardware-auth-edge-5" value="token_id → id" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;strokeColor=#666666;fontSize=9;labelBackgroundColor=#ffffff;" parent="1" edge="1" source="hardware-auth-table-hardware_tokens" target="hardware-auth-table-token_enrollment_requests">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="hardware-auth-edge-6" value="token_id → id; ON DELETE CASCADE" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;strokeColor=#666666;fontSize=9;labelBackgroundColor=#ffffff;" parent="1" edge="1" source="hardware-auth-table-hardware_tokens" target="hardware-auth-table-token_setup_challenges">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+  <diagram id="trusted-devices" name="Доверенные рабочие места и программные сертификаты">
+    <mxGraphModel dx="1400" dy="900" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="2600" pageHeight="1400" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="title" value="Доверенные рабочие места и программные сертификаты" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;fontSize=22;fontStyle=1;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="40" y="20" width="2520" height="42" />
+        </mxCell>
+        <mxCell id="trusted-devices-table-trusted_devices" value="&lt;div style='font-size:13px'&gt;&lt;b&gt;trusted_devices&lt;/b&gt;&lt;/div&gt;&lt;hr&gt;[PK] id : uuid&lt;br&gt;name : character varying(128)&lt;br&gt;platform : character varying(32)&lt;br&gt;assurance_level : character varying(32)&lt;br&gt;status : character varying(32)&lt;br&gt;[UQ] public_key_fingerprint : character varying(128)&lt;br&gt;[UQ] certificate_serial : character varying(256)&lt;br&gt;[UQ] certificate_fingerprint : character varying(128)&lt;br&gt;certificate_not_after : timestamp with time zone&lt;br&gt;certificate_pem : text&lt;br&gt;certificate_chain_pem : text&lt;br&gt;proof_challenge_hash : character varying(128)?&lt;br&gt;proof_expires_at : timestamp with time zone?&lt;br&gt;registered_by : character varying(128)&lt;br&gt;registered_at : timestamp with time zone&lt;br&gt;activated_at : timestamp with time zone?&lt;br&gt;last_seen_at : timestamp with time zone?&lt;br&gt;suspended_at : timestamp with time zone?&lt;br&gt;revoked_at : timestamp with time zone?&lt;br&gt;updated_at : timestamp with time zone&lt;br&gt;deleted_at : timestamp with time zone?" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacing=8;fontSize=9;fillColor=#d5e8d4;strokeColor=#82b366;strokeWidth=1;shadow=0;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="50" y="95" width="720" height="378" />
+        </mxCell>
+        <mxCell id="trusted-devices-table-trusted_device_enrollments" value="&lt;div style='font-size:13px'&gt;&lt;b&gt;trusted_device_enrollments&lt;/b&gt;&lt;/div&gt;&lt;hr&gt;[PK] id : uuid&lt;br&gt;[UQ] device_id : uuid&lt;br&gt;device_name : character varying(128)&lt;br&gt;status : character varying(32)&lt;br&gt;validity_days : integer&lt;br&gt;requested_by : character varying(128)&lt;br&gt;requested_at : timestamp with time zone&lt;br&gt;expires_at : timestamp with time zone&lt;br&gt;ticket_secret_hash : character varying(128)&lt;br&gt;ticket_consumed_at : timestamp with time zone?&lt;br&gt;run_secret_hash : character varying(128)?&lt;br&gt;claimed_ip : character varying(64)?&lt;br&gt;completed_at : timestamp with time zone?&lt;br&gt;failure_message : character varying(500)?&lt;br&gt;report_secret_hash : character varying(128)?" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacing=8;fontSize=9;fillColor=#d5e8d4;strokeColor=#82b366;strokeWidth=1;shadow=0;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="825" y="95" width="720" height="282" />
+        </mxCell>
+        <mxCell id="trusted-devices-table-trusted_device_enrollment_requests" value="&lt;div style='font-size:13px'&gt;&lt;b&gt;trusted_device_enrollment_requests&lt;/b&gt;&lt;/div&gt;&lt;hr&gt;[PK] id : uuid&lt;br&gt;device_name : character varying(128)&lt;br&gt;platform : character varying(32)&lt;br&gt;validity_days : integer&lt;br&gt;justification : character varying(1000)&lt;br&gt;inventory_number : character varying(128)?&lt;br&gt;status : character varying(32)&lt;br&gt;requested_by : character varying(128)&lt;br&gt;requested_at : timestamp with time zone&lt;br&gt;decided_by : character varying(128)?&lt;br&gt;decided_at : timestamp with time zone?&lt;br&gt;decision_comment : character varying(1000)?&lt;br&gt;[FK,UQ] enrollment_id : uuid?&lt;br&gt;package_issued_at : timestamp with time zone?&lt;br&gt;package_sha256 : character varying(64)?&lt;br&gt;completed_at : timestamp with time zone?&lt;br&gt;failure_message : character varying(500)?" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacing=8;fontSize=9;fillColor=#d5e8d4;strokeColor=#82b366;strokeWidth=1;shadow=0;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="1600" y="95" width="720" height="314" />
+        </mxCell>
+        <mxCell id="trusted-devices-table-trusted_device_deletion_requests" value="&lt;div style='font-size:13px'&gt;&lt;b&gt;trusted_device_deletion_requests&lt;/b&gt;&lt;/div&gt;&lt;hr&gt;[PK] id : uuid&lt;br&gt;[FK] device_id : uuid&lt;br&gt;status : character varying(16)&lt;br&gt;requested_by : character varying(128)&lt;br&gt;requested_at : timestamp with time zone&lt;br&gt;decided_by : character varying(128)?&lt;br&gt;decided_at : timestamp with time zone?&lt;br&gt;decision_comment : character varying(1000)?" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacing=8;fontSize=9;fillColor=#d5e8d4;strokeColor=#82b366;strokeWidth=1;shadow=0;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="825" y="432" width="720" height="170" />
+        </mxCell>
+        <mxCell id="trusted-devices-table-trusted_device_auth_grants" value="&lt;div style='font-size:13px'&gt;&lt;b&gt;trusted_device_auth_grants&lt;/b&gt;&lt;/div&gt;&lt;hr&gt;[PK] id : uuid&lt;br&gt;[FK] device_id : uuid&lt;br&gt;[UQ] token_hash : character varying(128)&lt;br&gt;device_certificate_serial : character varying(256)&lt;br&gt;source_ip : character varying(64)?&lt;br&gt;created_at : timestamp with time zone&lt;br&gt;expires_at : timestamp with time zone&lt;br&gt;consumed_at : timestamp with time zone?&lt;br&gt;consumed_by_username : character varying(128)?&lt;br&gt;consumed_by_certificate_serial : character varying(256)?" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacing=8;fontSize=9;fillColor=#d5e8d4;strokeColor=#82b366;strokeWidth=1;shadow=0;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="1600" y="464" width="720" height="202" />
+        </mxCell>
+        <mxCell id="trusted-devices-table-trusted_device_sessions" value="&lt;div style='font-size:13px'&gt;&lt;b&gt;trusted_device_sessions&lt;/b&gt;&lt;/div&gt;&lt;hr&gt;[PK] id : uuid&lt;br&gt;[FK] device_id : uuid&lt;br&gt;[UQ] token_hash : character varying(128)&lt;br&gt;username : character varying(128)&lt;br&gt;user_certificate_serial : character varying(256)&lt;br&gt;source_ip : character varying(64)?&lt;br&gt;created_at : timestamp with time zone&lt;br&gt;expires_at : timestamp with time zone&lt;br&gt;last_seen_at : timestamp with time zone&lt;br&gt;revoked_at : timestamp with time zone?" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacing=8;fontSize=9;fillColor=#d5e8d4;strokeColor=#82b366;strokeWidth=1;shadow=0;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="50" y="528" width="720" height="202" />
+        </mxCell>
+        <mxCell id="trusted-devices-table-software_certificate_enrollments" value="&lt;div style='font-size:13px'&gt;&lt;b&gt;software_certificate_enrollments&lt;/b&gt;&lt;/div&gt;&lt;hr&gt;[PK] id : uuid&lt;br&gt;username : character varying(64)&lt;br&gt;[FK] trusted_device_id : uuid&lt;br&gt;status : character varying(32)&lt;br&gt;requested_by : character varying(128)&lt;br&gt;requested_at : timestamp with time zone&lt;br&gt;expires_at : timestamp with time zone&lt;br&gt;validity_days : integer&lt;br&gt;enrollment_secret_hash : character varying(128)&lt;br&gt;enrollment_secret_consumed_at : timestamp with time zone?&lt;br&gt;run_secret_hash : character varying(128)?&lt;br&gt;claimed_at : timestamp with time zone?&lt;br&gt;claimed_ip : character varying(64)?&lt;br&gt;device_challenge_hash : character varying(128)&lt;br&gt;csr_pem : text?&lt;br&gt;certificate_pem : text?&lt;br&gt;certificate_chain_pem : text?&lt;br&gt;certificate_serial : character varying(256)?&lt;br&gt;certificate_fingerprint : character varying(128)?&lt;br&gt;certificate_not_after : timestamp with time zone?&lt;br&gt;proof_challenge_hash : character varying(128)?&lt;br&gt;proof_expires_at : timestamp with time zone?&lt;br&gt;completed_at : timestamp with time zone?&lt;br&gt;failure_message : character varying(500)?&lt;br&gt;key_platform : character varying(16)?&lt;br&gt;key_provider : character varying(128)?&lt;br&gt;key_protection : character varying(32)?&lt;br&gt;key_attestation_level : character varying(32)?" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacing=8;fontSize=9;fillColor=#d5e8d4;strokeColor=#82b366;strokeWidth=1;shadow=0;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="825" y="657" width="720" height="490" />
+        </mxCell>
+        <mxCell id="trusted-devices-edge-1" value="trusted_device_id → id" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;strokeColor=#666666;fontSize=9;labelBackgroundColor=#ffffff;" parent="1" edge="1" source="trusted-devices-table-trusted_devices" target="trusted-devices-table-software_certificate_enrollments">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="trusted-devices-edge-2" value="device_id → id" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;strokeColor=#666666;fontSize=9;labelBackgroundColor=#ffffff;" parent="1" edge="1" source="trusted-devices-table-trusted_devices" target="trusted-devices-table-trusted_device_auth_grants">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="trusted-devices-edge-3" value="device_id → id; ON DELETE RESTRICT" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;strokeColor=#666666;fontSize=9;labelBackgroundColor=#ffffff;" parent="1" edge="1" source="trusted-devices-table-trusted_devices" target="trusted-devices-table-trusted_device_deletion_requests">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="trusted-devices-edge-4" value="enrollment_id → id; ON DELETE RESTRICT" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;startArrow=ERone;startFill=0;endArrow=ERone;endFill=0;strokeColor=#666666;fontSize=9;labelBackgroundColor=#ffffff;" parent="1" edge="1" source="trusted-devices-table-trusted_device_enrollments" target="trusted-devices-table-trusted_device_enrollment_requests">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="trusted-devices-edge-5" value="device_id → id" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;strokeColor=#666666;fontSize=9;labelBackgroundColor=#ffffff;" parent="1" edge="1" source="trusted-devices-table-trusted_devices" target="trusted-devices-table-trusted_device_sessions">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+  <diagram id="audit-control" name="Аудит, оповещения и контроль доступа">
+    <mxGraphModel dx="1400" dy="900" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="2600" pageHeight="1400" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="title" value="Аудит, оповещения и контроль доступа" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;fontSize=22;fontStyle=1;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="40" y="20" width="2520" height="42" />
+        </mxCell>
+        <mxCell id="audit-control-table-audit_logs" value="&lt;div style='font-size:13px'&gt;&lt;b&gt;audit_logs&lt;/b&gt;&lt;/div&gt;&lt;hr&gt;[PK] id : bigint&lt;br&gt;created_at : timestamp with time zone&lt;br&gt;correlation_id : uuid&lt;br&gt;[FK] event_type_id : integer&lt;br&gt;[FK] source_id : integer&lt;br&gt;[FK] result_id : integer&lt;br&gt;[FK] severity_id : integer&lt;br&gt;[FK] action_id : integer&lt;br&gt;[FK] object_type_id : integer&lt;br&gt;actor_username : character varying(128)&lt;br&gt;actor_role : character varying(64)?&lt;br&gt;actor_groups : text?&lt;br&gt;object_name : character varying(255)?&lt;br&gt;ip_address : character varying(64)?&lt;br&gt;message : text?&lt;br&gt;previous_hash : bytea?&lt;br&gt;entry_hash : bytea&lt;br&gt;session_id : uuid?&lt;br&gt;hash_schema_version : smallint&lt;br&gt;target_operation : character varying(255)?&lt;br&gt;target_status : integer?&lt;br&gt;duration_ms : integer?&lt;br&gt;rows_affected : integer?" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacing=8;fontSize=9;fillColor=#f8cecc;strokeColor=#b85450;strokeWidth=1;shadow=0;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="50" y="95" width="560" height="410" />
+        </mxCell>
+        <mxCell id="audit-control-table-audit_event_types" value="&lt;div style='font-size:13px'&gt;&lt;b&gt;audit_event_types&lt;/b&gt;&lt;/div&gt;&lt;hr&gt;[PK] id : integer&lt;br&gt;[UQ] code : character varying(64)&lt;br&gt;name : character varying(128)" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacing=8;fontSize=9;fillColor=#f8cecc;strokeColor=#b85450;strokeWidth=1;shadow=0;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="665" y="95" width="560" height="90" />
+        </mxCell>
+        <mxCell id="audit-control-table-audit_sources" value="&lt;div style='font-size:13px'&gt;&lt;b&gt;audit_sources&lt;/b&gt;&lt;/div&gt;&lt;hr&gt;[PK] id : integer&lt;br&gt;[UQ] code : character varying(64)&lt;br&gt;name : character varying(128)" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacing=8;fontSize=9;fillColor=#f8cecc;strokeColor=#b85450;strokeWidth=1;shadow=0;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="1280" y="95" width="560" height="90" />
+        </mxCell>
+        <mxCell id="audit-control-table-audit_results" value="&lt;div style='font-size:13px'&gt;&lt;b&gt;audit_results&lt;/b&gt;&lt;/div&gt;&lt;hr&gt;[PK] id : integer&lt;br&gt;[UQ] code : character varying(64)&lt;br&gt;name : character varying(128)" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacing=8;fontSize=9;fillColor=#f8cecc;strokeColor=#b85450;strokeWidth=1;shadow=0;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="1895" y="95" width="560" height="90" />
+        </mxCell>
+        <mxCell id="audit-control-table-audit_severity_levels" value="&lt;div style='font-size:13px'&gt;&lt;b&gt;audit_severity_levels&lt;/b&gt;&lt;/div&gt;&lt;hr&gt;[PK] id : integer&lt;br&gt;[UQ] code : character varying(32)&lt;br&gt;name : character varying(128)" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacing=8;fontSize=9;fillColor=#f8cecc;strokeColor=#b85450;strokeWidth=1;shadow=0;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="665" y="240" width="560" height="90" />
+        </mxCell>
+        <mxCell id="audit-control-table-audit_actions" value="&lt;div style='font-size:13px'&gt;&lt;b&gt;audit_actions&lt;/b&gt;&lt;/div&gt;&lt;hr&gt;[PK] id : integer&lt;br&gt;[UQ] code : character varying(64)&lt;br&gt;name : character varying(128)" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacing=8;fontSize=9;fillColor=#f8cecc;strokeColor=#b85450;strokeWidth=1;shadow=0;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="1280" y="240" width="560" height="90" />
+        </mxCell>
+        <mxCell id="audit-control-table-audit_object_types" value="&lt;div style='font-size:13px'&gt;&lt;b&gt;audit_object_types&lt;/b&gt;&lt;/div&gt;&lt;hr&gt;[PK] id : integer&lt;br&gt;[UQ] code : character varying(64)&lt;br&gt;name : character varying(128)" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacing=8;fontSize=9;fillColor=#f8cecc;strokeColor=#b85450;strokeWidth=1;shadow=0;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="1895" y="240" width="560" height="90" />
+        </mxCell>
+        <mxCell id="audit-control-table-security_alerts" value="&lt;div style='font-size:13px'&gt;&lt;b&gt;security_alerts&lt;/b&gt;&lt;/div&gt;&lt;hr&gt;[PK] id : uuid&lt;br&gt;correlation_id : uuid&lt;br&gt;[FK] audit_log_id : bigint?&lt;br&gt;event_type : character varying(128)&lt;br&gt;severity : character varying(16)&lt;br&gt;actor_username : character varying(128)&lt;br&gt;object_name : character varying(255)?&lt;br&gt;message : text?&lt;br&gt;status : character varying(24)&lt;br&gt;created_at : timestamp with time zone&lt;br&gt;acknowledged_at : timestamp with time zone?&lt;br&gt;acknowledged_by : character varying(128)?" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacing=8;fontSize=9;fillColor=#f8cecc;strokeColor=#b85450;strokeWidth=1;shadow=0;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="665" y="385" width="560" height="234" />
+        </mxCell>
+        <mxCell id="audit-control-table-notification_outbox" value="&lt;div style='font-size:13px'&gt;&lt;b&gt;notification_outbox&lt;/b&gt;&lt;/div&gt;&lt;hr&gt;[PK] id : uuid&lt;br&gt;[FK] alert_id : uuid&lt;br&gt;destination : character varying(32)&lt;br&gt;status : character varying(24)&lt;br&gt;attempt_count : integer&lt;br&gt;next_attempt_at : timestamp with time zone&lt;br&gt;delivered_at : timestamp with time zone?&lt;br&gt;last_error : character varying(500)?&lt;br&gt;created_at : timestamp with time zone" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacing=8;fontSize=9;fillColor=#f8cecc;strokeColor=#b85450;strokeWidth=1;shadow=0;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="1280" y="385" width="560" height="186" />
+        </mxCell>
+        <mxCell id="audit-control-table-access_review_campaigns" value="&lt;div style='font-size:13px'&gt;&lt;b&gt;access_review_campaigns&lt;/b&gt;&lt;/div&gt;&lt;hr&gt;[PK] id : uuid&lt;br&gt;status : character varying(24)&lt;br&gt;created_by : character varying(128)&lt;br&gt;created_at : timestamp with time zone&lt;br&gt;due_at : timestamp with time zone&lt;br&gt;completed_at : timestamp with time zone?" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacing=8;fontSize=9;fillColor=#f8cecc;strokeColor=#b85450;strokeWidth=1;shadow=0;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="1895" y="385" width="560" height="138" />
+        </mxCell>
+        <mxCell id="audit-control-table-access_review_items" value="&lt;div style='font-size:13px'&gt;&lt;b&gt;access_review_items&lt;/b&gt;&lt;/div&gt;&lt;hr&gt;[PK] id : uuid&lt;br&gt;[FK] campaign_id : uuid&lt;br&gt;[FK] policy_id : uuid?&lt;br&gt;username : character varying(64)&lt;br&gt;resource_code : character varying(128)&lt;br&gt;decision : character varying(24)&lt;br&gt;reviewed_by : character varying(128)?&lt;br&gt;reviewed_at : timestamp with time zone?&lt;br&gt;comment : character varying(1000)?" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacing=8;fontSize=9;fillColor=#f8cecc;strokeColor=#b85450;strokeWidth=1;shadow=0;" parent="1" vertex="1">
+          <mxGeometry as="geometry" x="50" y="560" width="560" height="186" />
+        </mxCell>
+        <mxCell id="audit-control-edge-1" value="campaign_id → id; ON DELETE CASCADE" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;strokeColor=#666666;fontSize=9;labelBackgroundColor=#ffffff;" parent="1" edge="1" source="audit-control-table-access_review_campaigns" target="audit-control-table-access_review_items">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="audit-control-edge-2" value="action_id → id" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;strokeColor=#666666;fontSize=9;labelBackgroundColor=#ffffff;" parent="1" edge="1" source="audit-control-table-audit_actions" target="audit-control-table-audit_logs">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="audit-control-edge-3" value="event_type_id → id" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;strokeColor=#666666;fontSize=9;labelBackgroundColor=#ffffff;" parent="1" edge="1" source="audit-control-table-audit_event_types" target="audit-control-table-audit_logs">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="audit-control-edge-4" value="object_type_id → id" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;strokeColor=#666666;fontSize=9;labelBackgroundColor=#ffffff;" parent="1" edge="1" source="audit-control-table-audit_object_types" target="audit-control-table-audit_logs">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="audit-control-edge-5" value="result_id → id" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;strokeColor=#666666;fontSize=9;labelBackgroundColor=#ffffff;" parent="1" edge="1" source="audit-control-table-audit_results" target="audit-control-table-audit_logs">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="audit-control-edge-6" value="severity_id → id" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;strokeColor=#666666;fontSize=9;labelBackgroundColor=#ffffff;" parent="1" edge="1" source="audit-control-table-audit_severity_levels" target="audit-control-table-audit_logs">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="audit-control-edge-7" value="source_id → id" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;strokeColor=#666666;fontSize=9;labelBackgroundColor=#ffffff;" parent="1" edge="1" source="audit-control-table-audit_sources" target="audit-control-table-audit_logs">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="audit-control-edge-8" value="alert_id → id; ON DELETE CASCADE" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;strokeColor=#666666;fontSize=9;labelBackgroundColor=#ffffff;" parent="1" edge="1" source="audit-control-table-security_alerts" target="audit-control-table-notification_outbox">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+        <mxCell id="audit-control-edge-9" value="audit_log_id → id" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;strokeColor=#666666;fontSize=9;labelBackgroundColor=#ffffff;" parent="1" edge="1" source="audit-control-table-audit_logs" target="audit-control-table-security_alerts">
+          <mxGeometry as="geometry" relative="1" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

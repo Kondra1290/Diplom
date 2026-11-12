@@ -118,7 +118,7 @@ olcAccess: {1}to dn.exact="cn=admins,${GROUPS_DN}" attrs=member,uniqueMember,mem
 olcAccess: {2}to dn.exact="${USERS_DN}" by dn.exact="${MANAGER_DN}" write by * break
 olcAccess: {3}to dn.subtree="${USERS_DN}" by dn.exact="${MANAGER_DN}" manage by * break
 olcAccess: {4}to dn.exact="${GROUPS_DN}" by dn.exact="${MANAGER_DN}" write by * break
-olcAccess: {5}to dn.regex="^cn=(employees|grafana-users|privileged-resource-users|postgres-demo-readers|postgres-demo-editors|resource-[a-z0-9-]+-users),ou=Groups,dc=corp,dc=test$" by dn.exact="${MANAGER_DN}" manage by * break
+olcAccess: {5}to dn.regex="^cn=(employees|grafana-users|privileged-resource-users|postgres-demo-readers|postgres-demo-editors|resource-[a-z0-9._-]+-users),ou=Groups,dc=corp,dc=test$" by dn.exact="${MANAGER_DN}" manage by * break
 olcAccess: {6}to dn.subtree="${GROUPS_DN}" by dn.exact="${MANAGER_DN}" read by * break
 EOF
 

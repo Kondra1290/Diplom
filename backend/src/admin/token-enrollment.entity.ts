@@ -10,30 +10,7 @@ import {
 import {
   HardwareToken,
   HardwareTokenAssuranceLevel,
-  HardwareTokenStatus,
 } from '../auth/hardware-token.entity';
-
-export interface HardwareTokenBindingSnapshot {
-  ownerUsername: string;
-  manufacturer: string;
-  model: string;
-  deviceSerial: string | null;
-  providerName: string;
-  containerId: string;
-  publicKeyFingerprint: string;
-  certificateSerial: string;
-  certificateFingerprint: string;
-  certificateNotAfter: string;
-  certificatePem: string;
-  certificateChainPem: string;
-  assuranceLevel: HardwareTokenAssuranceLevel;
-  status: HardwareTokenStatus;
-  firstUsedAt: string | null;
-  suspendedAt: string | null;
-  lastSuspendedAt: string | null;
-  lastRestoredAt: string | null;
-  revokedAt: string | null;
-}
 
 export type TokenEnrollmentOperation = 'NEW' | 'REENROLL' | 'REPLACE';
 export type TokenEnrollmentStatus =
@@ -80,6 +57,13 @@ export class TokenEnrollmentRequest {
 
   @Column({ name: 'decided_at', type: 'timestamptz', nullable: true })
   decidedAt!: Date | null;
+
+  @Column({
+    name: 'activation_expires_at',
+    type: 'timestamptz',
+    nullable: true,
+  })
+  activationExpiresAt!: Date | null;
 
   @Column({
     name: 'decision_comment',
@@ -245,41 +229,6 @@ export class TokenEnrollmentRequest {
   @ManyToOne(() => HardwareToken, { nullable: true, eager: true })
   @JoinColumn({ name: 'token_id' })
   token!: HardwareToken | null;
-
-  @ManyToOne(() => HardwareToken, { nullable: true, eager: true })
-  @JoinColumn({ name: 'test_rebind_source_id' })
-  testRebindSourceToken!: HardwareToken | null;
-
-  @Column({
-    name: 'test_rebind_source_owner',
-    type: 'varchar',
-    length: 64,
-    nullable: true,
-  })
-  testRebindSourceOwner!: string | null;
-
-  @Column({
-    name: 'test_rebind_source_certificate_serial',
-    type: 'varchar',
-    length: 256,
-    nullable: true,
-  })
-  testRebindSourceCertificateSerial!: string | null;
-
-  @Column({
-    name: 'test_rebind_source_device_serial',
-    type: 'varchar',
-    length: 256,
-    nullable: true,
-  })
-  testRebindSourceDeviceSerial!: string | null;
-
-  @Column({
-    name: 'test_rebind_source_snapshot',
-    type: 'jsonb',
-    nullable: true,
-  })
-  testRebindSourceSnapshot!: HardwareTokenBindingSnapshot | null;
 
   @Column({ name: 'completed_at', type: 'timestamptz', nullable: true })
   completedAt!: Date | null;

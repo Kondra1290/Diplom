@@ -1,4 +1,7 @@
-import { DemoCertificateRegistryService } from './demo-certificate-registry.service';
+import {
+  DemoCertificateRegistryService,
+  isExcludedFromSoftwareCertificateRegistry,
+} from './demo-certificate-registry.service';
 
 describe('DemoCertificateRegistryService', () => {
   const certificate = {
@@ -18,7 +21,41 @@ describe('DemoCertificateRegistryService', () => {
     return { service, repository };
   }
 
-  it('treats an active software certificate as bound to its CN user', async () => {
+  it('does not hide a software certificate for the protected administrator', () => {
+    expect(
+      isExcludedFromSoftwareCertificateRegistry(
+        {
+          sourceFilename: 'admin1-software-cert.pem',
+          serialNumber: 'SOFTWARE01',
+          commonName: 'admin1',
+        },
+        {
+          ADMIN_HARDWARE_CERTIFICATE_REQUIRED: 'true',
+          ADMIN_HARDWARE_USERNAME: 'admin1',
+          ADMIN_HARDWARE_CERTIFICATE_SERIALS: 'HARDWARE01',
+        },
+      ),
+    ).toBe(false);
+  });
+
+  it('keeps the configured hardware certificate outside the software registry', () => {
+    expect(
+      isExcludedFromSoftwareCertificateRegistry(
+        {
+          sourceFilename: 'admin1-cert.pem',
+          serialNumber: 'HARDWARE01',
+          commonName: 'admin1',
+        },
+        {
+          ADMIN_HARDWARE_CERTIFICATE_REQUIRED: 'true',
+          ADMIN_HARDWARE_USERNAME: 'admin1',
+          ADMIN_HARDWARE_CERTIFICATE_SERIALS: 'HARDWARE01',
+        },
+      ),
+    ).toBe(true);
+  });
+
+  it('treats an active software certificate as bound to its URI SAN user', async () => {
     const { service } = createService();
 
     await expect(service.hasBoundCertificateForUser('IVANOV')).resolves.toBe(

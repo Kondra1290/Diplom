@@ -6,8 +6,9 @@ const projectRoot = resolve(import.meta.dirname, '..');
 const distRoot = resolve(projectRoot, 'frontend/dist');
 const keyPath = resolve(projectRoot, 'backend/certs/server-key.pem');
 const certPath = resolve(projectRoot, 'backend/certs/server-cert.pem');
-const host = 'localhost';
+const host = process.env.FRONTEND_HOST?.trim() || '::';
 const port = 5173;
+const displayHost = host.includes(':') ? `[${host}]` : host;
 
 for (const required of [distRoot, keyPath, certPath, join(distRoot, 'index.html')]) {
   if (!existsSync(required)) throw new Error(`Production frontend file is missing: ${required}`);
@@ -47,7 +48,10 @@ const server = createServer(
       return;
     }
 
-    const pathname = new URL(request.url ?? '/', `https://${host}:${port}`).pathname;
+    const pathname = new URL(
+      request.url ?? '/',
+      `https://${displayHost}:${port}`,
+    ).pathname;
     const relative = normalize(decodeURIComponent(pathname)).replace(/^([/\\])+/, '');
     let filePath = resolve(distRoot, relative || 'index.html');
     if (!filePath.startsWith(`${distRoot}\\`) && filePath !== distRoot) {
@@ -69,6 +73,8 @@ const server = createServer(
   },
 );
 
-server.listen(port, host, () => {
-  process.stdout.write(`Production frontend is listening on https://${host}:${port}\n`);
+server.listen({ port, host, ipv6Only: false }, () => {
+  process.stdout.write(
+    `Production frontend is listening on https://${displayHost}:${port}\n`,
+  );
 });

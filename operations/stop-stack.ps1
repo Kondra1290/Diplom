@@ -103,6 +103,18 @@ function Test-ProjectProcess {
     'frontend' {
       return $processDetails.ProcessName -eq 'node'
     }
+    'trusted-workstation-agent' {
+      $agentPath = Join-Path $script:ProjectRoot 'operations\trusted-workstation-agent.ps1'
+      $installedAgentPath = Join-Path $env:LOCALAPPDATA 'PasswordManager\trusted-workstation-agent.ps1'
+      $processRecord = Get-CimInstance Win32_Process -Filter "ProcessId = $ProcessId" -ErrorAction SilentlyContinue
+      return (
+        $processDetails.ProcessName -eq 'powershell' -and
+        (
+          $processRecord.CommandLine -like "*$agentPath*" -or
+          $processRecord.CommandLine -like "*$installedAgentPath*"
+        )
+      )
+    }
     'opa' {
       return $executablePath -ieq (Join-Path $script:ProjectRoot 'opa\opa.exe')
     }
@@ -202,6 +214,7 @@ if ($state) {
 
 if ($IncludeUntracked) {
   Start-Sleep -Milliseconds 500
+  Stop-UntrackedProjectService -ServiceName 'trusted-workstation-agent' -Port 3546
   Stop-UntrackedProjectService -ServiceName 'frontend' -Port 5173
   Stop-UntrackedProjectService -ServiceName 'backend' -Port 3000
 

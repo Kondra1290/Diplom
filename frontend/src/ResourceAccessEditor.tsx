@@ -64,6 +64,14 @@ function resourceServiceLabel(
     return "PostgreSQL: демонстрационная база данных";
   }
 
+  if (connectorType === "ssh_broker") {
+    return "SSH: сервер Linux";
+  }
+
+  if (connectorType === "mail_broker") {
+    return "Outlook: электронная почта";
+  }
+
   return (
     [...resources].sort(
       (left, right) => left.name.length - right.name.length,
@@ -141,7 +149,7 @@ export function ResourceAccessEditor({
   const assignedCodes = new Set(value.map((item) => item.resourceCode));
   const normalizedUsername = username.trim().toLowerCase();
   const serviceGroups = groupResourceServices(resources).map((group) =>
-    group.primaryResource.code === "postgres-demo"
+    group.primaryResource.connectorType === "postgres_broker"
       ? {
           ...group,
           credentialReferences: group.credentialReferences.filter(
@@ -162,7 +170,7 @@ export function ResourceAccessEditor({
     (group) => group.key === selectedServiceKey,
   );
   const effectiveCredentialReferenceId =
-    selectedService?.primaryResource.code === "postgres-demo"
+    selectedService?.primaryResource.connectorType === "postgres_broker"
       ? (selectedService.credentialReferences[0]?.id ?? "")
       : selectedCredentialReferenceId;
   const policyAssignment = value.find(
@@ -261,7 +269,7 @@ export function ResourceAccessEditor({
                 (group) => group.key === serviceKey,
               );
               setSelectedCredentialReferenceId(
-                service?.primaryResource.code === "postgres-demo"
+                service?.primaryResource.connectorType === "postgres_broker"
                   ? (service.credentialReferences[0]?.id ?? "")
                   : "",
               );
@@ -270,7 +278,7 @@ export function ResourceAccessEditor({
         </label>
 
         {selectedService &&
-          selectedService.primaryResource.code !== "postgres-demo" && (
+          selectedService.primaryResource.connectorType !== "postgres_broker" && (
             <label className="resource-picker">
               Учётная запись
               <ScrollableSelect
@@ -287,7 +295,7 @@ export function ResourceAccessEditor({
             </label>
           )}
 
-        {selectedService?.primaryResource.code === "postgres-demo" && (
+        {selectedService?.primaryResource.connectorType === "postgres_broker" && (
           <div className="resource-picker">
             <span>Персональная учётная запись</span>
             <small>
@@ -328,7 +336,7 @@ export function ResourceAccessEditor({
             (reference) => reference.id === assignment.credentialReferenceId,
           );
           const usesPersonalPostgresAccount =
-            assignment.resourceCode === "postgres-demo";
+            service?.primaryResource.connectorType === "postgres_broker";
           return (
             <div className="resource-access-item" key={assignment.resourceCode}>
               <div className="resource-access-name">
@@ -414,7 +422,6 @@ export function ResourceAccessEditor({
           >
             <div className="access-details-heading">
               <div>
-                <p className="eyebrow">Индивидуальные условия пользователя</p>
                 <h2 id="user-policy-title">
                   {policyResource?.name ?? policyAssignment.resourceCode}
                 </h2>

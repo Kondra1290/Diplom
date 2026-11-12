@@ -2,10 +2,12 @@ import { ConflictException, NotFoundException } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { DataSource } from 'typeorm';
 
+import { AccessSessionService } from '../access/access-session.service';
 import { AuditService } from '../audit/audit.service';
 import { DemoCertificateRegistryService } from '../auth/demo-certificate-registry.service';
 import { DemoCertificateRevocation } from '../auth/demo-certificate-revocation.entity';
 import { HardwareTokenValidationService } from '../auth/hardware-token-validation.service';
+import { TrustedDeviceAccessService } from '../auth/trusted-device-access.service';
 import { LdapService } from '../ldap/ldap.service';
 import { DemoCertificateAdministrationService } from './certificate-administration.service';
 
@@ -28,6 +30,12 @@ describe('DemoCertificateAdministrationService', () => {
   const ldapService = {
     findExistingUsernames: jest.fn(),
   };
+  const accessSessions = {
+    closeUserSessions: jest.fn().mockResolvedValue(0),
+  };
+  const trustedDeviceSessions = {
+    revokeUserCertificateSessions: jest.fn().mockResolvedValue(0),
+  };
   let service: DemoCertificateAdministrationService;
 
   beforeEach(async () => {
@@ -39,16 +47,22 @@ describe('DemoCertificateAdministrationService', () => {
       (usernames: string[]) =>
         new Set(usernames.map((username) => username.toLowerCase())),
     );
-    demoCertificates.listKnownCertificates.mockImplementation(() => {
-      const actual = jest.requireActual<{
-        DemoCertificateRegistryService: new (...args: never[]) => {
-          listKnownCertificates(): unknown[];
-        };
-      }>('../auth/demo-certificate-registry.service');
-      return new actual.DemoCertificateRegistryService(
-        {} as never,
-      ).listKnownCertificates();
-    });
+    demoCertificates.listKnownCertificates.mockReturnValue([
+      {
+        sourceFilename: 'admin1-CERT01-cert.pem',
+        serialNumber: 'CERT01',
+        commonName: 'admin1',
+        validFrom: new Date('2026-01-01T00:00:00Z'),
+        validTo: new Date('2028-01-01T00:00:00Z'),
+      },
+      {
+        sourceFilename: 'admin2-CERT02-cert.pem',
+        serialNumber: 'CERT02',
+        commonName: 'admin2',
+        validFrom: new Date('2026-01-01T00:00:00Z'),
+        validTo: new Date('2028-01-01T00:00:00Z'),
+      },
+    ]);
 
     const module = await Test.createTestingModule({
       providers: [
@@ -72,6 +86,14 @@ describe('DemoCertificateAdministrationService', () => {
         {
           provide: LdapService,
           useValue: ldapService,
+        },
+        {
+          provide: AccessSessionService,
+          useValue: accessSessions,
+        },
+        {
+          provide: TrustedDeviceAccessService,
+          useValue: trustedDeviceSessions,
         },
       ],
     }).compile();
@@ -101,11 +123,7 @@ describe('DemoCertificateAdministrationService', () => {
           status: 'ACTIVE',
         }),
         expect.objectContaining({
-          commonName: 'ivanov',
-          status: 'ACTIVE',
-        }),
-        expect.objectContaining({
-          commonName: 'petrov',
+          commonName: 'admin2',
           status: 'ACTIVE',
         }),
       ]),
@@ -131,19 +149,19 @@ describe('DemoCertificateAdministrationService', () => {
       find: jest.fn().mockResolvedValue([]),
     });
     const initial = await service.findKnownDemoCertificates();
-    const petrov = initial.find(
-      (certificate) => certificate.commonName === 'petrov',
+    const admin2 = initial.find(
+      (certificate) => certificate.commonName === 'admin2',
     );
-    expect(petrov).toBeDefined();
+    expect(admin2).toBeDefined();
 
     hardwareTokens.listRegisteredCertificateSerials.mockResolvedValueOnce([
-      petrov!.serialNumber,
+      admin2!.serialNumber,
     ]);
     const separated = await service.findKnownDemoCertificates();
 
     expect(separated).not.toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ serialNumber: petrov!.serialNumber }),
+        expect.objectContaining({ serialNumber: admin2!.serialNumber }),
       ]),
     );
   });
@@ -261,6 +279,18 @@ describe('DemoCertificateAdministrationService', () => {
         userExists: true,
       },
       {
+        id: 'token:PENDING',
+        kind: 'TOKEN',
+        username: 'sidorov',
+        serialNumber: 'PENDING',
+        boundAt: new Date('2026-04-02T00:00:00Z'),
+        endsAt: new Date('2027-04-02T00:00:00Z'),
+        lastSuspendedAt: null,
+        lastRestoredAt: null,
+        status: 'PENDING',
+        userExists: true,
+      },
+      {
         id: 'certificate:PETROV',
         kind: 'CERTIFICATE',
         username: 'petrov',
@@ -290,6 +320,11 @@ describe('DemoCertificateAdministrationService', () => {
         }),
       ]),
     );
+    expect(
+      (await service.findCurrentAuthenticationBindings()).some(
+        (binding) => binding.id === 'certificate:OLD',
+      ),
+    ).toBe(false);
   });
 
   it('rejects revocation of an unknown serial number', async () => {
@@ -333,7 +368,7 @@ describe('DemoCertificateAdministrationService', () => {
     expect(dataSource.transaction).not.toHaveBeenCalled();
   });
 
-  it('rejects demo certificate issuance for a hardware-token owner', async () => {
+  it('rejects software certificate issuance for a hardware-token owner', async () => {
     hardwareTokens.hasBoundTokenForOwner.mockResolvedValueOnce(true);
 
     await expect(service.assertIssuanceAllowed('ivanov')).rejects.toThrow(
@@ -343,19 +378,37 @@ describe('DemoCertificateAdministrationService', () => {
     expect(demoCertificates.hasBoundCertificateForUser).not.toHaveBeenCalled();
   });
 
+  it('rechecks the binding immediately before publishing an issued certificate', async () => {
+    demoCertificates.hasBoundCertificateForUser.mockResolvedValueOnce(true);
+
+    await expect(
+      service.registerIssuedPublicCertificate('Ivanov', 'not-a-certificate'),
+    ).rejects.toThrow(
+      'Для пользователя уже существует действующий программный сертификат',
+    );
+    expect(demoCertificates.hasBoundCertificateForUser).toHaveBeenCalledWith(
+      'ivanov',
+    );
+    expect(
+      (await service.findCurrentAuthenticationBindings()).map(
+        (item) => item.id,
+      ),
+    ).not.toContain('token:PENDING');
+  });
+
   it('does not restore an irreversibly revoked certificate', async () => {
     const find = jest.fn().mockResolvedValue([]);
     dataSource.getRepository.mockReturnValue({ find });
     const known = await service.findKnownDemoCertificates();
-    const petrov = known.find(
-      (certificate) => certificate.commonName === 'petrov',
+    const admin2 = known.find(
+      (certificate) => certificate.commonName === 'admin2',
     );
-    expect(petrov).toBeDefined();
+    expect(admin2).toBeDefined();
 
     const repository = {
       findOneBy: jest.fn().mockResolvedValue({
-        serialNumber: petrov!.serialNumber,
-        commonName: 'petrov',
+        serialNumber: admin2!.serialNumber,
+        commonName: 'admin2',
         active: true,
         lifecycleStatus: 'REVOKED',
       }),
@@ -369,7 +422,7 @@ describe('DemoCertificateAdministrationService', () => {
     );
 
     await expect(
-      service.restore(petrov!.serialNumber, {
+      service.restore(admin2!.serialNumber, {
         actor: {
           username: 'admin1',
           displayName: 'Admin User',
@@ -385,10 +438,10 @@ describe('DemoCertificateAdministrationService', () => {
     const find = jest.fn().mockResolvedValue([]);
     dataSource.getRepository.mockReturnValue({ find });
     const known = await service.findKnownDemoCertificates();
-    const petrov = known.find(
-      (certificate) => certificate.commonName === 'petrov',
+    const admin2 = known.find(
+      (certificate) => certificate.commonName === 'admin2',
     );
-    expect(petrov).toBeDefined();
+    expect(admin2).toBeDefined();
 
     const repository = {
       findOneBy: jest.fn().mockResolvedValue(undefined),
@@ -407,7 +460,7 @@ describe('DemoCertificateAdministrationService', () => {
     );
 
     await expect(
-      service.suspend(petrov!.serialNumber, {
+      service.suspend(admin2!.serialNumber, {
         actor: {
           username: 'admin1',
           displayName: 'Admin User',
@@ -423,5 +476,9 @@ describe('DemoCertificateAdministrationService', () => {
         active: true,
       }),
     );
+    expect(accessSessions.closeUserSessions).toHaveBeenCalledWith('admin2');
+    expect(
+      trustedDeviceSessions.revokeUserCertificateSessions,
+    ).toHaveBeenCalledWith('admin2', admin2!.serialNumber);
   });
 });

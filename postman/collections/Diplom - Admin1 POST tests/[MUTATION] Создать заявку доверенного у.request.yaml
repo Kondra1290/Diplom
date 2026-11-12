@@ -1,0 +1,25 @@
+$kind: http-request
+name: "[MUTATION] Создать заявку доверенного устройства"
+url: "{{baseUrl}}/admin/trusted-devices/enrollment-requests"
+method: POST
+headers:
+  Content-Type: application/json
+  Accept: application/json
+body:
+  type: text
+  content: |-
+    {
+      "name": "Postman workstation {{testRunId}}",
+      "platform": "WINDOWS",
+      "validityDays": 30,
+      "justification": "Postman integration testing {{testRunId}}",
+      "inventoryNumber": "PM-{{testRunId}}"
+    }
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Заявка устройства создана', () => pm.expect(pm.response.code).to.be.oneOf([200, 201]));
+      const body = pm.response.json(); if (body.id) pm.environment.set('trustedDeviceEnrollmentId', body.id);
+      pm.test('ID заявки сохранён', () => pm.expect(pm.environment.get('trustedDeviceEnrollmentId')).to.match(/^[0-9a-f-]{36}$/i));
+    language: text/javascript
+order: 5000

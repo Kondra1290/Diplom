@@ -38,17 +38,11 @@ export function DeleteLdapUserModal({
       >
         <div className="access-details-heading">
           <div>
-            <p className="eyebrow">Пользователи</p>
             <h2 id="user-delete-title">Удалить пользователя {username}?</h2>
           </div>
         </div>
 
         <form className="user-modal-form" onSubmit={submit}>
-          <p>
-            Учётная запись будет удалена из LDAP, а её активные сессии будут
-            немедленно закрыты. Отменить это действие нельзя.
-          </p>
-
           {error && (
             <p className="user-modal-feedback error-text" role="alert">
               {error}

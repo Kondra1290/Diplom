@@ -89,6 +89,111 @@ describe('LdapController administrator login', () => {
     expect(response.redirect).toHaveBeenCalledWith(303, '/ldap/admin-console');
   });
 
+  it('sets a Lax device session cookie for the loopback-agent redirect', async () => {
+    const identity: LdapUserIdentity = {
+      username: 'petrov',
+      displayName: 'Petr Petrov',
+      groups: ['employees'],
+      role: 'user',
+      canManageSystem: false,
+      canApproveAccess: false,
+    };
+    const ldapService = {
+      findIdentity: jest.fn().mockResolvedValue(identity),
+    } as unknown as LdapService;
+    const expiresAt = new Date('2030-01-01T00:00:00Z');
+    const trustedDevices = {
+      consumeGrant: jest.fn().mockResolvedValue({
+        token: 'S'.repeat(43),
+        expiresAt,
+        deviceId: '550e8400-e29b-41d4-a716-446655440000',
+        deviceName: 'WORKSTATION-1',
+      }),
+    };
+    const response = {
+      clearCookie: jest.fn(),
+      cookie: jest.fn(),
+      setHeader: jest.fn(),
+      redirect: jest.fn(),
+    } as unknown as Response;
+    const controller = new LdapController(
+      ldapService,
+      undefined,
+      trustedDevices as never,
+    );
+
+    await controller.completeTrustedDeviceLogin(
+      'petrov',
+      '01:23',
+      'G'.repeat(43),
+      undefined,
+      '::1',
+      response,
+    );
+
+    expect(response.cookie).toHaveBeenCalledWith(
+      'pam_device_session',
+      'S'.repeat(43),
+      expect.objectContaining({
+        httpOnly: true,
+        secure: true,
+        sameSite: 'lax',
+        path: '/',
+        expires: expiresAt,
+      }),
+    );
+    expect(response.redirect).toHaveBeenCalledWith(303, '/ldap/access-console');
+  });
+
+  it('exchanges an agent token for a browser session without a client certificate', async () => {
+    const identity: LdapUserIdentity = {
+      username: 'petrov',
+      displayName: 'Petr Petrov',
+      groups: ['employees'],
+      role: 'user',
+      canManageSystem: false,
+      canApproveAccess: false,
+    };
+    const ldapService = {
+      findIdentity: jest.fn().mockResolvedValue(identity),
+    } as unknown as LdapService;
+    const expiresAt = new Date('2030-01-01T00:00:00Z');
+    const trustedDevices = {
+      exchangeSessionToken: jest.fn().mockResolvedValue({
+        token: 'R'.repeat(43),
+        expiresAt,
+        username: 'petrov',
+      }),
+    };
+    const response = {
+      cookie: jest.fn(),
+      setHeader: jest.fn(),
+      redirect: jest.fn(),
+    } as unknown as Response;
+    const controller = new LdapController(
+      ldapService,
+      undefined,
+      trustedDevices as never,
+    );
+
+    await controller.completeBrowserSessionLogin(
+      'S'.repeat(43),
+      '127.0.0.1',
+      response,
+    );
+
+    expect(trustedDevices.exchangeSessionToken).toHaveBeenCalledWith(
+      'S'.repeat(43),
+      '127.0.0.1',
+    );
+    expect(response.cookie).toHaveBeenCalledWith(
+      'pam_device_session',
+      'R'.repeat(43),
+      expect.objectContaining({ httpOnly: true, secure: true }),
+    );
+    expect(response.redirect).toHaveBeenCalledWith(303, '/ldap/access-console');
+  });
+
   it('rejects a certificate without the system administrator role', async () => {
     const identity: LdapUserIdentity = {
       username: 'ivanov',

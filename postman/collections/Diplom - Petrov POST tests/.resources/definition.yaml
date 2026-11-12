@@ -1,0 +1,6 @@
+$kind: collection
+description: Создаёт тестовый запрос доступа petrov и сохраняет sessionId либо accessApprovalId. По умолчанию запросы пропускаются; установите allowMutations=true.
+scripts:
+  - type: http:beforeRequest
+    code: if (pm.environment.get('allowMutations') !== 'true') pm.execution.skipRequest();
+    language: text/javascript

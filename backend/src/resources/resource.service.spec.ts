@@ -5,6 +5,7 @@ import { ResourceService } from './resource.service';
 describe('ResourceService personal PostgreSQL credentials', () => {
   const resourceRepository = {
     findBy: jest.fn(),
+    findOneBy: jest.fn(),
   };
   const credentialReferenceRepository = {
     findBy: jest.fn(),
@@ -17,6 +18,9 @@ describe('ResourceService personal PostgreSQL credentials', () => {
     save: jest.fn(),
     delete: jest.fn(),
   };
+  const resourceHealthRepository = {
+    find: jest.fn(),
+  };
   const configService = {
     get: jest.fn(),
   };
@@ -25,11 +29,16 @@ describe('ResourceService personal PostgreSQL credentials', () => {
     resourceRepository as never,
     credentialReferenceRepository as never,
     userAccessPolicyRepository as never,
+    resourceHealthRepository as never,
     configService as never,
   );
 
   beforeEach(() => {
     jest.clearAllMocks();
+    resourceRepository.findOneBy.mockResolvedValue({
+      code: 'postgres-demo',
+      connectorType: 'postgres_broker',
+    });
   });
 
   it('returns the PostgreSQL credential owned by the requesting user', async () => {
@@ -63,6 +72,22 @@ describe('ResourceService personal PostgreSQL credentials', () => {
 
     await expect(
       service.findUserCredentialReference('petrov', 'postgres-demo'),
+    ).rejects.toThrow(ForbiddenException);
+  });
+
+  it('requires a personal credential for every PostgreSQL resource code', async () => {
+    resourceRepository.findOneBy.mockResolvedValue({
+      code: 'corporate-postgres',
+      connectorType: 'postgres_broker',
+    });
+    userAccessPolicyRepository.findOneBy.mockResolvedValue({
+      username: 'petrov',
+      resourceCode: 'corporate-postgres',
+      credentialReferenceId: null,
+    });
+
+    await expect(
+      service.findUserCredentialReference('petrov', 'corporate-postgres'),
     ).rejects.toThrow(ForbiddenException);
   });
 

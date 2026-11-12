@@ -1,0 +1,8 @@
+name: Diplom - petrov testing
+values:
+  - key: baseUrl
+    value: 'https://diplom.demo.test:3000'
+  - key: expectedUsername
+    value: petrov
+  - key: testingCertificateSerial
+    value: 3723370D716292573B87FCA3B415DCEF232CB561

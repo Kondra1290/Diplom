@@ -11,6 +11,7 @@ import { DataSource, Repository } from 'typeorm';
 import { AccessSessionService } from '../access/access-session.service';
 import { AuditService } from '../audit/audit.service';
 import { HardwareToken } from '../auth/hardware-token.entity';
+import { TrustedDeviceAccessService } from '../auth/trusted-device-access.service';
 import { LdapService, LdapUserIdentity } from '../ldap/ldap.service';
 import {
   HardwareTokenAction,
@@ -34,6 +35,7 @@ export class HardwareTokenActionRequestService {
     private readonly auditService: AuditService,
     private readonly accessSessions: AccessSessionService,
     private readonly ldapService: LdapService,
+    private readonly trustedDeviceSessions: TrustedDeviceAccessService,
   ) {}
 
   list(
@@ -61,6 +63,14 @@ export class HardwareTokenActionRequestService {
   ): Promise<HardwareTokenActionRequest> {
     const token = await this.tokens.findOneBy({ id: tokenId });
     if (!token) throw new NotFoundException('Аппаратный токен не найден');
+    if (
+      token.ownerUsername.trim().toLowerCase() ===
+      context.actor.username.trim().toLowerCase()
+    ) {
+      throw new ConflictException(
+        'Администратор не может изменять состояние собственного аппаратного токена',
+      );
+    }
     this.assertActionAvailable(token, action);
     await this.assertOwnerExists(token.ownerUsername);
 
@@ -93,10 +103,7 @@ export class HardwareTokenActionRequestService {
           actorGroups: context.actor.groups,
           objectName: token.ownerUsername,
           ipAddress: context.ipAddress,
-          message:
-            action === 'SUSPEND'
-              ? 'Запрошено приостановление аппаратного токена'
-              : 'Запрошен окончательный отзыв аппаратного токена',
+          message: this.requestMessage(action),
         },
         manager,
       );
@@ -144,15 +151,32 @@ export class HardwareTokenActionRequestService {
           .setLock('pessimistic_write')
           .getOne();
         if (!token) throw new NotFoundException('Аппаратный токен не найден');
+        if (
+          request.requestedBy.trim().toLowerCase() ===
+          token.ownerUsername.trim().toLowerCase()
+        ) {
+          throw new ConflictException(
+            'Нельзя согласовать изменение состояния токена его владельцем',
+          );
+        }
         this.assertActionAvailable(token, request.action);
         await this.assertOwnerExists(token.ownerUsername);
         ownerUsername = token.ownerUsername;
-        token.status = request.action === 'SUSPEND' ? 'SUSPENDED' : 'REVOKED';
-        token.suspendedAt = request.action === 'SUSPEND' ? new Date() : null;
+        const changedAt = new Date();
+        token.status =
+          request.action === 'SUSPEND'
+            ? 'SUSPENDED'
+            : request.action === 'RESTORE'
+              ? 'ACTIVE'
+              : 'REVOKED';
+        token.suspendedAt = request.action === 'SUSPEND' ? changedAt : null;
         if (request.action === 'SUSPEND') {
           token.lastSuspendedAt = token.suspendedAt;
         }
-        token.revokedAt = request.action === 'REVOKE' ? new Date() : null;
+        if (request.action === 'RESTORE') {
+          token.lastRestoredAt = changedAt;
+        }
+        token.revokedAt = request.action === 'REVOKE' ? changedAt : null;
         await manager.getRepository(HardwareToken).save(token);
         if (request.action === 'REVOKE') {
           await manager.query(
@@ -190,18 +214,23 @@ export class HardwareTokenActionRequestService {
           actorGroups: context.actor.groups,
           objectName: request.token.ownerUsername,
           ipAddress: context.ipAddress,
-          message:
-            request.action === 'SUSPEND'
-              ? 'Решение по приостановлению аппаратного токена'
-              : 'Решение по отзыву аппаратного токена',
+          message: this.decisionMessage(request.action),
         },
         manager,
       );
       return saved;
     });
 
-    if (decision === 'APPROVED' && ownerUsername) {
+    if (
+      decision === 'APPROVED' &&
+      ownerUsername &&
+      result.action !== 'RESTORE'
+    ) {
       await this.accessSessions.closeUserSessions(ownerUsername);
+      await this.trustedDeviceSessions.revokeUserCertificateSessions(
+        ownerUsername,
+        result.token.certificateSerial,
+      );
     }
     return result;
   }
@@ -253,10 +282,7 @@ export class HardwareTokenActionRequestService {
           actorGroups: context.actor.groups,
           objectName: request.token.ownerUsername,
           ipAddress: context.ipAddress,
-          message:
-            request.action === 'SUSPEND'
-              ? 'Заявка на приостановление аппаратного токена отменена инициатором'
-              : 'Заявка на окончательный отзыв аппаратного токена отменена инициатором',
+          message: this.cancelMessage(request.action),
         },
         manager,
       );
@@ -271,14 +297,48 @@ export class HardwareTokenActionRequestService {
     const allowed =
       action === 'SUSPEND'
         ? ['FIRST_USE_PENDING', 'ACTIVE'].includes(token.status)
-        : ['FIRST_USE_PENDING', 'ACTIVE', 'SUSPENDED'].includes(token.status);
+        : action === 'RESTORE'
+          ? token.status === 'SUSPENDED'
+          : ['FIRST_USE_PENDING', 'ACTIVE', 'SUSPENDED'].includes(token.status);
     if (!allowed) {
       throw new ConflictException(
         action === 'SUSPEND'
           ? 'Этот токен нельзя приостановить в текущем состоянии'
-          : 'Этот токен нельзя отозвать в текущем состоянии',
+          : action === 'RESTORE'
+            ? 'Восстановить можно только приостановленный токен'
+            : 'Этот токен нельзя отозвать в текущем состоянии',
       );
     }
+  }
+
+  private requestMessage(action: HardwareTokenAction): string {
+    if (action === 'SUSPEND') {
+      return 'Запрошено приостановление аппаратного токена';
+    }
+    if (action === 'RESTORE') {
+      return 'Запрошено восстановление аппаратного токена';
+    }
+    return 'Запрошен окончательный отзыв аппаратного токена';
+  }
+
+  private decisionMessage(action: HardwareTokenAction): string {
+    if (action === 'SUSPEND') {
+      return 'Решение по приостановлению аппаратного токена';
+    }
+    if (action === 'RESTORE') {
+      return 'Решение по восстановлению аппаратного токена';
+    }
+    return 'Решение по отзыву аппаратного токена';
+  }
+
+  private cancelMessage(action: HardwareTokenAction): string {
+    if (action === 'SUSPEND') {
+      return 'Заявка на приостановление аппаратного токена отменена инициатором';
+    }
+    if (action === 'RESTORE') {
+      return 'Заявка на восстановление аппаратного токена отменена инициатором';
+    }
+    return 'Заявка на окончательный отзыв аппаратного токена отменена инициатором';
   }
 
   private async assertOwnerExists(username: string): Promise<void> {

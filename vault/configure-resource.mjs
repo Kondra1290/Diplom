@@ -328,31 +328,7 @@ const rootToken = bootstrap.root_token;
 let secretChanged = false;
 
 if (!options.policyOnly) {
-  const existing = runVault(
-    [
-      "kv",
-      "get",
-      `-mount=${options.mount}`,
-      "-format=json",
-      options.path,
-    ],
-    rootToken,
-    true,
-  );
-
-  if (existing.status === 0 && !options.overwrite) {
-    process.stdout.write("Existing Vault secret was preserved.\n");
-  } else {
-    if (existing.status !== 0) {
-      const errorText = `${existing.stderr}\n${existing.stdout}`;
-
-      if (!errorText.includes("No value found")) {
-        throw new Error(
-          existing.stderr.trim() || `Vault exited with ${existing.status}`,
-        );
-      }
-    }
-
+  if (options.overwrite) {
     runVault(
       [
         "kv",
@@ -364,6 +340,42 @@ if (!options.policyOnly) {
       rootToken,
     );
     secretChanged = true;
+  } else {
+    const existing = runVault(
+      [
+        "kv",
+        "get",
+        `-mount=${options.mount}`,
+        "-format=json",
+        options.path,
+      ],
+      rootToken,
+      true,
+    );
+
+    if (existing.status === 0) {
+      process.stdout.write("Existing Vault secret was preserved.\n");
+    } else {
+      const errorText = `${existing.stderr}\n${existing.stdout}`;
+
+      if (!errorText.includes("No value found")) {
+        throw new Error(
+          existing.stderr.trim() || `Vault exited with ${existing.status}`,
+        );
+      }
+
+      runVault(
+        [
+          "kv",
+          "put",
+          `-mount=${options.mount}`,
+          options.path,
+          `@${options.secretFile}`,
+        ],
+        rootToken,
+      );
+      secretChanged = true;
+    }
   }
 }
 

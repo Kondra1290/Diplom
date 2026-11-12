@@ -1,0 +1,19 @@
+$kind: http-request
+name: Текущий пользователь по сертификату
+description: "Проверяет цепочку: клиентский сертификат, определение личности и получение атрибутов пользователя из OpenLDAP."
+url: "{{baseUrl}}/ldap/me"
+method: GET
+headers:
+  Accept: application/json
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test("Клиентский сертификат принят", function () {
+          pm.response.to.have.status(200);
+      });
+      pm.test("Сертификат сопоставлен с ожидаемым пользователем", function () {
+          const body = pm.response.json();
+          pm.expect(body.username).to.eql(pm.environment.get("expectedUsername"));
+      });
+    language: text/javascript
+order: 1000

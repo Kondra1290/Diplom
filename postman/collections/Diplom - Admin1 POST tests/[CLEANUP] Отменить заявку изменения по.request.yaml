@@ -1,0 +1,14 @@
+$kind: http-request
+name: "[CLEANUP] Отменить заявку изменения политики"
+url: "{{baseUrl}}/admin/resource-policy-changes/{{resourcePolicyChangeId}}/cancel"
+method: POST
+headers:
+  Accept: application/json
+scripts:
+  - type: beforeRequest
+    code: if (!pm.environment.get('resourcePolicyChangeId')) pm.execution.skipRequest();
+    language: text/javascript
+  - type: afterResponse
+    code: pm.test('Заявка отменена', () => pm.expect(pm.response.code).to.be.oneOf([200, 201])); pm.environment.unset('resourcePolicyChangeId');
+    language: text/javascript
+order: 4000

@@ -1,0 +1,20 @@
+name: Diplom - approver1 POST tests
+values:
+  - key: baseUrl
+    value: 'https://diplom.demo.test:3000'
+  - key: allowMutations
+    value: 'false'
+  - key: decision
+    value: reject
+  - key: resourcePolicyChangeId
+    value: ''
+  - key: accessApprovalId
+    value: ''
+  - key: tokenEnrollmentId
+    value: ''
+  - key: trustedDeviceEnrollmentId
+    value: ''
+  - key: softwareCertificateEnrollmentId
+    value: ''
+  - key: tokenActionId
+    value: ''

@@ -1,0 +1,574 @@
+<mxfile host="65bd71144e" compressed="false">
+    <diagram id="component-overview" name="1. Общий состав">
+        <mxGraphModel dx="1423" dy="630" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="2100" pageHeight="1400" math="0" shadow="0">
+            <root>
+                <mxCell id="o0"/>
+                <mxCell id="o1" parent="o0"/>
+                <mxCell id="o-title" parent="o1" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;fontFamily=Arial;fontSize=20;fontStyle=1;fontColor=#000000;" value="Компонентная архитектура системы управления привилегированным доступом" vertex="1">
+                    <mxGeometry height="42" width="1600" x="250" y="20" as="geometry"/>
+                </mxCell>
+                <mxCell id="o-pkg-clients" parent="o1" style="swimlane;html=1;horizontal=1;startSize=42;container=1;collapsible=0;rounded=0;whiteSpace=wrap;fontFamily=Arial;fontSize=14;fontStyle=1;fillColor=#FFFFFF;swimlaneFillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.5;" value="Клиентские компоненты" vertex="1">
+                    <mxGeometry height="1080" width="390" x="40" y="100" as="geometry"/>
+                </mxCell>
+                <mxCell id="o-web" parent="o-pkg-clients" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=26;fontFamily=Arial;fontSize=12;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="Веб-интерфейс&lt;br&gt;&lt;b&gt;React / Vite&lt;/b&gt;" vertex="1">
+                    <mxGeometry height="80" width="280" x="55" y="110" as="geometry"/>
+                </mxCell>
+                <mxCell id="o-enrollment-client" parent="o-pkg-clients" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=26;fontFamily=Arial;fontSize=12;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="Клиент регистрации&lt;br&gt;рабочих мест, сертификатов&lt;br&gt;и аппаратных токенов" vertex="1">
+                    <mxGeometry height="95" width="280" x="55" y="280" as="geometry"/>
+                </mxCell>
+                <mxCell id="o-pkg-pam" parent="o1" style="swimlane;html=1;horizontal=1;startSize=42;container=1;collapsible=0;rounded=0;whiteSpace=wrap;fontFamily=Arial;fontSize=14;fontStyle=1;fillColor=#FFFFFF;swimlaneFillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.5;" value="Программный комплекс Lightweight PAM" vertex="1">
+                    <mxGeometry height="1080" width="930" x="540" y="100" as="geometry"/>
+                </mxCell>
+                <mxCell id="o-api" parent="o-pkg-pam" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=26;fontFamily=Arial;fontSize=12;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="Граница прикладных интерфейсов&lt;br&gt;&lt;b&gt;HTTPS / взаимная проверка TLS&lt;/b&gt;" vertex="1">
+                    <mxGeometry height="85" width="330" x="300" y="75" as="geometry"/>
+                </mxCell>
+                <mxCell id="o-identity" parent="o-pkg-pam" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=26;fontFamily=Arial;fontSize=12;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="Сертификатная идентификация&lt;br&gt;и каталог пользователей&lt;br&gt;&lt;b&gt;AuthModule / LdapModule&lt;/b&gt;" vertex="1">
+                    <mxGeometry height="95" width="330" x="70" y="250" as="geometry"/>
+                </mxCell>
+                <mxCell id="o-access" parent="o-pkg-pam" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=26;fontFamily=Arial;fontSize=12;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="Оркестрация запросов&lt;br&gt;и согласований доступа&lt;br&gt;&lt;b&gt;AccessModule&lt;/b&gt;" vertex="1">
+                    <mxGeometry height="95" width="330" x="530" y="250" as="geometry"/>
+                </mxCell>
+                <mxCell id="o-resource-session" parent="o-pkg-pam" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=26;fontFamily=Arial;fontSize=12;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="Каталог ресурсов, сеансы&lt;br&gt;и соединители&lt;br&gt;&lt;b&gt;ResourceModule / AccessModule&lt;/b&gt;" vertex="1">
+                    <mxGeometry height="95" width="330" x="530" y="455" as="geometry"/>
+                </mxCell>
+                <mxCell id="o-security" parent="o-pkg-pam" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=26;fontFamily=Arial;fontSize=12;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="Политики, секреты, PKI&lt;br&gt;и криптографическая подпись&lt;br&gt;&lt;b&gt;IntegrationsModule&lt;/b&gt;" vertex="1">
+                    <mxGeometry height="95" width="330" x="70" y="455" as="geometry"/>
+                </mxCell>
+                <mxCell id="o-admin" parent="o-pkg-pam" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=26;fontFamily=Arial;fontSize=12;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="Администрирование&lt;br&gt;и разделение обязанностей&lt;br&gt;&lt;b&gt;AdminModule&lt;/b&gt;" vertex="1">
+                    <mxGeometry height="95" width="330" x="70" y="660" as="geometry"/>
+                </mxCell>
+                <mxCell id="o-audit-diag" parent="o-pkg-pam" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=26;fontFamily=Arial;fontSize=12;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="Аудит, предупреждения&lt;br&gt;и диагностика&lt;br&gt;&lt;b&gt;AuditModule / DiagnosticsModule&lt;/b&gt;" vertex="1">
+                    <mxGeometry height="95" width="330" x="530" y="660" as="geometry"/>
+                </mxCell>
+                <mxCell id="o-state" parent="o-pkg-pam" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=26;fontFamily=Arial;fontSize=12;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="Состояние приложения&lt;br&gt;и фоновые задания&lt;br&gt;&lt;b&gt;TypeORM / RuntimeModule&lt;/b&gt;" vertex="1">
+                    <mxGeometry height="95" width="330" x="300" y="865" as="geometry"/>
+                </mxCell>
+                <mxCell id="o-pkg-external" parent="o1" style="swimlane;html=1;horizontal=1;startSize=42;container=1;collapsible=0;rounded=0;whiteSpace=wrap;fontFamily=Arial;fontSize=14;fontStyle=1;fillColor=#FFFFFF;swimlaneFillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.5;" value="Внешние компоненты-поставщики" vertex="1">
+                    <mxGeometry height="1080" width="490" x="1570" y="100" as="geometry"/>
+                </mxCell>
+                <mxCell id="o-ldap" parent="o-pkg-external" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=26;fontFamily=Arial;fontSize=12;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="OpenLDAP&lt;br&gt;группы и атрибуты" vertex="1">
+                    <mxGeometry height="70" width="360" x="65" y="75" as="geometry"/>
+                </mxCell>
+                <mxCell id="o-opa" parent="o-pkg-external" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=26;fontFamily=Arial;fontSize=12;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="OPA&lt;br&gt;решения политик" vertex="1">
+                    <mxGeometry height="70" width="360" x="65" y="185" as="geometry"/>
+                </mxCell>
+                <mxCell id="o-vault" parent="o-pkg-external" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=26;fontFamily=Arial;fontSize=12;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="HashiCorp Vault&lt;br&gt;KV v2 / AppRole / PKI / Transit" vertex="1">
+                    <mxGeometry height="75" width="360" x="65" y="295" as="geometry"/>
+                </mxCell>
+                <mxCell id="o-db" parent="o-pkg-external" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=26;fontFamily=Arial;fontSize=12;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="PostgreSQL&lt;br&gt;служебное состояние PAM" vertex="1">
+                    <mxGeometry height="70" width="360" x="65" y="410" as="geometry"/>
+                </mxCell>
+                <mxCell id="o-targets" parent="o-pkg-external" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=26;fontFamily=Arial;fontSize=12;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="Целевые системы&lt;br&gt;Web / PostgreSQL / SSH / Microsoft Graph" vertex="1">
+                    <mxGeometry height="80" width="360" x="65" y="520" as="geometry"/>
+                </mxCell>
+                <mxCell id="o-crypto" parent="o-pkg-external" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=26;fontFamily=Arial;fontSize=12;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="Локальный криптографический интерфейс&lt;br&gt;CSP / KSP / PKCS#11" vertex="1">
+                    <mxGeometry height="80" width="360" x="65" y="640" as="geometry"/>
+                </mxCell>
+                <mxCell id="o-receiver" parent="o-pkg-external" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=26;fontFamily=Arial;fontSize=12;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;dashed=1;dashPattern=6 4;" value="Приёмник контрольных точек&lt;br&gt;и получатель предупреждений" vertex="1">
+                    <mxGeometry height="80" width="360" x="65" y="760" as="geometry"/>
+                </mxCell>
+                <mxCell id="o-note" parent="o1" style="shape=note;whiteSpace=wrap;html=1;size=14;align=left;verticalAlign=middle;fontFamily=Arial;fontSize=10;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1;" value="Пунктирная стрелка «use» направлена от требующего компонента к поставщику используемого контракта. Физические узлы и порты на компонентных диаграммах не показываются." vertex="1">
+                    <mxGeometry height="90" width="930" x="540" y="1210" as="geometry"/>
+                </mxCell>
+                <mxCell id="o-e-web-api" edge="1" parent="o1" source="o-web" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="o-api" value="«use» HTTPS API">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="o-e-enroll-api" edge="1" parent="o1" source="o-enrollment-client" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="o-api" value="«use» API регистрации">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="o-e-api-identity" edge="1" parent="o1" source="o-api" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="o-identity" value="«use» IIdentity">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="o-e-api-access" edge="1" parent="o1" source="o-api" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="o-access" value="«use» IAccess">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="o-e-access-security" edge="1" parent="o1" source="o-access" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="o-security" value="«use» политики и секреты">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="o-e-access-resource" edge="1" parent="o1" source="o-access" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="o-resource-session" value="«use» ресурсы и сеансы">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="o-e-access-audit" edge="1" parent="o1" source="o-access" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="o-audit-diag" value="«use» аудит">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="o-e-admin-identity" edge="1" parent="o1" source="o-admin" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="o-identity" value="«use» пользователи">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="o-e-admin-resource" edge="1" parent="o1" source="o-admin" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="o-resource-session" value="«use» каталог">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="o-e-modules-state" edge="1" parent="o1" source="o-audit-diag" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="o-state" value="«use» состояние">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="o-e-identity-ldap" edge="1" parent="o1" source="o-identity" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="o-ldap" value="«use» LDAPS">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="o-e-security-opa" edge="1" parent="o1" source="o-security" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="o-opa" value="«use» OPA REST">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="o-e-security-vault" edge="1" parent="o1" source="o-security" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="o-vault" value="«use» Vault HTTPS">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="o-e-state-db" edge="1" parent="o1" source="o-state" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="o-db" value="«use» PostgreSQL / TLS">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="o-e-resource-targets" edge="1" parent="o1" source="o-resource-session" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="o-targets" value="«use» целевые протоколы">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="o-e-enroll-crypto" edge="1" parent="o1" source="o-enrollment-client" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="o-crypto" value="«use» локальные операции с ключом">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="o-e-audit-receiver" edge="1" parent="o1" source="o-audit-diag" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="o-receiver" value="«use» необязательная доставка">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+            </root>
+        </mxGraphModel>
+    </diagram>
+    <diagram id="access-components" name="2. Управление доступом">
+        <mxGraphModel dx="2639" dy="1272" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="2100" pageHeight="1400" math="0" shadow="0">
+            <root>
+                <mxCell id="a0"/>
+                <mxCell id="a1" parent="a0"/>
+                <mxCell id="a-title" parent="a1" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;fontFamily=Arial;fontSize=20;fontStyle=1;" value="Компоненты обработки запроса и управляемого доступа к ресурсам" vertex="1">
+                    <mxGeometry height="42" width="1600" x="250" y="20" as="geometry"/>
+                </mxCell>
+                <mxCell id="a-client" parent="a1" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=26;fontFamily=Arial;fontSize=12;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="Веб-интерфейс пользователя" vertex="1">
+                    <mxGeometry height="75" width="250" x="30" y="320" as="geometry"/>
+                </mxCell>
+                <mxCell id="a-pkg-backend" parent="a1" style="swimlane;html=1;horizontal=1;startSize=42;container=1;collapsible=0;rounded=0;whiteSpace=wrap;fontFamily=Arial;fontSize=14;fontStyle=1;fillColor=#FFFFFF;swimlaneFillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.5;" value="Серверная часть PAM" vertex="1">
+                    <mxGeometry height="1160" width="1400" x="330" y="90" as="geometry"/>
+                </mxCell>
+                <mxCell id="a-api" parent="a-pkg-backend" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=26;fontFamily=Arial;fontSize=11;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="Контроллеры доступа&lt;br&gt;&lt;b&gt;AccessController и прокси-контроллеры&lt;/b&gt;" vertex="1">
+                    <mxGeometry height="85" width="310" x="45" y="90" as="geometry"/>
+                </mxCell>
+                <mxCell id="a-auth" parent="a-pkg-backend" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=26;fontFamily=Arial;fontSize=11;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="Проверка клиентского сертификата&lt;br&gt;&lt;b&gt;AuthModule&lt;/b&gt;" vertex="1">
+                    <mxGeometry height="80" width="310" x="45" y="255" as="geometry"/>
+                </mxCell>
+                <mxCell id="a-identity" parent="a-pkg-backend" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=26;fontFamily=Arial;fontSize=11;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="Получение личности и групп&lt;br&gt;&lt;b&gt;LdapModule&lt;/b&gt;" vertex="1">
+                    <mxGeometry height="80" width="310" x="45" y="420" as="geometry"/>
+                </mxCell>
+                <mxCell id="a-orchestrator" parent="a-pkg-backend" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=26;fontFamily=Arial;fontSize=11;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="Оркестратор запроса доступа&lt;br&gt;&lt;b&gt;AccessRequestOrchestratorService&lt;/b&gt;" vertex="1">
+                    <mxGeometry height="85" width="350" x="455" y="90" as="geometry"/>
+                </mxCell>
+                <mxCell id="a-approvals" parent="a-pkg-backend" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=26;fontFamily=Arial;fontSize=11;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="Заявки и одноразовые решения&lt;br&gt;&lt;b&gt;AccessApprovalService&lt;/b&gt;" vertex="1">
+                    <mxGeometry height="80" width="350" x="455" y="255" as="geometry"/>
+                </mxCell>
+                <mxCell id="a-catalog" parent="a-pkg-backend" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=26;fontFamily=Arial;fontSize=11;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="Каталог и персональные политики ресурсов&lt;br&gt;&lt;b&gt;ResourceModule&lt;/b&gt;" vertex="1">
+                    <mxGeometry height="80" width="350" x="455" y="420" as="geometry"/>
+                </mxCell>
+                <mxCell id="a-policy" parent="a-pkg-backend" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=26;fontFamily=Arial;fontSize=11;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="Адаптер политик&lt;br&gt;&lt;b&gt;OpaService&lt;/b&gt;" vertex="1">
+                    <mxGeometry height="80" width="350" x="925" y="90" as="geometry"/>
+                </mxCell>
+                <mxCell id="a-secret" parent="a-pkg-backend" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=26;fontFamily=Arial;fontSize=11;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="Поставщик секретов&lt;br&gt;&lt;b&gt;VaultService&lt;/b&gt;" vertex="1">
+                    <mxGeometry height="80" width="350" x="925" y="255" as="geometry"/>
+                </mxCell>
+                <mxCell id="a-sessions" parent="a-pkg-backend" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=26;fontFamily=Arial;fontSize=11;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="Управление сеансами доступа&lt;br&gt;&lt;b&gt;AccessSessionService&lt;/b&gt;" vertex="1">
+                    <mxGeometry height="80" width="350" x="925" y="420" as="geometry"/>
+                </mxCell>
+                <mxCell id="a-registry" parent="a-pkg-backend" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=26;fontFamily=Arial;fontSize=11;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="Реестр профилей соединителей&lt;br&gt;&lt;b&gt;ConnectorProfileRegistryService&lt;/b&gt;" vertex="1">
+                    <mxGeometry height="80" width="350" x="455" y="610" as="geometry"/>
+                </mxCell>
+                <mxCell id="a-connectors" parent="a-pkg-backend" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=26;fontFamily=Arial;fontSize=11;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="Соединители ресурсов&lt;br&gt;Web / PostgreSQL / SSH / Mail" vertex="1">
+                    <mxGeometry height="85" width="350" x="925" y="610" as="geometry"/>
+                </mxCell>
+                <mxCell id="a-audit" parent="a-pkg-backend" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=26;fontFamily=Arial;fontSize=11;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="Регистрация событий&lt;br&gt;&lt;b&gt;AuditModule&lt;/b&gt;" vertex="1">
+                    <mxGeometry height="80" width="350" x="455" y="810" as="geometry"/>
+                </mxCell>
+                <mxCell id="a-persistence" parent="a-pkg-backend" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=26;fontFamily=Arial;fontSize=11;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="Хранение состояния&lt;br&gt;&lt;b&gt;TypeORM&lt;/b&gt;" vertex="1">
+                    <mxGeometry height="80" width="350" x="925" y="810" as="geometry"/>
+                </mxCell>
+                <mxCell id="a-pkg-external" parent="a1" style="swimlane;html=1;horizontal=1;startSize=42;container=1;collapsible=0;rounded=0;whiteSpace=wrap;fontFamily=Arial;fontSize=14;fontStyle=1;fillColor=#FFFFFF;swimlaneFillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.5;" value="Внешние поставщики" vertex="1">
+                    <mxGeometry height="1160" width="290" x="1780" y="90" as="geometry"/>
+                </mxCell>
+                <mxCell id="a-ext-ldap" parent="a-pkg-external" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=26;fontFamily=Arial;fontSize=11;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="OpenLDAP" vertex="1">
+                    <mxGeometry height="65" width="220" x="35" y="100" as="geometry"/>
+                </mxCell>
+                <mxCell id="a-ext-opa" parent="a-pkg-external" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=26;fontFamily=Arial;fontSize=11;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="OPA" vertex="1">
+                    <mxGeometry height="65" width="220" x="35" y="270" as="geometry"/>
+                </mxCell>
+                <mxCell id="a-ext-vault" parent="a-pkg-external" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=26;fontFamily=Arial;fontSize=11;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="HashiCorp Vault" vertex="1">
+                    <mxGeometry height="65" width="220" x="35" y="440" as="geometry"/>
+                </mxCell>
+                <mxCell id="a-ext-targets" parent="a-pkg-external" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=26;fontFamily=Arial;fontSize=11;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="Целевые системы" vertex="1">
+                    <mxGeometry height="65" width="220" x="35" y="610" as="geometry"/>
+                </mxCell>
+                <mxCell id="a-ext-db" parent="a-pkg-external" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=26;fontFamily=Arial;fontSize=11;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="PostgreSQL&lt;br&gt;password_manager" vertex="1">
+                    <mxGeometry height="75" width="220" x="35" y="810" as="geometry"/>
+                </mxCell>
+                <mxCell id="a-e-client-api" edge="1" parent="a1" source="a-client" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="a-api" value="«use» HTTPS API">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="a-e-api-auth" edge="1" parent="a1" source="a-api" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="a-auth" value="«use» проверка сертификата">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="a-e-auth-identity" edge="1" parent="a1" source="a-auth" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="a-identity" value="«use» LDAP-личность">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="a-e-api-orchestrator" edge="1" parent="a1" source="a-api" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="a-orchestrator" value="«use» запрос доступа">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="a-e-orch-approvals" edge="1" parent="a1" source="a-orchestrator" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="a-approvals" value="«use» согласование">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="a-e-orch-catalog" edge="1" parent="a1" source="a-orchestrator" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="a-catalog" value="«use» ресурс и правила">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="a-e-orch-policy" edge="1" parent="a1" source="a-orchestrator" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="a-policy" value="«use» решение политики">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="a-e-orch-secret" edge="1" parent="a1" source="a-orchestrator" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="a-secret" value="«use» секрет после allow">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="a-e-orch-session" edge="1" parent="a1" source="a-orchestrator" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="a-sessions" value="«use» управляемый сеанс">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="a-e-orch-audit" edge="1" parent="a1" source="a-orchestrator" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="a-audit" value="«use» обязательный аудит">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="a-e-session-registry" edge="1" parent="a1" source="a-sessions" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="a-registry" value="«use» профиль">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="a-e-session-connectors" edge="1" parent="a1" source="a-sessions" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="a-connectors" value="«use» соединение">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="a-e-registry-connectors" edge="1" parent="a1" source="a-registry" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="a-connectors" value="«use» контракт возможностей">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="a-e-identity-ldap" edge="1" parent="a1" source="a-identity" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="a-ext-ldap" value="«use» LDAPS">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="a-e-policy-opa" edge="1" parent="a1" source="a-policy" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="a-ext-opa" value="«use» REST">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="a-e-secret-vault" edge="1" parent="a1" source="a-secret" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="a-ext-vault" value="«use» KV v2 / AppRole">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="a-e-connectors-targets" edge="1" parent="a1" source="a-connectors" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="a-ext-targets" value="«use» целевой протокол">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="a-e-audit-persistence" edge="1" parent="a1" source="a-audit" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="a-persistence" value="«use» запись события">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="a-e-session-persistence" edge="1" parent="a1" source="a-sessions" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="a-persistence" value="«use» состояние сеанса">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="a-e-persistence-db" edge="1" parent="a1" source="a-persistence" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="a-ext-db" value="«use» PostgreSQL / TLS">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+            </root>
+        </mxGraphModel>
+    </diagram>
+    <diagram id="client-auth-components" name="3. Клиентская аутентификация">
+        <mxGraphModel dx="2583" dy="1245" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="2100" pageHeight="1400" math="0" shadow="0">
+            <root>
+                <mxCell id="c0"/>
+                <mxCell id="c1" parent="c0"/>
+                <mxCell id="c-title" parent="c1" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;fontFamily=Arial;fontSize=20;fontStyle=1;" value="Компоненты клиентской аутентификации и регистрации доверенных рабочих мест" vertex="1">
+                    <mxGeometry height="42" width="1600" x="250" y="20" as="geometry"/>
+                </mxCell>
+                <mxCell id="c-pkg-client" parent="c1" style="swimlane;html=1;horizontal=1;startSize=42;container=1;collapsible=0;rounded=0;whiteSpace=wrap;fontFamily=Arial;fontSize=14;fontStyle=1;fillColor=#FFFFFF;swimlaneFillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.5;" value="Доверенное рабочее место" vertex="1">
+                    <mxGeometry height="1120" width="470" x="40" y="100" as="geometry"/>
+                </mxCell>
+                <mxCell id="c-enrollment-client" parent="c-pkg-client" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=26;fontFamily=Arial;fontSize=12;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="Клиент регистрации&lt;br&gt;PowerShell / Bash" vertex="1">
+                    <mxGeometry height="80" width="330" x="70" y="100" as="geometry"/>
+                </mxCell>
+                <mxCell id="c-station-agent" parent="c-pkg-client" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=26;fontFamily=Arial;fontSize=12;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="Агент доверенного рабочего места&lt;br&gt;регистрация и proof-of-possession" vertex="1">
+                    <mxGeometry height="90" width="330" x="70" y="290" as="geometry"/>
+                </mxCell>
+                <mxCell id="c-crypto-adapter" parent="c-pkg-client" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=26;fontFamily=Arial;fontSize=12;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="Адаптер криптографического поставщика&lt;br&gt;CSP / KSP / PKCS#11" vertex="1">
+                    <mxGeometry height="90" width="330" x="70" y="480" as="geometry"/>
+                </mxCell>
+                <mxCell id="c-key-provider" parent="c-pkg-client" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=26;fontFamily=Arial;fontSize=12;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="Системный криптографический поставщик&lt;br&gt;CSP / KSP / PKCS#11&lt;br&gt;интерфейс неэкспортируемого ключа" vertex="1">
+                    <mxGeometry height="90" width="330" x="70" y="670" as="geometry"/>
+                </mxCell>
+                <mxCell id="c-browser" parent="c-pkg-client" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=26;fontFamily=Arial;fontSize=12;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="Браузер&lt;br&gt;клиентская проверка TLS" vertex="1">
+                    <mxGeometry height="80" width="330" x="70" y="860" as="geometry"/>
+                </mxCell>
+                <mxCell id="c-pkg-server" parent="c1" style="swimlane;html=1;horizontal=1;startSize=42;container=1;collapsible=0;rounded=0;whiteSpace=wrap;fontFamily=Arial;fontSize=14;fontStyle=1;fillColor=#FFFFFF;swimlaneFillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.5;" value="Серверная часть PAM" vertex="1">
+                    <mxGeometry height="1120" width="1010" x="600" y="100" as="geometry"/>
+                </mxCell>
+                <mxCell id="c-registration-api" parent="c-pkg-server" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=26;fontFamily=Arial;fontSize=11;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="Интерфейсы регистрации&lt;br&gt;станции, токена и сертификата" vertex="1">
+                    <mxGeometry height="85" width="340" x="335" y="75" as="geometry"/>
+                </mxCell>
+                <mxCell id="c-device-enrollment" parent="c-pkg-server" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=26;fontFamily=Arial;fontSize=11;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="Регистрация доверенного рабочего места&lt;br&gt;&lt;b&gt;TrustedDeviceEnrollmentService&lt;/b&gt;" vertex="1">
+                    <mxGeometry height="85" width="400" x="55" y="240" as="geometry"/>
+                </mxCell>
+                <mxCell id="c-token-enrollment" parent="c-pkg-server" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=26;fontFamily=Arial;fontSize=11;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="Регистрация аппаратного токена&lt;br&gt;&lt;b&gt;TokenEnrollmentService&lt;/b&gt;" vertex="1">
+                    <mxGeometry height="85" width="400" x="555" y="240" as="geometry"/>
+                </mxCell>
+                <mxCell id="c-software-enrollment" parent="c-pkg-server" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=26;fontFamily=Arial;fontSize=11;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="Регистрация программного сертификата&lt;br&gt;&lt;b&gt;SoftwareCertificateEnrollmentService&lt;/b&gt;" vertex="1">
+                    <mxGeometry height="85" width="400" x="55" y="405" as="geometry"/>
+                </mxCell>
+                <mxCell id="c-packages" parent="c-pkg-server" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=26;fontFamily=Arial;fontSize=11;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="Одноразовые разрешения и пакеты&lt;br&gt;&lt;b&gt;Package / Script services&lt;/b&gt;" vertex="1">
+                    <mxGeometry height="85" width="400" x="555" y="405" as="geometry"/>
+                </mxCell>
+                <mxCell id="c-validation" parent="c-pkg-server" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=26;fontFamily=Arial;fontSize=11;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="Проверка сертификата и жизненного цикла&lt;br&gt;&lt;b&gt;ClientCertificateGuard / HardwareTokenValidationService&lt;/b&gt;" vertex="1">
+                    <mxGeometry height="95" width="400" x="55" y="575" as="geometry"/>
+                </mxCell>
+                <mxCell id="c-pki-adapter" parent="c-pkg-server" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=26;fontFamily=Arial;fontSize=11;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="Адаптер центра сертификации&lt;br&gt;&lt;b&gt;VaultService&lt;/b&gt;" vertex="1">
+                    <mxGeometry height="85" width="400" x="555" y="580" as="geometry"/>
+                </mxCell>
+                <mxCell id="c-identity" parent="c-pkg-server" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=26;fontFamily=Arial;fontSize=11;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="Каталог пользователей&lt;br&gt;&lt;b&gt;LdapModule&lt;/b&gt;" vertex="1">
+                    <mxGeometry height="80" width="400" x="55" y="760" as="geometry"/>
+                </mxCell>
+                <mxCell id="c-audit" parent="c-pkg-server" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=26;fontFamily=Arial;fontSize=11;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="Аудит выпуска и изменения состояния&lt;br&gt;&lt;b&gt;AuditModule&lt;/b&gt;" vertex="1">
+                    <mxGeometry height="85" width="400" x="555" y="755" as="geometry"/>
+                </mxCell>
+                <mxCell id="c-state" parent="c-pkg-server" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=26;fontFamily=Arial;fontSize=11;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="Реестры сертификатов, токенов и станций&lt;br&gt;&lt;b&gt;TypeORM entities&lt;/b&gt;" vertex="1">
+                    <mxGeometry height="85" width="400" x="305" y="930" as="geometry"/>
+                </mxCell>
+                <mxCell id="c-pkg-external" parent="c1" style="swimlane;html=1;horizontal=1;startSize=42;container=1;collapsible=0;rounded=0;whiteSpace=wrap;fontFamily=Arial;fontSize=14;fontStyle=1;fillColor=#FFFFFF;swimlaneFillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.5;" value="Внешние поставщики" vertex="1">
+                    <mxGeometry height="1120" width="360" x="1700" y="100" as="geometry"/>
+                </mxCell>
+                <mxCell id="c-ext-vault" parent="c-pkg-external" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=26;fontFamily=Arial;fontSize=11;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="HashiCorp Vault PKI" vertex="1">
+                    <mxGeometry height="70" width="270" x="45" y="180" as="geometry"/>
+                </mxCell>
+                <mxCell id="c-ext-ldap" parent="c-pkg-external" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=26;fontFamily=Arial;fontSize=11;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="OpenLDAP" vertex="1">
+                    <mxGeometry height="70" width="270" x="45" y="390" as="geometry"/>
+                </mxCell>
+                <mxCell id="c-ext-db" parent="c-pkg-external" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=26;fontFamily=Arial;fontSize=11;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="PostgreSQL&lt;br&gt;состояние регистрации" vertex="1">
+                    <mxGeometry height="75" width="270" x="45" y="600" as="geometry"/>
+                </mxCell>
+                <mxCell id="c-ext-receiver" parent="c-pkg-external" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=26;fontFamily=Arial;fontSize=11;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;dashed=1;dashPattern=6 4;" value="Получатель контрольных точек&lt;br&gt;и предупреждений" vertex="1">
+                    <mxGeometry height="80" width="270" x="45" y="810" as="geometry"/>
+                </mxCell>
+                <mxCell id="c-e-client-agent" edge="1" parent="c1" source="c-enrollment-client" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="c-station-agent" value="«use» локальный агент">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="c-e-agent-crypto" edge="1" parent="c1" source="c-station-agent" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="c-crypto-adapter" value="«use» криптооперации">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="c-e-crypto-key" edge="1" parent="c1" source="c-crypto-adapter" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="c-key-provider" value="«use» закрытый ключ">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="c-e-client-api" edge="1" parent="c1" source="c-enrollment-client" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="c-registration-api" value="«use» HTTPS регистрации">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="c-e-agent-api" edge="1" parent="c1" source="c-station-agent" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="c-registration-api" value="«use» mTLS устройства">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="c-e-browser-validation" edge="1" parent="c1" source="c-browser" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="c-validation" value="«use» mTLS вход">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="c-e-api-device" edge="1" parent="c1" source="c-registration-api" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="c-device-enrollment" value="«use» регистрация станции">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="c-e-api-token" edge="1" parent="c1" source="c-registration-api" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="c-token-enrollment" value="«use» регистрация токена">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="c-e-api-software" edge="1" parent="c1" source="c-registration-api" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="c-software-enrollment" value="«use» программный сертификат">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="c-e-device-packages" edge="1" parent="c1" source="c-device-enrollment" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="c-packages" value="«use» одноразовый пакет">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="c-e-token-packages" edge="1" parent="c1" source="c-token-enrollment" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="c-packages" value="«use» разрешение станции">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="c-e-software-packages" edge="1" parent="c1" source="c-software-enrollment" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="c-packages" value="«use» сценарий установки">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="c-e-enroll-pki" edge="1" parent="c1" source="c-token-enrollment" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="c-pki-adapter" value="«use» подпись CSR">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="c-e-software-pki" edge="1" parent="c1" source="c-software-enrollment" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="c-pki-adapter" value="«use» подпись CSR">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="c-e-validation-identity" edge="1" parent="c1" source="c-validation" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="c-identity" value="«use» актуальная личность">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="c-e-validation-state" edge="1" parent="c1" source="c-validation" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="c-state" value="«use» статус сертификата">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="c-e-enroll-audit" edge="1" parent="c1" source="c-software-enrollment" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="c-audit" value="«use» аудит выпуска">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="c-e-pki-vault" edge="1" parent="c1" source="c-pki-adapter" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="c-ext-vault" value="«use» Vault PKI">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="c-e-identity-ldap" edge="1" parent="c1" source="c-identity" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="c-ext-ldap" value="«use» LDAPS">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="c-e-state-db" edge="1" parent="c1" source="c-state" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="c-ext-db" value="«use» PostgreSQL / TLS">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="c-e-audit-receiver" edge="1" parent="c1" source="c-audit" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="c-ext-receiver" value="«use» необязательная доставка">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+            </root>
+        </mxGraphModel>
+    </diagram>
+    <diagram id="administration-components" name="4. Администрирование">
+        <mxGraphModel dx="2583" dy="1245" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="2100" pageHeight="1400" math="0" shadow="0">
+            <root>
+                <mxCell id="m0"/>
+                <mxCell id="m1" parent="m0"/>
+                <mxCell id="m-title" parent="m1" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;fontFamily=Arial;fontSize=20;fontStyle=1;" value="Компоненты администрирования, согласования, диагностики и аудита" vertex="1">
+                    <mxGeometry height="42" width="1600" x="250" y="20" as="geometry"/>
+                </mxCell>
+                <mxCell id="m-pkg-clients" parent="m1" style="swimlane;html=1;horizontal=1;startSize=42;container=1;collapsible=0;rounded=0;whiteSpace=wrap;fontFamily=Arial;fontSize=14;fontStyle=1;fillColor=#FFFFFF;swimlaneFillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.5;" value="Клиентские компоненты" vertex="1">
+                    <mxGeometry height="1120" width="360" x="40" y="100" as="geometry"/>
+                </mxCell>
+                <mxCell id="m-admin-console" parent="m-pkg-clients" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=26;fontFamily=Arial;fontSize=12;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="Консоль управления&lt;br&gt;&lt;b&gt;React&lt;/b&gt;" vertex="1">
+                    <mxGeometry height="80" width="270" x="45" y="170" as="geometry"/>
+                </mxCell>
+                <mxCell id="m-approver-console" parent="m-pkg-clients" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=26;fontFamily=Arial;fontSize=12;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="Консоль согласования доступа&lt;br&gt;&lt;b&gt;React&lt;/b&gt;" vertex="1">
+                    <mxGeometry height="80" width="270" x="45" y="410" as="geometry"/>
+                </mxCell>
+                <mxCell id="m-pkg-server" parent="m1" style="swimlane;html=1;horizontal=1;startSize=42;container=1;collapsible=0;rounded=0;whiteSpace=wrap;fontFamily=Arial;fontSize=14;fontStyle=1;fillColor=#FFFFFF;swimlaneFillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.5;" value="Серверная часть PAM" vertex="1">
+                    <mxGeometry height="1120" width="1170" x="480" y="100" as="geometry"/>
+                </mxCell>
+                <mxCell id="m-admin-api" parent="m-pkg-server" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=26;fontFamily=Arial;fontSize=11;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="Административные контроллеры&lt;br&gt;&lt;b&gt;AdminModule&lt;/b&gt;" vertex="1">
+                    <mxGeometry height="80" width="400" x="85" y="80" as="geometry"/>
+                </mxCell>
+                <mxCell id="m-approver-api" parent="m-pkg-server" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=26;fontFamily=Arial;fontSize=11;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="Контроллеры согласующего&lt;br&gt;доступ, политики, токены и станции" vertex="1">
+                    <mxGeometry height="80" width="400" x="685" y="80" as="geometry"/>
+                </mxCell>
+                <mxCell id="m-users" parent="m-pkg-server" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=26;fontFamily=Arial;fontSize=10;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="Управление пользователями&lt;br&gt;&lt;b&gt;UserAdministrationService&lt;/b&gt;" vertex="1">
+                    <mxGeometry height="78" width="245" x="40" y="235" as="geometry"/>
+                </mxCell>
+                <mxCell id="m-resources" parent="m-pkg-server" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=26;fontFamily=Arial;fontSize=10;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="Управление ресурсами&lt;br&gt;&lt;b&gt;ResourceAdministrationService&lt;/b&gt;" vertex="1">
+                    <mxGeometry height="78" width="245" x="320" y="235" as="geometry"/>
+                </mxCell>
+                <mxCell id="m-rotation" parent="m-pkg-server" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=26;fontFamily=Arial;fontSize=10;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="Ротация учётных данных&lt;br&gt;&lt;b&gt;CredentialRotationService&lt;/b&gt;" vertex="1">
+                    <mxGeometry height="78" width="245" x="600" y="235" as="geometry"/>
+                </mxCell>
+                <mxCell id="m-policy-change" parent="m-pkg-server" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=26;fontFamily=Arial;fontSize=10;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="Изменения защищённых политик&lt;br&gt;&lt;b&gt;ResourcePolicyChangeService&lt;/b&gt;" vertex="1">
+                    <mxGeometry height="78" width="245" x="880" y="235" as="geometry"/>
+                </mxCell>
+                <mxCell id="m-client-auth" parent="m-pkg-server" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=26;fontFamily=Arial;fontSize=10;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="Администрирование сертификатов&lt;br&gt;и аппаратных токенов" vertex="1">
+                    <mxGeometry height="78" width="245" x="40" y="400" as="geometry"/>
+                </mxCell>
+                <mxCell id="m-trusted-devices" parent="m-pkg-server" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=26;fontFamily=Arial;fontSize=10;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="Управление доверенными&lt;br&gt;рабочими местами" vertex="1">
+                    <mxGeometry height="78" width="245" x="320" y="400" as="geometry"/>
+                </mxCell>
+                <mxCell id="m-access-approvals" parent="m-pkg-server" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=26;fontFamily=Arial;fontSize=10;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="Согласование доступа&lt;br&gt;&lt;b&gt;AccessApprovalService&lt;/b&gt;" vertex="1">
+                    <mxGeometry height="78" width="245" x="600" y="400" as="geometry"/>
+                </mxCell>
+                <mxCell id="m-diagnostics" parent="m-pkg-server" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=26;fontFamily=Arial;fontSize=10;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="Диагностика системы и ресурсов&lt;br&gt;&lt;b&gt;DiagnosticsModule&lt;/b&gt;" vertex="1">
+                    <mxGeometry height="78" width="245" x="880" y="400" as="geometry"/>
+                </mxCell>
+                <mxCell id="m-audit" parent="m-pkg-server" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=26;fontFamily=Arial;fontSize=10;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="Аудит и предупреждения&lt;br&gt;&lt;b&gt;AuditModule&lt;/b&gt;" vertex="1">
+                    <mxGeometry height="78" width="245" x="460" y="565" as="geometry"/>
+                </mxCell>
+                <mxCell id="m-identity" parent="m-pkg-server" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=26;fontFamily=Arial;fontSize=10;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="Каталог пользователей&lt;br&gt;&lt;b&gt;LdapModule&lt;/b&gt;" vertex="1">
+                    <mxGeometry height="78" width="245" x="40" y="730" as="geometry"/>
+                </mxCell>
+                <mxCell id="m-resource-domain" parent="m-pkg-server" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=26;fontFamily=Arial;fontSize=10;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="Каталог ресурсов и сеансы&lt;br&gt;&lt;b&gt;ResourceModule / AccessModule&lt;/b&gt;" vertex="1">
+                    <mxGeometry height="78" width="245" x="320" y="730" as="geometry"/>
+                </mxCell>
+                <mxCell id="m-integrations" parent="m-pkg-server" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=26;fontFamily=Arial;fontSize=10;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="Политики, секреты и PKI&lt;br&gt;&lt;b&gt;IntegrationsModule&lt;/b&gt;" vertex="1">
+                    <mxGeometry height="78" width="245" x="600" y="730" as="geometry"/>
+                </mxCell>
+                <mxCell id="m-persistence" parent="m-pkg-server" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=26;fontFamily=Arial;fontSize=10;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="Служебное состояние&lt;br&gt;&lt;b&gt;TypeORM&lt;/b&gt;" vertex="1">
+                    <mxGeometry height="78" width="245" x="880" y="730" as="geometry"/>
+                </mxCell>
+                <mxCell id="m-pkg-external" parent="m1" style="swimlane;html=1;horizontal=1;startSize=42;container=1;collapsible=0;rounded=0;whiteSpace=wrap;fontFamily=Arial;fontSize=14;fontStyle=1;fillColor=#FFFFFF;swimlaneFillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.5;" value="Внешние поставщики" vertex="1">
+                    <mxGeometry height="1120" width="320" x="1740" y="100" as="geometry"/>
+                </mxCell>
+                <mxCell id="m-ext-ldap" parent="m-pkg-external" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=26;fontFamily=Arial;fontSize=11;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="OpenLDAP" vertex="1">
+                    <mxGeometry height="65" width="240" x="40" y="95" as="geometry"/>
+                </mxCell>
+                <mxCell id="m-ext-opa" parent="m-pkg-external" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=26;fontFamily=Arial;fontSize=11;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="OPA" vertex="1">
+                    <mxGeometry height="65" width="240" x="40" y="255" as="geometry"/>
+                </mxCell>
+                <mxCell id="m-ext-vault" parent="m-pkg-external" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=26;fontFamily=Arial;fontSize=11;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="HashiCorp Vault" vertex="1">
+                    <mxGeometry height="65" width="240" x="40" y="415" as="geometry"/>
+                </mxCell>
+                <mxCell id="m-ext-db" parent="m-pkg-external" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=26;fontFamily=Arial;fontSize=11;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="PostgreSQL" vertex="1">
+                    <mxGeometry height="65" width="240" x="40" y="575" as="geometry"/>
+                </mxCell>
+                <mxCell id="m-ext-targets" parent="m-pkg-external" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=26;fontFamily=Arial;fontSize=11;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;" value="Целевые системы" vertex="1">
+                    <mxGeometry height="65" width="240" x="40" y="735" as="geometry"/>
+                </mxCell>
+                <mxCell id="m-ext-receiver" parent="m-pkg-external" style="shape=component;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;spacingLeft=26;fontFamily=Arial;fontSize=11;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.25;dashed=1;dashPattern=6 4;" value="Приёмник контрольных точек&lt;br&gt;и получатель предупреждений" vertex="1">
+                    <mxGeometry height="80" width="240" x="40" y="895" as="geometry"/>
+                </mxCell>
+                <mxCell id="m-e-admin-console-api" edge="1" parent="m1" source="m-admin-console" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="m-admin-api" value="«use» административный API">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="m-e-approver-console-api" edge="1" parent="m1" source="m-approver-console" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="m-approver-api" value="«use» API согласования">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="m-e-admin-users" edge="1" parent="m1" source="m-admin-api" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="m-users" value="«use» пользователи">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="m-e-admin-resources" edge="1" parent="m1" source="m-admin-api" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="m-resources" value="«use» ресурсы">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="m-e-admin-rotation" edge="1" parent="m1" source="m-admin-api" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="m-rotation" value="«use» ротация">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="m-e-admin-policy" edge="1" parent="m1" source="m-admin-api" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="m-policy-change" value="«use» запрос изменения">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="m-e-admin-auth" edge="1" parent="m1" source="m-admin-api" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="m-client-auth" value="«use» аутентификация">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="m-e-admin-devices" edge="1" parent="m1" source="m-admin-api" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="m-trusted-devices" value="«use» рабочие места">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="m-e-admin-approvals" edge="1" parent="m1" source="m-admin-api" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="m-access-approvals" value="«use» просмотр заявок">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="m-e-approver-policy" edge="1" parent="m1" source="m-approver-api" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="m-policy-change" value="«use» решение по политике">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="m-e-approver-access" edge="1" parent="m1" source="m-approver-api" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="m-access-approvals" value="«use» решение по доступу">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="m-e-approver-auth" edge="1" parent="m1" source="m-approver-api" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="m-client-auth" value="«use» операции токенов">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="m-e-approver-devices" edge="1" parent="m1" source="m-approver-api" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="m-trusted-devices" value="«use» операции станций">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="m-e-approver-diag" edge="1" parent="m1" source="m-approver-api" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="m-diagnostics" value="«use» подробная диагностика">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="m-e-users-identity" edge="1" parent="m1" source="m-users" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="m-identity" value="«use» LDAP-управление">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="m-e-resources-domain" edge="1" parent="m1" source="m-resources" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="m-resource-domain" value="«use» каталог">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="m-e-rotation-integrations" edge="1" parent="m1" source="m-rotation" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="m-integrations" value="«use» staged-секрет и CAS">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="m-e-diag-identity" edge="1" parent="m1" source="m-diagnostics" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="m-identity" value="«use» состояние каталога">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="m-e-diag-resource" edge="1" parent="m1" source="m-diagnostics" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="m-resource-domain" value="«use» состояние ресурсов">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="m-e-diag-integrations" edge="1" parent="m1" source="m-diagnostics" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="m-integrations" value="«use» состояние интеграций">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="m-e-domain-audit" edge="1" parent="m1" source="m-policy-change" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="m-audit" value="«use» аудит операций">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="m-e-audit-state" edge="1" parent="m1" source="m-audit" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="m-persistence" value="«use» хранение">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="m-e-identity-ldap" edge="1" parent="m1" source="m-identity" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="m-ext-ldap" value="«use» LDAPS">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="m-e-integrations-opa" edge="1" parent="m1" source="m-integrations" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="m-ext-opa" value="«use» OPA REST">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="m-e-integrations-vault" edge="1" parent="m1" source="m-integrations" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="m-ext-vault" value="«use» Vault HTTPS">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="m-e-state-db" edge="1" parent="m1" source="m-persistence" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="m-ext-db" value="«use» PostgreSQL / TLS">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="m-e-resource-target" edge="1" parent="m1" source="m-resource-domain" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="m-ext-targets" value="«use» проверка и ротация">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="m-e-audit-receiver" edge="1" parent="m1" source="m-audit" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;dashed=1;dashPattern=6 4;endArrow=open;endFill=0;strokeColor=#000000;strokeWidth=1.25;fontFamily=Arial;fontSize=10;labelBackgroundColor=#FFFFFF;" target="m-ext-receiver" value="«use» необязательная доставка">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+            </root>
+        </mxGraphModel>
+    </diagram>
+</mxfile>

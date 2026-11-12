@@ -8,6 +8,7 @@ import {
 import { TokenEnrollmentService } from './token-enrollment.service';
 import { TokenSetupService } from './token-setup.service';
 import { SoftwareCertificateEnrollmentService } from './software-certificate-enrollment.service';
+import { TrustedDeviceEnrollmentService } from './trusted-device-enrollment.service';
 
 @Injectable()
 export class EnrollmentAgentLifecycleService implements OnApplicationShutdown {
@@ -17,6 +18,7 @@ export class EnrollmentAgentLifecycleService implements OnApplicationShutdown {
     private readonly tokenEnrollmentService: TokenEnrollmentService,
     private readonly tokenSetupService: TokenSetupService,
     private readonly softwareCertificateEnrollmentService: SoftwareCertificateEnrollmentService,
+    private readonly trustedDeviceEnrollmentService: TrustedDeviceEnrollmentService,
   ) {}
 
   start(options: EnrollmentAgentServerOptions): void {
@@ -29,6 +31,7 @@ export class EnrollmentAgentLifecycleService implements OnApplicationShutdown {
       this.tokenEnrollmentService,
       this.tokenSetupService,
       this.softwareCertificateEnrollmentService,
+      this.trustedDeviceEnrollmentService,
       options,
     );
   }

@@ -182,6 +182,9 @@ export class AccessApprovalService {
     ) {
       throw new ForbiddenException('Согласование не относится к этому запросу');
     }
+    if (row.status === 'CONSUMED') {
+      throw new ConflictException('Согласование уже использовано');
+    }
     if (row.status !== 'APPROVED' || row.expiresAt.getTime() <= Date.now()) {
       throw new ForbiddenException(
         'Согласование не одобрено или срок действия истёк',

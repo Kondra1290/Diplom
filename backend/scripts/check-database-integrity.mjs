@@ -72,8 +72,16 @@ try {
     'credential_rotation_jobs',
     'user_resource_access_policies',
     'hardware_tokens',
+    'hardware_token_action_requests',
+    'client_certificate_action_requests',
     'token_enrollment_requests',
     'token_setup_challenges',
+    'trusted_devices',
+    'trusted_device_enrollments',
+    'trusted_device_enrollment_requests',
+    'trusted_device_deletion_requests',
+    'software_certificate_enrollments',
+    'resource_health_statuses',
     'schema_migrations',
   ];
   const missingTables = requiredTables.filter(
@@ -85,6 +93,41 @@ try {
     missingTables.length === 0
       ? `${requiredTables.length} required tables found`
       : `missing: ${missingTables.join(', ')}`,
+  );
+
+  const retiredPostgresAccessResult = await database.query(
+    `SELECT
+       EXISTS (
+         SELECT 1
+           FROM information_schema.columns
+          WHERE table_schema = 'public'
+            AND table_name = 'resources'
+            AND column_name = 'dynamic_accounts'
+       ) AS dynamic_column_exists,
+       EXISTS (
+         SELECT 1
+           FROM credential_references
+          WHERE vault_mount = 'secret'
+            AND vault_path = 'postgres-demo/jit-manager'
+       ) AS manager_reference_exists,
+       EXISTS (
+         SELECT 1
+           FROM user_resource_access_policies
+          WHERE resource_code = 'postgres-superuser-test'
+       ) AS shared_superuser_assignment_exists`,
+  );
+  const retiredPostgresAccess = retiredPostgresAccessResult.rows[0];
+  const retiredPostgresAccessRemoved =
+    !actualTables.has('jit_account_leases') &&
+    retiredPostgresAccess.dynamic_column_exists === false &&
+    retiredPostgresAccess.manager_reference_exists === false &&
+    retiredPostgresAccess.shared_superuser_assignment_exists === false;
+  addCheck(
+    'retired_postgres_temporary_access_removed',
+    retiredPostgresAccessRemoved,
+    retiredPostgresAccessRemoved
+      ? 'temporary-account table, switch, manager reference and shared assignment are absent'
+      : JSON.stringify(retiredPostgresAccess),
   );
   addCheck(
     'legacy_shared_certificate_registry_removed',
