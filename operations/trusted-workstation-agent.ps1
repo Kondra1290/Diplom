@@ -353,6 +353,60 @@ function Invoke-InteractiveHardwareUserMtls {
   }
 }
 
+function Invoke-TokenPresence {
+  param(
+    [Parameter(Mandatory)][string]$Url,
+    [Parameter(Mandatory)][string]$PresenceToken,
+    [Parameter(Mandatory)][string]$Thumbprint
+  )
+
+  # Opening a new mTLS connection forces the token provider to use the
+  # selected private key. A certificate that remains cached in Windows after
+  # physical removal therefore cannot keep the server-side lease alive.
+  [void](Get-UserCertificateByThumbprint $Thumbprint)
+  $curlPath = Join-Path $env:SystemRoot 'System32\curl.exe'
+  $storePath = "CurrentUser\MY\$Thumbprint"
+  $arguments = @(
+    '--silent', '--show-error', '--ssl-revoke-best-effort',
+    '--tlsv1.2', '--tls-max', '1.2', '--connect-timeout', '3', '--max-time', '5',
+    '--request', 'POST', '--url', $Url, '--cert', $storePath,
+    '--header', 'Accept:application/json',
+    '--header', 'Content-Type:application/x-www-form-urlencoded',
+    '--data-urlencode', "presenceToken=$PresenceToken",
+    '--output', 'NUL', '--write-out', '%{http_code}'
+  )
+  $startInfo = [Diagnostics.ProcessStartInfo]::new()
+  $startInfo.FileName = $curlPath
+  $startInfo.Arguments = (($arguments | ForEach-Object { ConvertTo-NativeArgument ([string]$_) }) -join ' ')
+  $startInfo.UseShellExecute = $false
+  $startInfo.CreateNoWindow = $true
+  $startInfo.RedirectStandardOutput = $true
+  $startInfo.RedirectStandardError = $true
+  $process = [Diagnostics.Process]::new()
+  try {
+    $process.StartInfo = $startInfo
+    if (-not $process.Start()) { throw 'Failed to start the token-presence check.' }
+    if (-not $process.WaitForExit(7000)) {
+      $process.Kill()
+      $process.WaitForExit()
+      throw 'The hardware token did not answer the presence check in time.'
+    }
+    $process.WaitForExit()
+    $statusText = $process.StandardOutput.ReadToEnd().Trim()
+    $errorText = $process.StandardError.ReadToEnd().Trim()
+    $status = 0
+    if (
+      $process.ExitCode -ne 0 -or
+      -not [int]::TryParse($statusText, [ref]$status) -or
+      $status -ne 200
+    ) {
+      throw "Hardware-token presence was not confirmed (curl=$($process.ExitCode) http=$status). $errorText"
+    }
+  } finally {
+    $process.Dispose()
+  }
+}
+
 function ConvertFrom-FormBody([string]$Body) {
   $result = @{}
   foreach ($part in $Body -split '&') {
@@ -413,12 +467,40 @@ function Write-AgentError($stream, [string]$message) {
 }
 
 $pendingLogins = @{}
+$activePresenceSessions = @{}
+$nextPresenceSweepAt = Get-Date
 $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, $Port)
 $listener.Start()
 Write-Output "Trusted-workstation agent is listening on http://127.0.0.1:$Port"
 
 try {
   while ($true) {
+    $now = Get-Date
+    if ($now -ge $nextPresenceSweepAt) {
+      foreach ($key in @($activePresenceSessions.Keys)) {
+        $presence = $activePresenceSessions[$key]
+        if ($presence.ExpiresAt -le $now) {
+          $activePresenceSessions.Remove($key)
+          continue
+        }
+        try {
+          Invoke-TokenPresence -Url $presence.Url -PresenceToken $presence.Token -Thumbprint $presence.Thumbprint
+          $presence.Failures = 0
+        } catch {
+          $presence.Failures += 1
+          if ($presence.Failures -ge 3) {
+            Write-Warning "Hardware-token presence was lost; the server session will be closed. $($_.Exception.Message)"
+            $activePresenceSessions.Remove($key)
+          }
+        }
+      }
+      $nextPresenceSweepAt = (Get-Date).AddSeconds(2)
+    }
+
+    if (-not $listener.Pending()) {
+      Start-Sleep -Milliseconds 100
+      continue
+    }
     $client = $listener.AcceptTcpClient()
     try {
       $client.ReceiveTimeout = 5000
@@ -558,6 +640,18 @@ try {
           throw 'The selected certificate is not part of this login request.'
         }
         $session = Invoke-UserMtls -Url $pending.LoginUrl -Grant $pending.Grant -Thumbprint $thumbprint
+        if ($session.presenceToken) {
+          $presenceUri = [UriBuilder]([Uri]$pending.LoginUrl)
+          $presenceUri.Path = '/ldap/token-presence'
+          $presenceUri.Query = ''
+          $activePresenceSessions[[Guid]::NewGuid().ToString('N')] = [pscustomobject]@{
+            Url = $presenceUri.Uri.AbsoluteUri
+            Token = [string]$session.presenceToken
+            Thumbprint = $thumbprint
+            ExpiresAt = [DateTimeOffset]::Parse([string]$session.expiresAt).LocalDateTime
+            Failures = 0
+          }
+        }
         $browserLoginUri = [Uri]$pending.BrowserLoginUrl
         $nonceBytes = [byte[]]::new(18)
         $random = [Security.Cryptography.RandomNumberGenerator]::Create()

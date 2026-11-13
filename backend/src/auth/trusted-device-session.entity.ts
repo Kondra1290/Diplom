@@ -50,6 +50,32 @@ export class TrustedDeviceSession {
   @Column({ name: 'last_seen_at', type: 'timestamptz' })
   lastSeenAt!: Date;
 
+  @Column({ name: 'presence_required', type: 'boolean', default: false })
+  presenceRequired!: boolean;
+
+  @Column({
+    name: 'presence_token_hash',
+    type: 'varchar',
+    length: 128,
+    nullable: true,
+    select: false,
+  })
+  presenceTokenHash!: string | null;
+
+  @Column({
+    name: 'presence_last_confirmed_at',
+    type: 'timestamptz',
+    nullable: true,
+  })
+  presenceLastConfirmedAt!: Date | null;
+
+  @Column({
+    name: 'presence_expires_at',
+    type: 'timestamptz',
+    nullable: true,
+  })
+  presenceExpiresAt!: Date | null;
+
   @Column({ name: 'revoked_at', type: 'timestamptz', nullable: true })
   revokedAt!: Date | null;
 }

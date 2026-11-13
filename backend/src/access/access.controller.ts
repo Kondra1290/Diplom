@@ -17,6 +17,7 @@ import type { Response } from 'express';
 import { ClientCertificateGuard } from '../auth/client-certificate.guard';
 import { AccessRequestRateLimitGuard } from '../auth/access-request-rate-limit.guard';
 import {
+  AuthenticationSessionId,
   ClientCertificateSerialNumber,
   ClientIdentity,
 } from '../auth/client-identity.decorator';
@@ -39,12 +40,14 @@ export class AccessController {
     @ClientCertificateSerialNumber() certificateSerialNumber: string,
     @Ip() ipAddress: string,
     @Body() dto: AccessRequestDto,
+    @AuthenticationSessionId() authenticationSessionId?: string,
   ) {
     const response = await this.accessService.requestAccess(
       clientIdentity,
       certificateSerialNumber,
       dto,
       ipAddress,
+      authenticationSessionId,
     );
 
     if (!response.allowed && !('pendingApproval' in response)) {

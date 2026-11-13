@@ -79,6 +79,8 @@ export type AuditEventTypeCode =
   | 'ACCESS_APPROVAL_REQUESTED'
   | 'ACCESS_APPROVAL_APPROVED'
   | 'ACCESS_APPROVAL_REJECTED'
+  | 'ACCESS_APPROVAL_RESERVED'
+  | 'ACCESS_APPROVAL_RELEASED'
   | 'ACCESS_APPROVAL_CONSUMED'
   | 'ACCESS_APPROVAL_EXPIRED'
   | 'MANAGED_ACCOUNT_LIFECYCLE_UPDATED'
@@ -115,6 +117,8 @@ export type AuditEventTypeCode =
   | 'TRUSTED_DEVICE_AUTH_SUCCEEDED'
   | 'TRUSTED_DEVICE_AUTH_FAILED'
   | 'TRUSTED_DEVICE_ACCESS_DENIED'
+  | 'HARDWARE_TOKEN_PRESENCE_CONFIRMED'
+  | 'HARDWARE_TOKEN_PRESENCE_EXPIRED'
   | 'TRUSTED_DEVICE_ENROLLMENT_TICKET_ISSUED'
   | 'TRUSTED_DEVICE_ENROLLMENT_REQUESTED'
   | 'TRUSTED_DEVICE_ENROLLMENT_REQUEST_CANCELLED'
@@ -167,7 +171,8 @@ export type AuditActionCode =
   | 'enroll_hardware_token'
   | 'manage_hardware_token'
   | 'manage_trusted_device'
-  | 'authenticate_device';
+  | 'authenticate_device'
+  | 'verify_hardware_token_presence';
 
 export type AuditObjectTypeCode =
   | 'SECRET_RESOURCE'
@@ -287,6 +292,8 @@ const EVENT_TYPES: Record<AuditEventTypeCode, string> = {
   ACCESS_APPROVAL_REQUESTED: 'Запрошено согласование доступа',
   ACCESS_APPROVAL_APPROVED: 'Доступ согласован',
   ACCESS_APPROVAL_REJECTED: 'Согласование доступа отклонено',
+  ACCESS_APPROVAL_RESERVED: 'Согласование зарезервировано для создания сессии',
+  ACCESS_APPROVAL_RELEASED: 'Резерв согласования освобождён',
   ACCESS_APPROVAL_CONSUMED: 'Согласование использовано',
   ACCESS_APPROVAL_EXPIRED: 'Срок согласования истёк',
   MANAGED_ACCOUNT_LIFECYCLE_UPDATED:
@@ -343,6 +350,10 @@ const EVENT_TYPES: Record<AuditEventTypeCode, string> = {
   TRUSTED_DEVICE_AUTH_FAILED: 'Ошибка проверки доверенного рабочего места',
   TRUSTED_DEVICE_ACCESS_DENIED:
     'Доступ с неподтверждённого рабочего места запрещён',
+  HARDWARE_TOKEN_PRESENCE_CONFIRMED:
+    'Присутствие аппаратного токена подтверждено',
+  HARDWARE_TOKEN_PRESENCE_EXPIRED:
+    'Сессия закрыта после извлечения аппаратного токена',
   TRUSTED_DEVICE_ENROLLMENT_TICKET_ISSUED:
     'Выдан билет регистрации доверенного рабочего места',
   TRUSTED_DEVICE_ENROLLMENT_REQUESTED:
@@ -430,6 +441,7 @@ const ACTIONS: Record<AuditActionCode, string> = {
   manage_hardware_token: 'Управление аппаратным токеном',
   manage_trusted_device: 'Управление доверенным устройством',
   authenticate_device: 'Проверка доверенного рабочего места',
+  verify_hardware_token_presence: 'Проверка присутствия аппаратного токена',
 };
 
 @Injectable()

@@ -151,7 +151,7 @@ export function AccessApprovalsPanel({
                   >
                     {APPROVAL_STATUS_LABELS[approval.status]}
                   </span>
-                  {approval.status === "APPROVED" && (
+                  {["APPROVED", "RESERVED"].includes(approval.status) && (
                     <small>
                       до {new Date(approval.expiresAt).toLocaleString("ru-RU")}
                     </small>
@@ -206,6 +206,8 @@ export function AccessApprovalsPanel({
                       Отозвать разрешение
                     </button>
                   )}
+                  {isApproverConsole && approval.status === "RESERVED" &&
+                    "Создание сессии…"}
                   {(!isApproverConsole ||
                     ["REJECTED", "CONSUMED", "EXPIRED"].includes(
                       approval.status,

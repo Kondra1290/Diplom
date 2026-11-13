@@ -186,12 +186,14 @@ export class AccessService {
     certificateSerialNumber: string,
     dto: AccessRequestDto,
     ipAddress?: string,
+    authenticationSessionId?: string,
   ): Promise<AccessResponse> {
     return this.accessRequestOrchestrator.requestAccess(
       clientIdentity,
       certificateSerialNumber,
       dto,
       ipAddress,
+      authenticationSessionId,
     );
   }
 

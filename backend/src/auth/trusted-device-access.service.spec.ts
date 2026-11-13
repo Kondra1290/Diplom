@@ -162,6 +162,111 @@ describe('TrustedDeviceAccessService', () => {
     );
   });
 
+  it('creates a separate hashed presence lease for a hardware-token session', async () => {
+    const { subject, sessionRepository } = createSubject(
+      activeGrant('192.0.2.10'),
+    );
+
+    const result = await subject.consumeGrant(
+      rawGrant,
+      'alice',
+      '01:23',
+      '192.0.2.10',
+      true,
+    );
+
+    expect(result.presenceRequired).toBe(true);
+    expect(result.presenceToken).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(result.presenceExpiresAt).toBeInstanceOf(Date);
+    const savedPresenceSession = sessionRepository.save.mock.calls[0][0];
+    expect(savedPresenceSession.presenceRequired).toBe(true);
+    expect(savedPresenceSession.presenceTokenHash).toMatch(
+      /^[A-Za-z0-9_-]{43}$/,
+    );
+    expect(savedPresenceSession.presenceLastConfirmedAt).toBeNull();
+    expect(savedPresenceSession.presenceExpiresAt).toBeInstanceOf(Date);
+    expect(savedPresenceSession.presenceTokenHash).not.toBe(
+      result.presenceToken,
+    );
+  });
+
+  it('extends a presence lease only for the same mTLS identity and certificate', async () => {
+    const presenceToken = 'P'.repeat(43);
+    const session = {
+      id: 'session-id',
+      tokenHash: 'browser-token-hash',
+      username: 'alice',
+      userCertificateSerial: '0123',
+      sourceIp: '192.0.2.10',
+      device,
+      expiresAt: new Date('2030-01-01T00:00:00Z'),
+      lastSeenAt: new Date(),
+      presenceRequired: true,
+      presenceTokenHash: 'stored-hash',
+      presenceLastConfirmedAt: null,
+      presenceExpiresAt: new Date(Date.now() + 5_000),
+      revokedAt: null,
+    } as TrustedDeviceSession;
+    const query = {
+      addSelect: jest.fn().mockReturnThis(),
+      innerJoinAndSelect: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      setLock: jest.fn().mockReturnThis(),
+      getOne: jest.fn().mockResolvedValue(session),
+    };
+    const sessions = {
+      createQueryBuilder: jest.fn().mockReturnValue(query),
+      save: jest.fn().mockImplementation((value) => Promise.resolve(value)),
+    };
+    const manager = {
+      getRepository: jest.fn().mockReturnValue(sessions),
+    };
+    const dataSource = {
+      transaction: jest.fn(
+        (operation: (value: typeof manager) => Promise<unknown>) =>
+          operation(manager),
+      ),
+    };
+    const audit = { record: jest.fn().mockResolvedValue(undefined) };
+    const subject = new TrustedDeviceAccessService(
+      {} as Repository<TrustedDevice>,
+      {} as Repository<TrustedDeviceAuthGrant>,
+      sessions as never,
+      dataSource as unknown as DataSource,
+      {
+        get: jest.fn((_name: string, fallback: string) => fallback),
+      } as unknown as ConfigService,
+      audit as unknown as AuditService,
+    );
+
+    const confirmed = await subject.confirmTokenPresence(
+      presenceToken,
+      'Alice',
+      '01:23',
+      '192.0.2.10',
+    );
+
+    expect(confirmed.sessionId).toBe('session-id');
+    expect(confirmed.expiresAt.getTime()).toBeGreaterThan(Date.now());
+    expect(session.presenceLastConfirmedAt).toBeInstanceOf(Date);
+    expect(session.presenceExpiresAt).toBeInstanceOf(Date);
+    expect(audit.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventTypeCode: 'HARDWARE_TOKEN_PRESENCE_CONFIRMED',
+        sessionId: 'session-id',
+      }),
+    );
+    await expect(
+      subject.confirmTokenPresence(
+        presenceToken,
+        'mallory',
+        '01:23',
+        '192.0.2.10',
+      ),
+    ).rejects.toBeInstanceOf(UnauthorizedException);
+    subject.onModuleDestroy();
+  });
+
   it('treats IPv4 and IPv6 loopback addresses as the same workstation', async () => {
     const grant = activeGrant('127.0.0.1');
     const { subject, sessionRepository } = createSubject(grant);
@@ -216,6 +321,67 @@ describe('TrustedDeviceAccessService', () => {
       'user_certificate_serial = :certificateSerial',
       { certificateSerial: 'AA01' },
     );
+  });
+
+  it('revokes an expired presence lease and notifies resource-session handlers', async () => {
+    const expiredSession = {
+      id: 'session-id',
+      username: 'alice',
+      userCertificateSerial: '0123',
+      device,
+      presenceRequired: true,
+      presenceExpiresAt: new Date('2029-12-31T23:59:00Z'),
+      expiresAt: new Date('2030-01-01T01:00:00Z'),
+      revokedAt: null,
+    } as TrustedDeviceSession;
+    const selectQuery = {
+      innerJoinAndSelect: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      getMany: jest.fn().mockResolvedValue([expiredSession]),
+    };
+    const updateQuery = {
+      update: jest.fn().mockReturnThis(),
+      set: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      execute: jest.fn().mockResolvedValue({ affected: 1 }),
+    };
+    const sessions = {
+      createQueryBuilder: jest
+        .fn()
+        .mockImplementation((alias?: string) =>
+          alias ? selectQuery : updateQuery,
+        ),
+    };
+    const audit = { record: jest.fn().mockResolvedValue(undefined) };
+    const subject = new TrustedDeviceAccessService(
+      {} as Repository<TrustedDevice>,
+      {} as Repository<TrustedDeviceAuthGrant>,
+      sessions as never,
+      {} as DataSource,
+      { get: jest.fn((_name: string, fallback: string) => fallback) } as never,
+      audit as never,
+    );
+    const handler = jest.fn().mockResolvedValue(undefined);
+    subject.registerTokenPresenceExpirationHandler(handler);
+    const now = new Date('2030-01-01T00:00:00Z');
+
+    await expect(subject.expireTokenPresenceLeases(now)).resolves.toBe(1);
+    expect(handler).toHaveBeenCalledWith({
+      sessionId: 'session-id',
+      username: 'alice',
+      userCertificateSerial: '0123',
+      deviceId: device.id,
+    });
+    expect(updateQuery.set).toHaveBeenCalledWith({ revokedAt: now });
+    expect(audit.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventTypeCode: 'HARDWARE_TOKEN_PRESENCE_EXPIRED',
+        sessionId: 'session-id',
+      }),
+    );
+    subject.onModuleDestroy();
   });
 });
 

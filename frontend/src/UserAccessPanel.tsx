@@ -337,9 +337,13 @@ export function UserAccessPanel({
                     ? "Заявка ожидает согласования"
                     : pendingApproval.status === "APPROVED"
                       ? "Заявка одобрена"
-                      : pendingApproval.status === "REJECTED"
-                        ? "Заявка отклонена"
-                        : "Срок согласования истёк"}
+                      : pendingApproval.status === "RESERVED"
+                        ? "Создаётся сессия доступа"
+                        : pendingApproval.status === "REJECTED"
+                          ? "Заявка отклонена"
+                          : pendingApproval.status === "CONSUMED"
+                            ? "Разрешение использовано"
+                            : "Срок согласования истёк"}
                 </strong>
                 <p>{pendingApproval.justification}</p>
                 {pendingApproval.status === "APPROVED" && (

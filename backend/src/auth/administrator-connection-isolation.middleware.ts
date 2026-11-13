@@ -19,6 +19,8 @@ export function requiresAdministratorConnectionIsolation(
   administratorUsername = process.env.ADMIN_HARDWARE_USERNAME?.trim() ||
     'admin1',
 ): boolean {
+  if (path === '/ldap/token-presence') return true;
+
   return (
     identity === administratorUsername &&
     ADMINISTRATOR_PATHS.some(

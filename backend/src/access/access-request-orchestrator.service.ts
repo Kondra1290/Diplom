@@ -25,7 +25,10 @@ import {
   defaultUserAccessPolicy,
   ResourceService,
 } from '../resources/resource.service';
-import { AccessApprovalService } from './access-approval.service';
+import {
+  AccessApprovalReservation,
+  AccessApprovalService,
+} from './access-approval.service';
 import { AccessRequestService } from './access-request.service';
 import { AccessResponse } from './access-response';
 import { AccessSessionService } from './access-session.service';
@@ -71,6 +74,7 @@ export class AccessRequestOrchestratorService {
     certificateSerialNumber: string,
     dto: AccessRequestDto,
     ipAddress?: string,
+    authenticationSessionId?: string,
   ): Promise<AccessResponse> {
     const correlationId = randomUUID();
     const sessionOwner = createCertificateBoundSessionOwner(
@@ -233,9 +237,10 @@ export class AccessRequestOrchestratorService {
       actionCode: 'check_access',
     });
 
+    let approvalReservation: AccessApprovalReservation | undefined;
     if (resource.approvalRequired) {
       if (dto.approvalId) {
-        await this.accessApprovalService.consume(
+        approvalReservation = await this.accessApprovalService.reserve(
           dto.approvalId,
           identity.username,
           resource.code,
@@ -261,200 +266,241 @@ export class AccessRequestOrchestratorService {
         };
       }
     }
-    await this.accessRequestService.setStatus(correlationId, 'ALLOWED');
-
-    let rawSecret: CredentialSecret | undefined;
-    let credentials: SensitiveCredential | undefined;
-    let targetSession: TargetSessionState | undefined;
+    let createdSessionId: string | undefined;
 
     try {
-      const assignedCredential =
-        await this.resourceService.findUserCredentialReference(
-          identity.username,
-          resource.code,
-        );
-      if (assignedCredential) {
-        resource.credentialReferenceId = assignedCredential.id;
-        resource.vaultMount = assignedCredential.vaultMount;
-        resource.vaultPath = assignedCredential.vaultPath;
-      }
-      const vaultPath = this.resolveVaultPath(
-        resource,
-        identity,
-        Boolean(assignedCredential),
-      );
-      rawSecret = await this.vaultService.readSecret<CredentialSecret>(
-        vaultPath,
-        resource.vaultMount,
-      );
-      credentials = SensitiveCredential.consume(rawSecret);
-      rawSecret = undefined;
-    } catch {
-      await this.accessRequestService.setStatus(correlationId, 'ERROR');
-      await this.auditService.record({
-        ...identityAudit,
-        eventTypeCode: 'VAULT_READ_FAILED',
-        resultCode: 'ERROR',
-        severityCode: 'ERROR',
-        actionCode: 'read_secret',
-        message: 'Vault read failed',
-      });
-      throw this.dependencyUnavailable('Vault', correlationId);
-    }
+      await this.accessRequestService.setStatus(correlationId, 'ALLOWED');
 
-    await this.auditService.record({
-      ...identityAudit,
-      eventTypeCode: 'VAULT_READ_SUCCESS',
-      resultCode: 'SUCCESS',
-      severityCode: 'INFO',
-      actionCode: 'read_secret',
-    });
+      let rawSecret: CredentialSecret | undefined;
+      let credentials: SensitiveCredential | undefined;
+      let targetSession: TargetSessionState | undefined;
 
-    await this.auditService.record({
-      ...identityAudit,
-      eventTypeCode: 'TARGET_AUTH_STARTED',
-      resultCode: 'SUCCESS',
-      severityCode: 'INFO',
-      actionCode: 'authenticate_target',
-    });
-
-    try {
       try {
-        if (resource.connectorType === 'postgres_broker') {
-          targetSession =
-            await this.postgresResourceConnectorService.createSession(
-              resource,
-              identity.username,
-              identity.groups,
-              credentials,
-            );
-        } else if (resource.connectorType === 'ssh_broker') {
-          targetSession = await this.sshResourceConnectorService.createSession(
-            resource,
+        const assignedCredential =
+          await this.resourceService.findUserCredentialReference(
             identity.username,
-            identity.groups,
-            credentials,
+            resource.code,
           );
-        } else if (resource.connectorType === 'mail_broker') {
-          if (!this.mailResourceConnectorService) {
-            throw new Error('Mail broker is not registered');
-          }
-          targetSession = await this.mailResourceConnectorService.createSession(
-            resource,
-            credentials,
-          );
-        } else if (resource.connectorType === 'grafana_basic_proxy') {
-          targetSession = await this.grafanaConnectorService.createSession(
-            resource,
-            credentials,
-          );
-        } else if (resource.connectorType === 'demo_cookie_proxy') {
-          targetSession = await this.demoResourceConnectorService.createSession(
-            resource,
-            credentials,
-          );
-        } else if (resource.connectorType === 'form_cookie_proxy') {
-          targetSession = await this.formCookieConnectorService.createSession(
-            resource,
-            credentials,
-          );
-        } else {
-          targetSession = await this.webResourceConnectorService.createSession(
-            resource,
-            credentials,
-          );
+        if (assignedCredential) {
+          resource.credentialReferenceId = assignedCredential.id;
+          resource.vaultMount = assignedCredential.vaultMount;
+          resource.vaultPath = assignedCredential.vaultPath;
         }
-      } catch (error: unknown) {
+        const vaultPath = this.resolveVaultPath(
+          resource,
+          identity,
+          Boolean(assignedCredential),
+        );
+        rawSecret = await this.vaultService.readSecret<CredentialSecret>(
+          vaultPath,
+          resource.vaultMount,
+        );
+        credentials = SensitiveCredential.consume(rawSecret);
+        rawSecret = undefined;
+      } catch {
         await this.accessRequestService.setStatus(correlationId, 'ERROR');
         await this.auditService.record({
           ...identityAudit,
-          eventTypeCode: 'TARGET_AUTH_FAILED',
+          eventTypeCode: 'VAULT_READ_FAILED',
           resultCode: 'ERROR',
           severityCode: 'ERROR',
-          actionCode: 'authenticate_target',
-          message: 'Target resource authentication failed',
+          actionCode: 'read_secret',
+          message: 'Vault read failed',
         });
-        const failure = classifyOperationalFailure(error);
-        throw new HttpException(
-          {
-            statusCode:
-              failure.code === 'RESOURCE_TIMEOUT'
-                ? HttpStatus.GATEWAY_TIMEOUT
-                : HttpStatus.BAD_GATEWAY,
-            code: failure.code,
-            scope: 'RESOURCE',
-            retryable: failure.retryable,
-            correlationId,
-            resource: resource.code,
-            message: failure.message,
-          },
-          failure.code === 'RESOURCE_TIMEOUT'
-            ? HttpStatus.GATEWAY_TIMEOUT
-            : HttpStatus.BAD_GATEWAY,
-        );
-      } finally {
-        credentials?.dispose();
-        credentials = undefined;
+        throw this.dependencyUnavailable('Vault', correlationId);
       }
-
-      await this.requireResourceActiveForRequest(
-        resource.code,
-        correlationId,
-        identityAudit,
-      );
 
       await this.auditService.record({
         ...identityAudit,
-        eventTypeCode: 'TARGET_AUTH_SUCCESS',
+        eventTypeCode: 'VAULT_READ_SUCCESS',
+        resultCode: 'SUCCESS',
+        severityCode: 'INFO',
+        actionCode: 'read_secret',
+      });
+
+      await this.auditService.record({
+        ...identityAudit,
+        eventTypeCode: 'TARGET_AUTH_STARTED',
         resultCode: 'SUCCESS',
         severityCode: 'INFO',
         actionCode: 'authenticate_target',
       });
 
-      if (resource.connectorType === 'grafana_basic_proxy') {
-        await this.accessSessionService.closeOwnedConnectorSessions(
-          sessionOwner,
-          resource.connectorType,
-        );
-      } else {
-        await this.accessSessionService.closeOwnedResourceSessions(
-          sessionOwner,
-          resource.code,
-        );
-      }
-      await this.accessRequestService.setStatus(correlationId, 'ACTIVE');
-      const session = this.accessSessionService.create(
-        sessionOwner,
-        correlationId,
-        resource,
-        targetSession,
-      );
-      targetSession = undefined;
-      await this.accessRequestService.setSessionDetails(
-        correlationId,
-        session.sessionId,
-        resource,
-      );
-      await this.auditService.record({
-        ...identityAudit,
-        sessionId: session.sessionId,
-        eventTypeCode: 'SESSION_OPENED',
-        resultCode: 'SUCCESS',
-        severityCode: 'INFO',
-        actionCode: 'open_session',
-        message: `Session ${session.sessionId} opened`,
-      });
+      try {
+        try {
+          if (resource.connectorType === 'postgres_broker') {
+            targetSession =
+              await this.postgresResourceConnectorService.createSession(
+                resource,
+                identity.username,
+                identity.groups,
+                credentials,
+              );
+          } else if (resource.connectorType === 'ssh_broker') {
+            targetSession =
+              await this.sshResourceConnectorService.createSession(
+                resource,
+                identity.username,
+                identity.groups,
+                credentials,
+              );
+          } else if (resource.connectorType === 'mail_broker') {
+            if (!this.mailResourceConnectorService) {
+              throw new Error('Mail broker is not registered');
+            }
+            targetSession =
+              await this.mailResourceConnectorService.createSession(
+                resource,
+                credentials,
+              );
+          } else if (resource.connectorType === 'grafana_basic_proxy') {
+            targetSession = await this.grafanaConnectorService.createSession(
+              resource,
+              credentials,
+            );
+          } else if (resource.connectorType === 'demo_cookie_proxy') {
+            targetSession =
+              await this.demoResourceConnectorService.createSession(
+                resource,
+                credentials,
+              );
+          } else if (resource.connectorType === 'form_cookie_proxy') {
+            targetSession = await this.formCookieConnectorService.createSession(
+              resource,
+              credentials,
+            );
+          } else {
+            targetSession =
+              await this.webResourceConnectorService.createSession(
+                resource,
+                credentials,
+              );
+          }
+        } catch (error: unknown) {
+          await this.accessRequestService.setStatus(correlationId, 'ERROR');
+          await this.auditService.record({
+            ...identityAudit,
+            eventTypeCode: 'TARGET_AUTH_FAILED',
+            resultCode: 'ERROR',
+            severityCode: 'ERROR',
+            actionCode: 'authenticate_target',
+            message: 'Target resource authentication failed',
+          });
+          const failure = classifyOperationalFailure(error);
+          throw new HttpException(
+            {
+              statusCode:
+                failure.code === 'RESOURCE_TIMEOUT'
+                  ? HttpStatus.GATEWAY_TIMEOUT
+                  : HttpStatus.BAD_GATEWAY,
+              code: failure.code,
+              scope: 'RESOURCE',
+              retryable: failure.retryable,
+              correlationId,
+              resource: resource.code,
+              message: failure.message,
+            },
+            failure.code === 'RESOURCE_TIMEOUT'
+              ? HttpStatus.GATEWAY_TIMEOUT
+              : HttpStatus.BAD_GATEWAY,
+          );
+        } finally {
+          credentials?.dispose();
+          credentials = undefined;
+        }
 
-      return {
-        allowed: true,
-        correlationId,
-        resource: dto.resource,
-        session,
-      };
-    } finally {
-      scrubCredentialSecret(rawSecret);
-      credentials?.dispose();
-      await disposeTargetSessionState(targetSession);
+        await this.requireResourceActiveForRequest(
+          resource.code,
+          correlationId,
+          identityAudit,
+        );
+
+        await this.auditService.record({
+          ...identityAudit,
+          eventTypeCode: 'TARGET_AUTH_SUCCESS',
+          resultCode: 'SUCCESS',
+          severityCode: 'INFO',
+          actionCode: 'authenticate_target',
+        });
+
+        if (resource.connectorType === 'grafana_basic_proxy') {
+          await this.accessSessionService.closeOwnedConnectorSessions(
+            sessionOwner,
+            resource.connectorType,
+          );
+        } else {
+          await this.accessSessionService.closeOwnedResourceSessions(
+            sessionOwner,
+            resource.code,
+          );
+        }
+        await this.accessRequestService.setStatus(correlationId, 'ACTIVE');
+        const session = authenticationSessionId
+          ? this.accessSessionService.create(
+              sessionOwner,
+              correlationId,
+              resource,
+              targetSession,
+              authenticationSessionId,
+            )
+          : this.accessSessionService.create(
+              sessionOwner,
+              correlationId,
+              resource,
+              targetSession,
+            );
+        createdSessionId = session.sessionId;
+        targetSession = undefined;
+        await this.accessRequestService.setSessionDetails(
+          correlationId,
+          session.sessionId,
+          resource,
+        );
+        await this.auditService.record({
+          ...identityAudit,
+          sessionId: session.sessionId,
+          eventTypeCode: 'SESSION_OPENED',
+          resultCode: 'SUCCESS',
+          severityCode: 'INFO',
+          actionCode: 'open_session',
+          message: `Session ${session.sessionId} opened`,
+        });
+
+        if (approvalReservation) {
+          await this.accessApprovalService.commit(
+            approvalReservation,
+            identity.username,
+            resource.code,
+          );
+          approvalReservation = undefined;
+        }
+
+        return {
+          allowed: true,
+          correlationId,
+          resource: dto.resource,
+          session,
+        };
+      } finally {
+        scrubCredentialSecret(rawSecret);
+        credentials?.dispose();
+        await disposeTargetSessionState(targetSession);
+      }
+    } catch (error: unknown) {
+      if (createdSessionId) {
+        await this.accessSessionService
+          .closeOwned(createdSessionId, sessionOwner)
+          .catch(() => undefined);
+        await this.accessRequestService
+          .setStatus(correlationId, 'ERROR')
+          .catch(() => undefined);
+      }
+      if (approvalReservation) {
+        await this.accessApprovalService
+          .release(approvalReservation, identity.username, resource.code)
+          .catch(() => undefined);
+      }
+      throw error;
     }
   }
 

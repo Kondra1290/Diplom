@@ -4,6 +4,8 @@ import { Request } from 'express';
 export interface AuthenticatedRequest extends Request {
   clientIdentity?: string;
   clientCertificateSerialNumber?: string;
+  clientCertificatePresented?: boolean;
+  authenticationSessionId?: string;
   clientCertificateKind?:
     | 'SOFTWARE_DEMO'
     | 'TESTING_EXPORTABLE'
@@ -26,5 +28,13 @@ export const ClientCertificateSerialNumber = createParamDecorator(
     const request = context.switchToHttp().getRequest<AuthenticatedRequest>();
 
     return request.clientCertificateSerialNumber ?? '';
+  },
+);
+
+export const AuthenticationSessionId = createParamDecorator(
+  (_data: unknown, context: ExecutionContext): string | undefined => {
+    const request = context.switchToHttp().getRequest<AuthenticatedRequest>();
+
+    return request.authenticationSessionId;
   },
 );

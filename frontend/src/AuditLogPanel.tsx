@@ -83,6 +83,8 @@ const AUDIT_EVENT_LABELS: Record<string, string> = {
   ACCESS_APPROVAL_REQUESTED: "Согласование доступа запрошено",
   ACCESS_APPROVAL_APPROVED: "Доступ согласован",
   ACCESS_APPROVAL_REJECTED: "Доступ отклонён",
+  ACCESS_APPROVAL_RESERVED: "Согласование зарезервировано",
+  ACCESS_APPROVAL_RELEASED: "Резерв согласования освобождён",
   ACCESS_APPROVAL_CONSUMED: "Согласование использовано",
   ACCESS_APPROVAL_EXPIRED: "Согласование истекло",
   MANAGED_ACCOUNT_LIFECYCLE_UPDATED: "Жизненный цикл учётной записи изменён",

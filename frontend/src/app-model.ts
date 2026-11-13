@@ -11,12 +11,20 @@ export interface AccessApprovalSummary {
   requesterUsername: string;
   resourceCode: string;
   justification: string;
-  status: "PENDING" | "APPROVED" | "REJECTED" | "CONSUMED" | "EXPIRED";
+  status:
+    | "PENDING"
+    | "APPROVED"
+    | "RESERVED"
+    | "REJECTED"
+    | "CONSUMED"
+    | "EXPIRED";
   requestedAt: string;
   expiresAt: string;
   decidedAt: string | null;
   decidedBy: string | null;
   decisionComment: string | null;
+  reservedAt: string | null;
+  reservationExpiresAt: string | null;
 }
 
 export type ApprovalFilter = "ALL" | "ACTIVE" | "COMPLETED";

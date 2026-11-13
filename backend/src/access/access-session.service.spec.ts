@@ -1,4 +1,5 @@
 import { Resource } from '../resources/resource.entity';
+import type { ExpiredTokenPresenceSession } from '../auth/trusted-device-access.service';
 import { AccessRequestService } from './access-request.service';
 import { AccessSessionService } from './access-session.service';
 import { DemoResourceConnectorService } from './demo-resource-connector.service';
@@ -311,6 +312,103 @@ describe('AccessSessionService', () => {
       'ivanov-correlation',
       expect.anything(),
     );
+    await service.onModuleDestroy();
+  });
+
+  it('closes only resource sessions bound to an expired authentication session', async () => {
+    const service = new AccessSessionService(
+      accessRequestService as unknown as AccessRequestService,
+      demoResourceConnectorService as unknown as DemoResourceConnectorService,
+    );
+    const resource = {
+      code: 'reports',
+      connectorType: 'static-content',
+      sessionTtlSeconds: 300,
+    } as Resource;
+    const expiredBody = Buffer.from('expired');
+    const activeBody = Buffer.from('active');
+    service.create(
+      '6:petrov:AA11',
+      'expired-correlation',
+      resource,
+      {
+        kind: 'static-content',
+        response: { body: expiredBody, contentType: 'text/plain' },
+      },
+      'authentication-session-1',
+    );
+    const active = service.create(
+      '6:petrov:AA11',
+      'active-correlation',
+      resource,
+      {
+        kind: 'static-content',
+        response: { body: activeBody, contentType: 'text/plain' },
+      },
+      'authentication-session-2',
+    );
+
+    await expect(
+      service.closeAuthenticationSession('authentication-session-1'),
+    ).resolves.toBe(1);
+    expect(expiredBody.every((value) => value === 0)).toBe(true);
+    expect(activeBody.every((value) => value === 0)).toBe(false);
+    await expect(
+      service.getOwned(active.sessionId, '6:petrov:AA11'),
+    ).resolves.toMatchObject({
+      authenticationSessionId: 'authentication-session-2',
+    });
+    expect(accessRequestService.finalizeActiveSession).toHaveBeenCalledWith(
+      'expired-correlation',
+      'SESSION_CLOSED',
+    );
+    expect(accessRequestService.finalizeActiveSession).not.toHaveBeenCalledWith(
+      'active-correlation',
+      expect.anything(),
+    );
+    await service.onModuleDestroy();
+  });
+
+  it('rejects a resource session racing with an expired token-presence lease', async () => {
+    let expirationHandler:
+      ((session: ExpiredTokenPresenceSession) => Promise<void>) | undefined;
+    const trustedDevices = {
+      registerTokenPresenceExpirationHandler: jest.fn(
+        (handler: (session: ExpiredTokenPresenceSession) => Promise<void>) => {
+          expirationHandler = handler;
+          return jest.fn();
+        },
+      ),
+    };
+    const service = new AccessSessionService(
+      accessRequestService as unknown as AccessRequestService,
+      demoResourceConnectorService as unknown as DemoResourceConnectorService,
+      formCookieConnectorService as unknown as FormCookieConnectorService,
+      trustedDevices as never,
+    );
+    await expirationHandler?.({
+      sessionId: 'expired-authentication-session',
+      username: 'petrov',
+      userCertificateSerial: 'AA11',
+      deviceId: '550e8400-e29b-41d4-a716-446655440000',
+    });
+
+    expect(() =>
+      service.create(
+        '6:petrov:AA11',
+        'racing-correlation',
+        {
+          code: 'reports',
+          connectorType: 'static-content',
+          sessionTtlSeconds: 300,
+        } as Resource,
+        {
+          kind: 'static-content',
+          response: { body: Buffer.from('secret'), contentType: 'text/plain' },
+        },
+        'expired-authentication-session',
+      ),
+    ).toThrow('Сессия аппаратного токена завершена');
     await service.onModuleDestroy();
   });
 

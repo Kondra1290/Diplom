@@ -61,8 +61,11 @@ export class ClientCertificateGuard implements CanActivate {
     const socket = request.socket;
 
     if (!(socket instanceof TLSSocket) || !socket.authorized) {
+      request.clientCertificatePresented = false;
       return this.validateSessionRequest(request);
     }
+
+    request.clientCertificatePresented = true;
 
     const certificate = socket.getPeerCertificate();
     const identity = extractClientCertificateIdentity(certificate);
@@ -224,6 +227,7 @@ export class ClientCertificateGuard implements CanActivate {
     request.clientCertificateSerialNumber = normalizedSerial;
     request.trustedDeviceId = session.deviceId;
     request.trustedDeviceName = session.deviceName;
+    request.authenticationSessionId = session.sessionId;
     request.clientCertificateKind =
       (await this.hardwareTokens?.isRegisteredCertificate(
         session.userCertificateSerial,

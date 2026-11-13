@@ -297,7 +297,7 @@ function App() {
   const [isUserActionLoading, setIsUserActionLoading] = useState(false);
   const filteredAdminApprovals = adminApprovals.filter((approval) => {
     if (approvalFilter === "ACTIVE") {
-      return ["PENDING", "APPROVED"].includes(approval.status);
+      return ["PENDING", "APPROVED", "RESERVED"].includes(approval.status);
     }
     if (approvalFilter === "COMPLETED") {
       return ["REJECTED", "CONSUMED", "EXPIRED"].includes(approval.status);
@@ -334,7 +334,7 @@ function App() {
   );
   const hasOpenApprovalForSelectedResource =
     pendingApproval?.resourceCode === resource &&
-    ["PENDING", "APPROVED"].includes(pendingApproval.status);
+    ["PENDING", "APPROVED", "RESERVED"].includes(pendingApproval.status);
   const selectedLoginChoice = LOGIN_CHOICES.find(
     (choice) => choice.id === selectedLoginChoiceId,
   );
@@ -466,7 +466,7 @@ function App() {
             const approvals =
               await getJson<AccessApprovalSummary[]>("/access/approvals");
             const recoverable = approvals.find((approval) =>
-              ["PENDING", "APPROVED"].includes(approval.status),
+              ["PENDING", "APPROVED", "RESERVED"].includes(approval.status),
             );
             if (recoverable) {
               const approvalResource = availableResources.find(
@@ -648,15 +648,16 @@ function App() {
   ]);
 
   useEffect(() => {
-    if (!isAdminConsole || !identity?.canManageSystem) {
+    if (!identity) {
       return;
     }
+    const authenticatedIdentity = identity;
 
     let disposed = false;
     let checking = false;
     let activeController: AbortController | undefined;
 
-    async function verifyHardwarePresence(): Promise<void> {
+    async function verifySessionPresence(): Promise<void> {
       if (checking || disposed) {
         return;
       }
@@ -667,19 +668,32 @@ function App() {
       const timeout = window.setTimeout(() => controller.abort(), 2500);
 
       try {
+        const presencePath = authenticatedIdentity.canManageSystem
+          ? "/ldap/admin-presence"
+          : "/ldap/session-status";
         const response = await fetch(
-          `${API_URL}/ldap/admin-presence?nonce=${Date.now()}`,
+          `${API_URL}${presencePath}?nonce=${Date.now()}`,
           {
             cache: "no-store",
             signal: controller.signal,
           },
         );
         if (!response.ok) {
-          throw new Error("Hardware administrator presence check failed");
+          if (redirectAfterAuthenticationFailure(response.status)) {
+            disposed = true;
+            return;
+          }
+          throw new Error("Authenticated session presence check failed");
         }
       } catch {
         if (!disposed) {
-          window.location.replace(`${FRONTEND_URL}/token-required`);
+          if (authenticatedIdentity.canManageSystem) {
+            window.location.replace(`${FRONTEND_URL}/token-required`);
+          } else {
+            const target = new URL(FRONTEND_URL);
+            target.searchParams.set("reason", "trusted-session-expired");
+            window.location.replace(target.toString());
+          }
         }
       } finally {
         window.clearTimeout(timeout);
@@ -690,14 +704,14 @@ function App() {
       }
     }
 
-    void verifyHardwarePresence();
+    void verifySessionPresence();
     const interval = window.setInterval(
-      () => void verifyHardwarePresence(),
+      () => void verifySessionPresence(),
       2000,
     );
     const handleVisibilityChange = () => {
       if (document.visibilityState === "visible") {
-        void verifyHardwarePresence();
+        void verifySessionPresence();
       }
     };
     document.addEventListener("visibilitychange", handleVisibilityChange);
@@ -708,7 +722,7 @@ function App() {
       window.clearInterval(interval);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
-  }, [identity?.canManageSystem, isAdminConsole]);
+  }, [identity]);
 
   useEffect(() => {
     if (!isResourceModalOpen) {
@@ -1474,7 +1488,7 @@ function App() {
     !isManagementConsole &&
       Boolean(
         pendingApproval &&
-        ["PENDING", "APPROVED"].includes(pendingApproval.status),
+        ["PENDING", "APPROVED", "RESERVED"].includes(pendingApproval.status),
       ),
   );
 

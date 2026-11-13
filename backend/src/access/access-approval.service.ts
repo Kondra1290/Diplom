@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+
 import {
   ConflictException,
   ForbiddenException,
@@ -5,13 +7,21 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, LessThanOrEqual, Repository } from 'typeorm';
+import { DataSource, LessThanOrEqual, MoreThan, Repository } from 'typeorm';
 
 import { AuditService } from '../audit/audit.service';
 import { LdapUserIdentity } from '../ldap/ldap.service';
 import { Resource } from '../resources/resource.entity';
 import { AccessRequest } from './access-request.entity';
 import { AccessApproval, AccessApprovalStatus } from './access-approval.entity';
+
+const APPROVAL_RESERVATION_TTL_MS = 2 * 60 * 1000;
+
+export interface AccessApprovalReservation {
+  approvalId: string;
+  reservationId: string;
+  expiresAt: Date;
+}
 
 export interface AccessApprovalSummary {
   id: string;
@@ -25,6 +35,8 @@ export interface AccessApprovalSummary {
   decidedAt: string | null;
   decidedBy: string | null;
   decisionComment: string | null;
+  reservedAt: string | null;
+  reservationExpiresAt: string | null;
 }
 
 @Injectable()
@@ -59,6 +71,9 @@ export class AccessApprovalService {
       decidedBy: null,
       decisionComment: null,
       consumedAt: null,
+      reservationId: null,
+      reservedAt: null,
+      reservationExpiresAt: null,
     });
     await this.auditService.record({
       correlationId,
@@ -169,11 +184,12 @@ export class AccessApprovalService {
     return this.toSummary(updated);
   }
 
-  async consume(
+  async reserve(
     id: string,
     username: string,
     resourceCode: string,
-  ): Promise<void> {
+  ): Promise<AccessApprovalReservation> {
+    await this.refreshLifecycle(id);
     const row = await this.repository.findOneBy({ id });
     if (
       !row ||
@@ -185,20 +201,91 @@ export class AccessApprovalService {
     if (row.status === 'CONSUMED') {
       throw new ConflictException('Согласование уже использовано');
     }
+    if (row.status === 'RESERVED') {
+      throw new ConflictException(
+        'Согласование уже используется для создания другой сессии',
+      );
+    }
     if (row.status !== 'APPROVED' || row.expiresAt.getTime() <= Date.now()) {
       throw new ForbiddenException(
         'Согласование не одобрено или срок действия истёк',
       );
     }
+    const reservedAt = new Date();
+    const reservationExpiresAt = new Date(
+      Math.min(
+        row.expiresAt.getTime(),
+        reservedAt.getTime() + APPROVAL_RESERVATION_TTL_MS,
+      ),
+    );
+    const reservationId = randomUUID();
+
     await this.dataSource.transaction(async (manager) => {
-      const changed = await manager
-        .getRepository(AccessApproval)
-        .update(
-          { id, status: 'APPROVED' },
-          { status: 'CONSUMED', consumedAt: new Date() },
-        );
+      const changed = await manager.getRepository(AccessApproval).update(
+        { id, status: 'APPROVED' },
+        {
+          status: 'RESERVED',
+          reservationId,
+          reservedAt,
+          reservationExpiresAt,
+        },
+      );
       if (changed.affected !== 1)
-        throw new ConflictException('Согласование уже использовано');
+        throw new ConflictException(
+          'Согласование уже используется для создания другой сессии',
+        );
+      await this.auditService.record(
+        {
+          correlationId: row.correlationId,
+          eventTypeCode: 'ACCESS_APPROVAL_RESERVED',
+          resultCode: 'SUCCESS',
+          severityCode: 'INFO',
+          actionCode: 'approve_access',
+          actorUsername: username,
+          objectName: resourceCode,
+          message: 'Согласование зарезервировано для создания сессии',
+        },
+        manager,
+      );
+    });
+
+    return { approvalId: id, reservationId, expiresAt: reservationExpiresAt };
+  }
+
+  async commit(
+    reservation: AccessApprovalReservation,
+    username: string,
+    resourceCode: string,
+  ): Promise<void> {
+    const row = await this.requireReservationOwner(
+      reservation.approvalId,
+      username,
+      resourceCode,
+    );
+    const now = new Date();
+
+    await this.dataSource.transaction(async (manager) => {
+      const changed = await manager.getRepository(AccessApproval).update(
+        {
+          id: reservation.approvalId,
+          status: 'RESERVED',
+          reservationId: reservation.reservationId,
+          reservationExpiresAt: MoreThan(now),
+          expiresAt: MoreThan(now),
+        },
+        {
+          status: 'CONSUMED',
+          consumedAt: now,
+          reservationId: null,
+          reservedAt: null,
+          reservationExpiresAt: null,
+        },
+      );
+      if (changed.affected !== 1) {
+        throw new ConflictException(
+          'Резерв согласования истёк или был освобождён',
+        );
+      }
       await manager
         .getRepository(AccessRequest)
         .update(
@@ -220,7 +307,69 @@ export class AccessApprovalService {
     });
   }
 
+  async release(
+    reservation: AccessApprovalReservation,
+    username: string,
+    resourceCode: string,
+    reason = 'Создание сессии завершилось технической ошибкой',
+  ): Promise<boolean> {
+    const row = await this.requireReservationOwner(
+      reservation.approvalId,
+      username,
+      resourceCode,
+    );
+    const now = new Date();
+    const expired = row.expiresAt.getTime() <= now.getTime();
+
+    return this.dataSource.transaction(async (manager) => {
+      const changed = await manager.getRepository(AccessApproval).update(
+        {
+          id: reservation.approvalId,
+          status: 'RESERVED',
+          reservationId: reservation.reservationId,
+        },
+        {
+          status: expired ? 'EXPIRED' : 'APPROVED',
+          reservationId: null,
+          reservedAt: null,
+          reservationExpiresAt: null,
+          decidedAt: expired ? (row.decidedAt ?? now) : row.decidedAt,
+        },
+      );
+      if (changed.affected !== 1) return false;
+
+      if (expired) {
+        await manager
+          .getRepository(AccessRequest)
+          .update(
+            { correlationId: row.correlationId, status: 'AWAITING_APPROVAL' },
+            { status: 'CLOSED', decidedAt: now },
+          );
+      }
+
+      await this.auditService.record(
+        {
+          correlationId: row.correlationId,
+          eventTypeCode: expired
+            ? 'ACCESS_APPROVAL_EXPIRED'
+            : 'ACCESS_APPROVAL_RELEASED',
+          resultCode: expired ? 'DENY' : 'SUCCESS',
+          severityCode: 'WARN',
+          actionCode: 'approve_access',
+          actorUsername: username,
+          objectName: resourceCode,
+          message: expired
+            ? 'Согласование истекло во время создания сессии'
+            : reason,
+        },
+        manager,
+      );
+      return true;
+    });
+  }
+
   private async expirePending(): Promise<void> {
+    await this.recoverStaleReservations();
     const now = new Date();
     const expired = await this.repository.find({
       where: [
@@ -259,6 +408,129 @@ export class AccessApprovalService {
     }
   }
 
+  private async refreshLifecycle(id: string): Promise<void> {
+    await this.recoverStaleReservations(id);
+    const row = await this.repository.findOneBy({ id });
+    if (
+      !row ||
+      !['PENDING', 'APPROVED'].includes(row.status) ||
+      row.expiresAt.getTime() > Date.now()
+    ) {
+      return;
+    }
+
+    const now = new Date();
+    await this.dataSource.transaction(async (manager) => {
+      const changed = await manager
+        .getRepository(AccessApproval)
+        .update(
+          { id, status: row.status },
+          { status: 'EXPIRED', decidedAt: row.decidedAt ?? now },
+        );
+      if (changed.affected !== 1) return;
+      await manager
+        .getRepository(AccessRequest)
+        .update(
+          { correlationId: row.correlationId, status: 'AWAITING_APPROVAL' },
+          { status: 'CLOSED', decidedAt: now },
+        );
+      await this.recordExpiration(row, manager);
+    });
+  }
+
+  private async recoverStaleReservations(id?: string): Promise<void> {
+    const now = new Date();
+    const stale = await this.repository.find({
+      where: {
+        ...(id ? { id } : {}),
+        status: 'RESERVED',
+        reservationExpiresAt: LessThanOrEqual(now),
+      },
+    });
+
+    for (const row of stale) {
+      if (!row.reservationId) continue;
+      const expired = row.expiresAt.getTime() <= now.getTime();
+      await this.dataSource.transaction(async (manager) => {
+        const changed = await manager.getRepository(AccessApproval).update(
+          {
+            id: row.id,
+            status: 'RESERVED',
+            reservationId: row.reservationId!,
+          },
+          {
+            status: expired ? 'EXPIRED' : 'APPROVED',
+            reservationId: null,
+            reservedAt: null,
+            reservationExpiresAt: null,
+            decidedAt: expired ? (row.decidedAt ?? now) : row.decidedAt,
+          },
+        );
+        if (changed.affected !== 1) return;
+
+        if (expired) {
+          await manager
+            .getRepository(AccessRequest)
+            .update(
+              { correlationId: row.correlationId, status: 'AWAITING_APPROVAL' },
+              { status: 'CLOSED', decidedAt: now },
+            );
+          await this.recordExpiration(row, manager);
+          return;
+        }
+
+        await this.auditService.record(
+          {
+            correlationId: row.correlationId,
+            eventTypeCode: 'ACCESS_APPROVAL_RELEASED',
+            resultCode: 'SUCCESS',
+            severityCode: 'WARN',
+            actionCode: 'approve_access',
+            actorUsername: row.requesterUsername,
+            objectName: row.resourceCode,
+            message:
+              'Просроченный резерв согласования автоматически освобождён',
+          },
+          manager,
+        );
+      });
+    }
+  }
+
+  private async requireReservationOwner(
+    id: string,
+    username: string,
+    resourceCode: string,
+  ): Promise<AccessApproval> {
+    const row = await this.repository.findOneBy({ id });
+    if (
+      !row ||
+      row.requesterUsername !== username ||
+      row.resourceCode !== resourceCode
+    ) {
+      throw new ForbiddenException('Согласование не относится к этому запросу');
+    }
+    return row;
+  }
+
+  private async recordExpiration(
+    row: AccessApproval,
+    manager: Parameters<AuditService['record']>[1],
+  ): Promise<void> {
+    await this.auditService.record(
+      {
+        correlationId: row.correlationId,
+        eventTypeCode: 'ACCESS_APPROVAL_EXPIRED',
+        resultCode: 'DENY',
+        severityCode: 'WARN',
+        actionCode: 'approve_access',
+        actorUsername: row.requesterUsername,
+        objectName: row.resourceCode,
+      },
+      manager,
+    );
+  }
+
   private toSummary(row: AccessApproval): AccessApprovalSummary {
     return {
       id: row.id,
@@ -272,6 +544,8 @@ export class AccessApprovalService {
       decidedAt: row.decidedAt?.toISOString() ?? null,
       decidedBy: row.decidedBy,
       decisionComment: row.decisionComment,
+      reservedAt: row.reservedAt?.toISOString() ?? null,
+      reservationExpiresAt: row.reservationExpiresAt?.toISOString() ?? null,
     };
   }
 }

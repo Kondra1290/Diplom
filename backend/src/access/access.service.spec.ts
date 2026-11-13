@@ -108,7 +108,9 @@ describe('AccessService', () => {
   };
   const accessApprovalService = {
     create: jest.fn(),
-    consume: jest.fn(),
+    reserve: jest.fn(),
+    commit: jest.fn(),
+    release: jest.fn(),
   };
   const vaultRotationService = {
     writeCredential: jest.fn(),
@@ -350,6 +352,126 @@ describe('AccessService', () => {
       },
     });
     expect(response).not.toHaveProperty('secret');
+  });
+
+  it('consumes an approval only after the resource session is created', async () => {
+    const reservation = {
+      approvalId: '00000000-0000-4000-8000-000000000010',
+      reservationId: '00000000-0000-4000-8000-000000000011',
+      expiresAt: new Date(Date.now() + 60_000),
+    };
+    resourceService.findActiveByCode.mockResolvedValue({
+      id: 1,
+      code: 'approved-app',
+      allowedAction: 'open_session',
+      approvalRequired: true,
+      vaultMount: 'secret',
+      vaultPath: 'approved-app',
+      connectorType: 'http_basic',
+      targetUrl: 'https://192.168.56.11:8443/approved-app/',
+      sessionTtlSeconds: 300,
+      ...resourceAccessPolicy,
+    });
+    ldapService.findIdentity.mockResolvedValue({
+      username: 'petrov',
+      displayName: 'Petr Petrov',
+      groups: ['approved-app-users'],
+      role: 'user',
+      canManageSystem: false,
+    });
+    opaService.isAllowed.mockResolvedValue(true);
+    vaultService.readSecret.mockResolvedValue({
+      username: 'service-user',
+      password: 'secret-value',
+    });
+    webResourceConnectorService.createSession.mockResolvedValue({
+      kind: 'static-content',
+      response: { body: Buffer.from('ok'), contentType: 'text/plain' },
+    });
+    accessSessionService.create.mockReturnValue({
+      sessionId: '00000000-0000-4000-8000-000000000012',
+      expiresAt: '2026-11-13T12:05:00.000Z',
+      launchUrl:
+        '/access/sessions/00000000-0000-4000-8000-000000000012/content',
+    });
+    accessApprovalService.reserve.mockResolvedValue(reservation);
+    accessApprovalService.commit.mockResolvedValue(undefined);
+
+    await expect(
+      service.requestAccess('petrov', 'A300', {
+        resource: 'approved-app',
+        action: 'open_session',
+        approvalId: reservation.approvalId,
+      }),
+    ).resolves.toMatchObject({ allowed: true });
+
+    expect(accessApprovalService.reserve).toHaveBeenCalledWith(
+      reservation.approvalId,
+      'petrov',
+      'approved-app',
+    );
+    expect(accessApprovalService.commit).toHaveBeenCalledWith(
+      reservation,
+      'petrov',
+      'approved-app',
+    );
+    expect(accessApprovalService.release).not.toHaveBeenCalled();
+    expect(
+      accessSessionService.create.mock.invocationCallOrder[0],
+    ).toBeLessThan(accessApprovalService.commit.mock.invocationCallOrder[0]);
+  });
+
+  it('releases an approval reservation when the connector fails', async () => {
+    const reservation = {
+      approvalId: '00000000-0000-4000-8000-000000000020',
+      reservationId: '00000000-0000-4000-8000-000000000021',
+      expiresAt: new Date(Date.now() + 60_000),
+    };
+    resourceService.findActiveByCode.mockResolvedValue({
+      id: 1,
+      code: 'failing-app',
+      allowedAction: 'open_session',
+      approvalRequired: true,
+      vaultMount: 'secret',
+      vaultPath: 'failing-app',
+      connectorType: 'http_basic',
+      targetUrl: 'https://192.168.56.11:8443/failing-app/',
+      sessionTtlSeconds: 300,
+      ...resourceAccessPolicy,
+    });
+    ldapService.findIdentity.mockResolvedValue({
+      username: 'petrov',
+      displayName: 'Petr Petrov',
+      groups: ['failing-app-users'],
+      role: 'user',
+      canManageSystem: false,
+    });
+    opaService.isAllowed.mockResolvedValue(true);
+    vaultService.readSecret.mockResolvedValue({
+      username: 'service-user',
+      password: 'secret-value',
+    });
+    webResourceConnectorService.createSession.mockRejectedValueOnce(
+      new Error('Target is unavailable'),
+    );
+    accessApprovalService.reserve.mockResolvedValue(reservation);
+    accessApprovalService.release.mockResolvedValue(true);
+
+    await expect(
+      service.requestAccess('petrov', 'A300', {
+        resource: 'failing-app',
+        action: 'open_session',
+        approvalId: reservation.approvalId,
+      }),
+    ).rejects.toThrow();
+
+    expect(accessApprovalService.commit).not.toHaveBeenCalled();
+    expect(accessApprovalService.release).toHaveBeenCalledWith(
+      reservation,
+      'petrov',
+      'failing-app',
+    );
+    expect(accessSessionService.create).not.toHaveBeenCalled();
   });
 
   it('uses the Grafana connector for a Grafana resource', async () => {

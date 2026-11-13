@@ -8,6 +8,7 @@ import {
   Ip,
   Optional,
   Post,
+  Req,
   Res,
   UnauthorizedException,
   UseFilters,
@@ -24,6 +25,7 @@ import {
   ClientCertificateSerialNumber,
   ClientIdentity,
 } from '../auth/client-identity.decorator';
+import type { AuthenticatedRequest } from '../auth/client-identity.decorator';
 import {
   readCookieValue,
   TRUSTED_DEVICE_GRANT_COOKIE,
@@ -58,6 +60,7 @@ export class LdapController {
     @Ip() ipAddress: string,
     @Res() response: Response,
     @Headers('accept') acceptHeader?: string,
+    @Req() request?: AuthenticatedRequest,
   ): Promise<void> {
     if (!this.trustedDevices) {
       throw new ForbiddenException(
@@ -82,6 +85,8 @@ export class LdapController {
       identity.username,
       certificateSerial,
       ipAddress,
+      request?.clientCertificateKind === 'REGISTERED_HARDWARE_TOKEN' ||
+        request?.clientCertificateKind === 'CONFIGURED_ADMIN_TOKEN',
     );
     const redirectPath = this.identityConsolePath(identity);
     if (acceptHeader?.includes('application/json')) {
@@ -89,12 +94,50 @@ export class LdapController {
         sessionToken: session.token,
         expiresAt: session.expiresAt.toISOString(),
         redirectPath,
+        presenceToken: session.presenceToken,
+        presenceExpiresAt: session.presenceExpiresAt?.toISOString(),
       });
       return;
     }
     this.setSessionCookie(response, session.token, session.expiresAt);
     response.setHeader('Cache-Control', 'no-store, max-age=0');
     response.redirect(303, redirectPath);
+  }
+
+  @Post('token-presence')
+  @UseGuards(ClientCertificateGuard)
+  async confirmHardwareTokenPresence(
+    @ClientIdentity() clientIdentity: string,
+    @ClientCertificateSerialNumber() certificateSerial: string,
+    @Body('presenceToken') presenceToken: unknown,
+    @Ip() ipAddress: string,
+    @Req() request: AuthenticatedRequest,
+  ): Promise<{ present: true; expiresAt: string }> {
+    if (
+      !request.clientCertificatePresented ||
+      (request.clientCertificateKind !== 'REGISTERED_HARDWARE_TOKEN' &&
+        request.clientCertificateKind !== 'CONFIGURED_ADMIN_TOKEN')
+    ) {
+      throw new UnauthorizedException(
+        'Подтверждение присутствия требует нового mTLS-соединения с аппаратным сертификатом',
+      );
+    }
+    if (!this.trustedDevices || typeof presenceToken !== 'string') {
+      throw new UnauthorizedException(
+        'Секрет подтверждения присутствия токена недействителен',
+      );
+    }
+
+    const confirmed = await this.trustedDevices.confirmTokenPresence(
+      presenceToken,
+      clientIdentity,
+      certificateSerial,
+      ipAddress,
+    );
+    return {
+      present: true,
+      expiresAt: confirmed.expiresAt.toISOString(),
+    };
   }
 
   @Post('session-login')
@@ -182,6 +225,12 @@ export class LdapController {
         .catch(() => undefined);
       throw error;
     }
+  }
+
+  @Get('session-status')
+  @UseGuards(ClientCertificateGuard)
+  getSessionStatus(): { active: true } {
+    return { active: true };
   }
 
   @Get('admin-login')

@@ -7,7 +7,7 @@ import {
 } from 'typeorm';
 
 export type AccessApprovalStatus =
-  'PENDING' | 'APPROVED' | 'REJECTED' | 'CONSUMED' | 'EXPIRED';
+  'PENDING' | 'APPROVED' | 'RESERVED' | 'REJECTED' | 'CONSUMED' | 'EXPIRED';
 
 @Entity({ name: 'access_approvals' })
 @Index('idx_access_approvals_requester', ['requesterUsername', 'requestedAt'])
@@ -53,4 +53,17 @@ export class AccessApproval {
 
   @Column({ name: 'consumed_at', type: 'timestamptz', nullable: true })
   consumedAt!: Date | null;
+
+  @Column({ name: 'reservation_id', type: 'uuid', nullable: true })
+  reservationId!: string | null;
+
+  @Column({ name: 'reserved_at', type: 'timestamptz', nullable: true })
+  reservedAt!: Date | null;
+
+  @Column({
+    name: 'reservation_expires_at',
+    type: 'timestamptz',
+    nullable: true,
+  })
+  reservationExpiresAt!: Date | null;
 }

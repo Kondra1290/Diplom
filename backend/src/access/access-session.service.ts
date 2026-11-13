@@ -5,8 +5,11 @@ import {
   Logger,
   NotFoundException,
   OnModuleDestroy,
+  Optional,
+  UnauthorizedException,
 } from '@nestjs/common';
 
+import { TrustedDeviceAccessService } from '../auth/trusted-device-access.service';
 import { Resource } from '../resources/resource.entity';
 import { AccessRequestService } from './access-request.service';
 import { DemoResourceConnectorService } from './demo-resource-connector.service';
@@ -24,6 +27,7 @@ export interface ActiveAccessSession {
   targetSession: TargetSessionState;
   expiresAt: Date | null;
   authorizationValidUntil: number;
+  authenticationSessionId?: string;
 }
 
 export interface AccessSessionSummary {
@@ -36,17 +40,28 @@ export interface AccessSessionSummary {
 export class AccessSessionService implements OnModuleDestroy {
   private readonly logger = new Logger(AccessSessionService.name);
   private readonly sessions = new Map<string, ActiveAccessSession>();
+  private readonly expiredAuthenticationSessions = new Set<string>();
   private readonly cleanupTimer: NodeJS.Timeout;
+  private readonly unregisterPresenceExpirationHandler?: () => void;
 
   constructor(
     private readonly accessRequestService: AccessRequestService,
     private readonly demoResourceConnectorService: DemoResourceConnectorService,
     private readonly formCookieConnectorService: FormCookieConnectorService,
+    @Optional()
+    private readonly trustedDeviceAccessService?: TrustedDeviceAccessService,
   ) {
     this.cleanupTimer = setInterval(() => {
       void this.expireSessions();
     }, 30_000);
     this.cleanupTimer.unref();
+    this.unregisterPresenceExpirationHandler =
+      this.trustedDeviceAccessService?.registerTokenPresenceExpirationHandler(
+        async ({ sessionId }) => {
+          this.expiredAuthenticationSessions.add(sessionId);
+          await this.closeAuthenticationSession(sessionId);
+        },
+      );
   }
 
   create(
@@ -54,7 +69,17 @@ export class AccessSessionService implements OnModuleDestroy {
     correlationId: string,
     resource: Resource,
     targetSession: TargetSessionState,
+    authenticationSessionId?: string,
   ): AccessSessionSummary {
+    if (
+      authenticationSessionId &&
+      this.expiredAuthenticationSessions.has(authenticationSessionId)
+    ) {
+      throw new UnauthorizedException(
+        'Сессия аппаратного токена завершена до открытия ресурса',
+      );
+    }
+
     const sessionId = randomUUID();
     const ttlSeconds = resource.sessionTtlSeconds ?? 300;
     const expiresAt =
@@ -72,6 +97,7 @@ export class AccessSessionService implements OnModuleDestroy {
       targetSession,
       expiresAt,
       authorizationValidUntil: 0,
+      authenticationSessionId,
     });
 
     return this.toSummary(this.sessions.get(sessionId)!);
@@ -177,6 +203,29 @@ export class AccessSessionService implements OnModuleDestroy {
     return sessions.length;
   }
 
+  async closeAuthenticationSession(
+    authenticationSessionId: string,
+  ): Promise<number> {
+    const sessions = [...this.sessions.values()].filter(
+      (candidate) =>
+        candidate.authenticationSessionId === authenticationSessionId,
+    );
+
+    for (const session of sessions) {
+      try {
+        await this.finalize(session, 'SESSION_CLOSED');
+      } catch (error: unknown) {
+        this.logger.error(
+          `Could not finalize a resource session after token removal: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+      }
+    }
+
+    return sessions.length;
+  }
+
   async closeUserResourceSessions(
     username: string,
     resourceCode: string,
@@ -260,6 +309,7 @@ export class AccessSessionService implements OnModuleDestroy {
 
   async onModuleDestroy(): Promise<void> {
     clearInterval(this.cleanupTimer);
+    this.unregisterPresenceExpirationHandler?.();
 
     for (const session of [...this.sessions.values()]) {
       try {
@@ -275,6 +325,7 @@ export class AccessSessionService implements OnModuleDestroy {
     }
 
     this.sessions.clear();
+    this.expiredAuthenticationSessions.clear();
   }
 
   private async expireSessions(): Promise<void> {

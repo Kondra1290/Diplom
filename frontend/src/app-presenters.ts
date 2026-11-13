@@ -39,6 +39,7 @@ export const APPROVAL_STATUS_LABELS: Record<
 > = {
   PENDING: "Ожидает решения",
   APPROVED: "Одобрена, ожидает пользователя",
+  RESERVED: "Создаётся сессия доступа",
   REJECTED: "Завершена: отклонена",
   CONSUMED: "Завершена: разрешение использовано",
   EXPIRED: "Завершена: срок истёк",

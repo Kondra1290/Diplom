@@ -1495,6 +1495,11 @@ footer {
   color: #14733c;
 }
 
+.approval-status-reserved {
+  background: #fff7df;
+  color: #8a5a00;
+}
+
 .approval-status-rejected,
 .approval-status-expired {
   background: #fff0f0;

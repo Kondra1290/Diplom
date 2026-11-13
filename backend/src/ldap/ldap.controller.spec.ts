@@ -2,6 +2,7 @@
 import { ForbiddenException, UnauthorizedException } from '@nestjs/common';
 import type { Response } from 'express';
 
+import type { AuthenticatedRequest } from '../auth/client-identity.decorator';
 import { LdapController } from './ldap.controller';
 import type { LdapService, LdapUserIdentity } from './ldap.service';
 
@@ -319,5 +320,61 @@ describe('LdapController administrator login', () => {
     await expect(
       controller.verifyAdministratorPresence('admin2'),
     ).resolves.toEqual({ present: true });
+  });
+
+  it('confirms a session lease only through a freshly presented hardware certificate', async () => {
+    const trustedDevices = {
+      confirmTokenPresence: jest.fn().mockResolvedValue({
+        sessionId: 'session-id',
+        expiresAt: new Date('2030-01-01T00:00:00Z'),
+      }),
+    };
+    const controller = new LdapController(
+      {} as LdapService,
+      undefined,
+      trustedDevices as never,
+    );
+    const request = {
+      clientCertificatePresented: true,
+      clientCertificateKind: 'REGISTERED_HARDWARE_TOKEN',
+    } as AuthenticatedRequest;
+
+    await expect(
+      controller.confirmHardwareTokenPresence(
+        'petrov',
+        'AA11',
+        'P'.repeat(43),
+        '192.0.2.10',
+        request,
+      ),
+    ).resolves.toEqual({
+      present: true,
+      expiresAt: '2030-01-01T00:00:00.000Z',
+    });
+    expect(trustedDevices.confirmTokenPresence).toHaveBeenCalledWith(
+      'P'.repeat(43),
+      'petrov',
+      'AA11',
+      '192.0.2.10',
+    );
+  });
+
+  it('does not accept a cookie-only request as hardware-token presence', async () => {
+    const controller = new LdapController({} as LdapService, undefined, {
+      confirmTokenPresence: jest.fn(),
+    } as never);
+
+    await expect(
+      controller.confirmHardwareTokenPresence(
+        'petrov',
+        'AA11',
+        'P'.repeat(43),
+        '192.0.2.10',
+        {
+          clientCertificatePresented: false,
+          clientCertificateKind: 'REGISTERED_HARDWARE_TOKEN',
+        } as AuthenticatedRequest,
+      ),
+    ).rejects.toBeInstanceOf(UnauthorizedException);
   });
 });
