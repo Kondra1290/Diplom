@@ -91,6 +91,10 @@ export class SecurityAlertDispatcher implements OnModuleInit, OnModuleDestroy {
                 actorUsername: job.alert.actorUsername,
                 objectName: job.alert.objectName,
                 message: job.alert.message,
+                status: job.alert.status,
+                occurrenceCount: job.alert.occurrenceCount,
+                lastOccurredAt: job.alert.lastOccurredAt,
+                resolvedAt: job.alert.resolvedAt,
                 createdAt: job.alert.createdAt,
               },
               {

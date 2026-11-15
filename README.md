@@ -91,8 +91,9 @@ Set-Location C:\Users\X\Diplom; powershell.exe -ExecutionPolicy Bypass -File .\p
 ```
 
 Единый `project.ps1` поддерживает действия `Start`, `Restart`, `Stop` и
-`Status`. `Start` и `Restart` запускают backend и frontend с текущей
-конфигурацией проекта. Дополнительные параметры выбора режима не требуются.
+`Status`. `Start` и `Restart` по умолчанию запускают production-сборки backend
+и frontend с усиленными HTTP-заголовками. Режим Vite/Nest для локальной
+отладки включается только явно параметром `-Development`.
 
 Проверить состояние:
 

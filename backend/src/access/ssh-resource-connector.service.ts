@@ -52,6 +52,14 @@ export class SshResourceConnectorService {
       }
 
       const client = new Client();
+      // ssh2 may emit another error while a failed handshake is being torn
+      // down. Keep a permanent listener from the moment the client is created
+      // so a target outage can never become an uncaught process-level error.
+      client.on('error', (error) => {
+        this.logger.warn(
+          `SSH connection ${target.authority} failed: ${error.message}`,
+        );
+      });
 
       await new Promise<void>((resolve, reject) => {
         let settled = false;
@@ -94,12 +102,6 @@ export class SshResourceConnectorService {
           `SSH authentication failed: ${
             error instanceof Error ? error.message : String(error)
           }`,
-        );
-      });
-
-      client.on('error', (error) => {
-        this.logger.warn(
-          `SSH connection ${target.authority} failed after authentication: ${error.message}`,
         );
       });
 

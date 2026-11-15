@@ -9,6 +9,7 @@ import {
 } from './trusted-device-auth.server';
 import { TrustedUserPortalManager } from './trusted-user-portal';
 import { UserCertificateSelectionService } from './user-certificate-selection.service';
+import { TLS12_AEAD_SERVER_OPTIONS } from '../security/tls-policy';
 
 export interface TrustedDeviceAuthLifecycleOptions extends TrustedDeviceAuthServerOptions {
   userPortalRequestListener?: RequestListener;
@@ -62,7 +63,7 @@ export class TrustedDeviceAuthLifecycleService implements OnApplicationShutdown 
           {
             key: options.key,
             cert: options.cert,
-            minVersion: 'TLSv1.2',
+            ...TLS12_AEAD_SERVER_OPTIONS,
           },
           userPortalRequestListener,
         );

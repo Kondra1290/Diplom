@@ -7,7 +7,11 @@
     "doc": "docs",
     "test": "test"
   },
-  "scripts": {},
+  "scripts": {
+    "test:audit-receiver": "node --test operations/audit-receiver/checkpoint-receiver.test.mjs",
+    "test:zap-sanitizer": "node --test operations/sanitize-zap-report.test.mjs",
+    "sanitize:zap": "node operations/sanitize-zap-report.mjs"
+  },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/Kondra1290/Diplom.git"

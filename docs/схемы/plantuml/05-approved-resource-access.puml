@@ -1,0 +1,125 @@
+@startuml
+title Получение доступа с обязательным согласованием
+top to bottom direction
+skinparam linetype ortho
+skinparam shadowing false
+skinparam backgroundColor white
+skinparam defaultFontName Arial
+skinparam defaultFontSize 12
+skinparam ArrowColor black
+skinparam ArrowThickness 1.2
+skinparam activityBackgroundColor white
+skinparam activityBorderColor black
+skinparam activityDiamondBackgroundColor white
+skinparam activityDiamondBorderColor black
+skinparam activityStartColor black
+skinparam activityEndColor black
+skinparam conditionStyle diamond
+skinparam ConditionEndStyle hline
+skinparam nodesep 35
+skinparam ranksep 45
+
+label node_start
+:**Начало
+Пользователь выбирает защищённый ресурс**; <<task>>
+goto node_reason
+
+label node_reason
+:Ввести рабочее обоснование; <<input>>
+goto node_precheck
+
+label node_precheck
+:Проверить сертификат, OpenLDAP, назначение,
+ресурс, сеть, время и OPA;
+goto node_precheck_ok
+
+label node_precheck_ok
+if (Предварительные проверки
+пройдены?) then (Да)
+  goto node_create
+else (Нет)
+  goto node_deny
+endif
+
+label node_create
+:Создать заявку PENDING
+без обращения к Vault;
+goto node_decision
+
+label node_decision
+: |Согласование заявки
+(схема 06)| ;
+goto node_approved
+
+label node_approved
+if (Заявка одобрена
+и не просрочена?) then (Да)
+  goto node_activate
+else (Нет)
+  goto node_deny
+endif
+
+label node_activate
+:Пользователь нажимает
+«Получить доступ»; <<input>>
+goto node_recheck
+
+label node_recheck
+:Повторить все проверки
+в актуальном контексте;
+goto node_recheck_ok
+
+label node_recheck_ok
+if (Условия по-прежнему
+выполнены?) then (Да)
+  goto node_consume
+else (Нет)
+  goto node_deny
+endif
+
+label node_consume
+:Атомарно перевести разрешение
+APPROVED → CONSUMED;
+goto node_consume_ok
+
+label node_consume_ok
+if (Разрешение использовано
+первый раз?) then (Да)
+  goto node_create_session
+else (Нет)
+  goto node_deny
+endif
+
+label node_create_session
+: |Создать целевую сессию
+по схеме 04| ;
+goto node_audit_ok
+
+label node_audit_ok
+:Записать использование разрешения
+и создание сессии в аудит;
+goto node_stop_ok
+
+label node_audit_no
+:Записать отказ, отзыв или истечение
+в журнал аудита;
+goto node_stop_no
+
+label node_deny
+:Отклонить создание доступа
+или использование разрешения;
+goto node_audit_no
+
+label node_stop_ok
+:Сессия создана;
+goto node_stop
+
+label node_stop_no
+:Доступ не создан;
+goto node_stop
+
+label node_stop
+:**Конец**; <<task>>
+stop
+
+@enduml

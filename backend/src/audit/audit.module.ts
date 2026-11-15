@@ -17,6 +17,7 @@ import {
 import { AuditController } from './audit.controller';
 import { AuditService } from './audit.service';
 import { AuditCheckpointService } from './audit-checkpoint.service';
+import { AuditCheckpointDeliveryState } from './audit-checkpoint-state.entity';
 import { NotificationOutbox, SecurityAlert } from './security-alert.entity';
 import { SecurityAlertController } from './security-alert.controller';
 import {
@@ -34,6 +35,7 @@ export const AUDIT_ENTITIES = [
   AuditObjectType,
   SecurityAlert,
   NotificationOutbox,
+  AuditCheckpointDeliveryState,
 ];
 
 @Module({

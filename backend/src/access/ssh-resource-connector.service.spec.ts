@@ -1,4 +1,7 @@
+import { EventEmitter } from 'node:events';
+
 import { ConfigService } from '@nestjs/config';
+import { Client } from 'ssh2';
 
 import { Resource } from '../resources/resource.entity';
 import { SensitiveCredential } from './sensitive-credential';
@@ -6,6 +9,8 @@ import {
   canonicalizeSshHostKeyFingerprint,
   SshResourceConnectorService,
 } from './ssh-resource-connector.service';
+
+jest.mock('ssh2', () => ({ Client: jest.fn() }));
 
 describe('SshResourceConnectorService', () => {
   const resource = {
@@ -52,5 +57,43 @@ describe('SshResourceConnectorService', () => {
       'SSH host key fingerprint is not configured for 192.168.56.11:22',
     );
     expect(withPlaintext).not.toHaveBeenCalled();
+  });
+
+  it('keeps SSH errors handled while a failed handshake is torn down', async () => {
+    const client = new EventEmitter() as EventEmitter & {
+      connect: jest.Mock;
+      destroy: jest.Mock;
+    };
+    client.connect = jest.fn(() => {
+      queueMicrotask(() =>
+        client.emit('error', new Error('handshake timeout')),
+      );
+    });
+    client.destroy = jest.fn();
+    jest.mocked(Client).mockImplementation(() => client as never);
+    const failingCredentials = {
+      withPlaintext: <T>(
+        operation: (username: string, password: string) => Promise<T>,
+      ): Promise<T> => operation('ssh-user', 'ssh-password'),
+    } as SensitiveCredential;
+    const service = new SshResourceConnectorService({
+      get: jest.fn((name: string) => {
+        if (name === 'ACCESS_TARGET_ALLOWLIST') return '192.168.56.11:22';
+        if (name === 'SSH_HOST_KEY_ALLOWLIST') {
+          return '192.168.56.11:22=SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+        }
+        return '';
+      }),
+    } as unknown as ConfigService);
+
+    await expect(
+      service.createSession(resource, 'petrov', [], failingCredentials),
+    ).rejects.toThrow('SSH authentication failed: handshake timeout');
+
+    expect(client.destroy).toHaveBeenCalledTimes(1);
+    expect(client.listenerCount('error')).toBeGreaterThan(0);
+    expect(() =>
+      client.emit('error', new Error('late socket error')),
+    ).not.toThrow();
   });
 });

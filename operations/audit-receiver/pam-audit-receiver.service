@@ -1,0 +1,46 @@
+[Unit]
+Description=Password Manager Audit Checkpoint Receiver
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=3
+
+[Service]
+Type=simple
+User=pam-audit-receiver
+Group=pam-audit-receiver
+WorkingDirectory=/opt/pam-audit-receiver
+EnvironmentFile=/etc/pam-audit-receiver/receiver.env
+ExecStart=/usr/bin/node /opt/pam-audit-receiver/remote-audit-checkpoint-receiver.mjs
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=30s
+UMask=0077
+
+NoNewPrivileges=true
+PrivateDevices=true
+PrivateTmp=true
+ProtectControlGroups=true
+ProtectHome=true
+ProtectKernelLogs=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+ProtectSystem=strict
+ReadOnlyPaths=/etc/pam-audit-receiver /opt/pam-audit-receiver
+ReadWritePaths=/var/lib/pam-audit-receiver
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+IPAddressDeny=any
+IPAddressAllow=localhost
+IPAddressAllow=192.168.56.1/32
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+MemoryMax=128M
+CPUQuota=20%
+TasksMax=64
+
+[Install]
+WantedBy=multi-user.target

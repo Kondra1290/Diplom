@@ -66,7 +66,7 @@ try {
   if ($LASTEXITCODE -ne 0) { throw 'Failed to create the OPA server private key.' }
   & $opensslPath req -new -sha256 -key $serverKeyPath -subj '/CN=localhost' -out $serverRequestPath
   if ($LASTEXITCODE -ne 0) { throw 'Failed to create the OPA server CSR.' }
-  & $opensslPath x509 -req -sha256 -days 825 -in $serverRequestPath -CA $caCertificatePath -CAkey $caKeyPath -CAcreateserial -extfile $serverExtensionPath -out $serverCertificatePath
+  & $opensslPath x509 -req -sha256 -days 397 -in $serverRequestPath -CA $caCertificatePath -CAkey $caKeyPath -CAcreateserial -extfile $serverExtensionPath -out $serverCertificatePath
   if ($LASTEXITCODE -ne 0) { throw 'Failed to sign the OPA server certificate.' }
 
   & $opensslPath genrsa -out $clientKeyPath 3072

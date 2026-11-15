@@ -18,6 +18,10 @@ const auditPublicKeyPath = resolve(
   import.meta.dirname,
   "runtime/audit-checkpoint-public-key.pem",
 );
+const auditPublicKeyringPath = resolve(
+  import.meta.dirname,
+  "runtime/audit-checkpoint-public-keyring.json",
+);
 const roleName = "password-manager-backend";
 const forceRoleRecreation = process.argv.includes("--recreate-role");
 
@@ -162,10 +166,7 @@ function configureAppRole(rootToken) {
 
   if (!roleExists) roleArguments.push("local_secret_ids=true");
 
-  runVault(
-    roleArguments,
-    rootToken,
-  );
+  runVault(roleArguments, rootToken);
 
   const roleId = runVault(
     ["read", "-field=role_id", `auth/approle/role/${roleName}/role-id`],
@@ -214,6 +215,32 @@ function configureAuditCheckpointSigning(rootToken) {
   }
 
   writeFileSync(auditPublicKeyPath, publicKey, "utf8");
+  const versions = Object.fromEntries(
+    Object.entries(keyData.keys ?? {})
+      .filter(
+        ([version, value]) =>
+          /^[1-9][0-9]*$/.test(version) &&
+          typeof value?.public_key === "string" &&
+          value.public_key.includes("PUBLIC KEY"),
+      )
+      .map(([version, value]) => [version, value.public_key]),
+  );
+  if (Object.keys(versions).length === 0) {
+    throw new Error("Vault Transit did not return a checkpoint public keyring");
+  }
+  writeFileSync(
+    auditPublicKeyringPath,
+    `${JSON.stringify(
+      {
+        keyName: "pam-audit-checkpoint",
+        latestVersion: Number(latestVersion),
+        versions,
+      },
+      null,
+      2,
+    )}\n`,
+    "utf8",
+  );
 }
 
 function replaceBackendCredentials(roleId) {
@@ -244,11 +271,7 @@ function replaceBackendCredentials(roleId) {
     throw new Error("VAULT_ADDR is missing from backend/.env");
   }
 
-  lines.splice(
-    addressIndex + 1,
-    0,
-    `VAULT_ROLE_ID=${roleId}`,
-  );
+  lines.splice(addressIndex + 1, 0, `VAULT_ROLE_ID=${roleId}`);
   writeFileSync(backendEnvironmentPath, `${lines.join("\n")}\n`, "utf8");
 
   return backupPath;
@@ -257,9 +280,7 @@ function replaceBackendCredentials(roleId) {
 const bootstrap = readBootstrap();
 configureAuditCheckpointSigning(bootstrap.root_token);
 const credentials = configureAppRole(bootstrap.root_token);
-const backupPath = replaceBackendCredentials(
-  credentials.roleId,
-);
+const backupPath = replaceBackendCredentials(credentials.roleId);
 revokeSecretIds(bootstrap.root_token, credentials.previousSecretIdAccessors);
 
 process.stdout.write(
@@ -269,6 +290,7 @@ process.stdout.write(
     "SecretID is no longer stored in backend/.env. project.ps1 issues a single-use 5-minute wrapping token for every backend start.",
     "Previous AppRole SecretIDs revoked.",
     `Audit checkpoint public key exported: ${auditPublicKeyPath}`,
+    `Audit checkpoint public keyring exported: ${auditPublicKeyringPath}`,
     `Environment backup created: ${backupPath}`,
     "",
   ].join("\n"),

@@ -30,17 +30,21 @@ async function beginLogin() {
     path: '/device-auth/start',
     method: 'GET',
   });
-  const pending = /name="pending" value="([0-9a-f]+)"/.exec(response.body)?.[1];
+  const csrfToken = /name="csrfToken" value="([A-Za-z0-9_-]{43})"/.exec(
+    response.body,
+  )?.[1];
   const certificates = [
     ...response.body.matchAll(
       /name="thumbprint" value="([0-9A-F]+)"[^>]*>\s*<strong>([^<]+)<\/strong>/g,
     ),
   ];
-  const petrov = certificates.find((match) => match[2].includes('CN=petrov'));
-  if (response.status !== 200 || !pending || !petrov) {
+  const petrov = certificates.find(
+    (match) => match[2].trim().toLowerCase() === 'user: petrov',
+  );
+  if (response.status !== 200 || !csrfToken || !petrov) {
     throw new Error(`Local agent selector returned HTTP ${response.status}`);
   }
-  return { pending, thumbprint: petrov[1] };
+  return { csrfToken, thumbprint: petrov[1] };
 }
 
 async function selectCertificate(selection) {
@@ -55,6 +59,10 @@ async function selectCertificate(selection) {
       headers: {
         'Content-Type': 'application/x-www-form-urlencoded',
         'Content-Length': Buffer.byteLength(form),
+        // The application and the loopback agent are intentionally different
+        // origins. A valid single-use token must permit this browser handoff.
+        Origin: 'https://diplom.demo.test:5173',
+        'Sec-Fetch-Site': 'cross-site',
       },
     },
     form,
@@ -73,7 +81,7 @@ async function selectCertificate(selection) {
 
 const first = await beginLogin();
 const second = await beginLogin();
-if (first.pending === second.pending) {
+if (first.csrfToken === second.csrfToken) {
   throw new Error('Consecutive logins reused the same local-agent request');
 }
 

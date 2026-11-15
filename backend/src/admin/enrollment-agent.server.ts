@@ -13,6 +13,7 @@ import {
   type SoftwareCertificateKeyDeclaration,
 } from './software-certificate-enrollment.service';
 import { TrustedDeviceEnrollmentService } from './trusted-device-enrollment.service';
+import { TLS12_AEAD_SERVER_OPTIONS } from '../security/tls-policy';
 
 const enrollmentAgentLogger = new Logger('EnrollmentAgentServer');
 
@@ -51,7 +52,7 @@ export function startEnrollmentAgentServer(
       key: options.key,
       cert: options.cert,
       requestCert: false,
-      minVersion: 'TLSv1.2',
+      ...TLS12_AEAD_SERVER_OPTIONS,
     },
     (request, response) =>
       void handleRequest(

@@ -42,7 +42,24 @@ export class SecurityAlert {
   message!: string | null;
 
   @Column({ type: 'varchar', length: 24, default: 'OPEN' })
-  status!: 'OPEN' | 'ACKNOWLEDGED';
+  status!: 'OPEN' | 'ACKNOWLEDGED' | 'RESOLVED';
+
+  @Column({
+    name: 'deduplication_key',
+    type: 'varchar',
+    length: 255,
+    nullable: true,
+  })
+  deduplicationKey!: string | null;
+
+  @Column({ name: 'occurrence_count', type: 'integer', default: 1 })
+  occurrenceCount!: number;
+
+  @Column({ name: 'last_occurred_at', type: 'timestamptz' })
+  lastOccurredAt!: Date;
+
+  @Column({ name: 'resolved_at', type: 'timestamptz', nullable: true })
+  resolvedAt!: Date | null;
 
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt!: Date;

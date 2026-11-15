@@ -232,7 +232,7 @@ export function ResourceEditorModal({
                 changeNewResourceTargetUrl(event.target.value)
               }
               maxLength={2000}
-              placeholder="https://192.168.56.11:8443/app/ или ssh://192.168.56.11:22"
+              placeholder="https://resource.example.test/app/ или ssh://resource.example.test:22"
               required
             />
             <span className="field-status" aria-live="polite">

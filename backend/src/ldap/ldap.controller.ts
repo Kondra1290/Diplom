@@ -87,6 +87,7 @@ export class LdapController {
       ipAddress,
       request?.clientCertificateKind === 'REGISTERED_HARDWARE_TOKEN' ||
         request?.clientCertificateKind === 'CONFIGURED_ADMIN_TOKEN',
+      acceptHeader?.includes('application/json') ?? false,
     );
     const redirectPath = this.identityConsolePath(identity);
     if (acceptHeader?.includes('application/json')) {
@@ -94,8 +95,8 @@ export class LdapController {
         sessionToken: session.token,
         expiresAt: session.expiresAt.toISOString(),
         redirectPath,
-        presenceToken: session.presenceToken,
-        presenceExpiresAt: session.presenceExpiresAt?.toISOString(),
+        presenceToken: session.presenceToken ?? null,
+        presenceExpiresAt: session.presenceExpiresAt?.toISOString() ?? null,
       });
       return;
     }

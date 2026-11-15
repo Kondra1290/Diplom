@@ -52,11 +52,13 @@ describe('renderGrantSubmissionPage', () => {
     const page = renderGrantSubmissionPage(
       new URL('https://localhost:3000/ldap/device-login'),
       grant,
+      'test-nonce',
     );
 
     expect(page).toContain('method="post"');
     expect(page).toContain('action="https://localhost:3000/ldap/device-login"');
     expect(page).toContain(`name="grant" value="${grant}"`);
     expect(page).not.toContain(`/ldap/device-login?`);
+    expect(page).toContain('script nonce="test-nonce"');
   });
 });

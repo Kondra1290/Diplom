@@ -160,7 +160,170 @@ describe('TrustedDeviceAccessService', () => {
     expect(savedSession.expiresAt.getTime()).toBeLessThanOrEqual(
       Date.now() + 480 * 60_000,
     );
+    expect(savedSession.tokenHash).not.toMatch(/^handoff:/);
   });
+
+  it('does not accept an agent handoff token as a browser session before exchange', async () => {
+    const sessions = {
+      findOneBy: jest.fn(
+        (lookup: {
+          tokenHash: string;
+        }): Promise<TrustedDeviceSession | null> => {
+          void lookup;
+          return Promise.resolve(null);
+        },
+      ),
+    };
+    const subject = new TrustedDeviceAccessService(
+      {} as Repository<TrustedDevice>,
+      {} as Repository<TrustedDeviceAuthGrant>,
+      sessions as never,
+      {} as DataSource,
+      { get: jest.fn((_name: string, fallback: string) => fallback) } as never,
+      { record: jest.fn() } as never,
+    );
+
+    await expect(
+      subject.authenticateSession('S'.repeat(43), '192.0.2.10'),
+    ).rejects.toBeInstanceOf(UnauthorizedException);
+    const lookup = sessions.findOneBy.mock.calls[0][0];
+    expect(lookup.tokenHash).not.toMatch(/^handoff:/);
+  });
+
+  it('stores a JSON agent token in the separate browser-handoff namespace', async () => {
+    const { subject, sessionRepository } = createSubject(
+      activeGrant('192.0.2.10'),
+    );
+
+    await subject.consumeGrant(
+      rawGrant,
+      'alice',
+      '01:23',
+      '192.0.2.10',
+      false,
+      true,
+    );
+
+    const savedSession = sessionRepository.save.mock.calls[0][0];
+    expect(savedSession.tokenHash).toMatch(/^handoff:/);
+  });
+
+  it('exchanges an agent handoff token once and marks the browser session', async () => {
+    const pendingSession = {
+      id: 'session-id',
+      tokenHash: 'pending-token-hash',
+      username: 'alice',
+      userCertificateSerial: '0123',
+      sourceIp: '192.0.2.10',
+      device,
+      createdAt: new Date(),
+      expiresAt: new Date(Date.now() + 60_000),
+      lastSeenAt: new Date(),
+      presenceRequired: false,
+      presenceExpiresAt: null,
+      revokedAt: null,
+    } as TrustedDeviceSession;
+    const query = {
+      innerJoinAndSelect: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      setLock: jest.fn().mockReturnThis(),
+      getOne: jest.fn().mockResolvedValue(pendingSession),
+    };
+    const repository = {
+      createQueryBuilder: jest.fn().mockReturnValue(query),
+      save: jest
+        .fn()
+        .mockImplementation((value: TrustedDeviceSession) =>
+          Promise.resolve(value),
+        ),
+    };
+    const manager = {
+      getRepository: jest.fn().mockReturnValue(repository),
+    };
+    const dataSource = {
+      transaction: jest.fn(
+        (operation: (value: typeof manager) => Promise<TrustedDeviceSession>) =>
+          operation(manager),
+      ),
+    };
+    const devices = { update: jest.fn().mockResolvedValue(undefined) };
+    const subject = new TrustedDeviceAccessService(
+      devices as never,
+      {} as Repository<TrustedDeviceAuthGrant>,
+      {} as Repository<TrustedDeviceSession>,
+      dataSource as never,
+      { get: jest.fn((_name: string, fallback: string) => fallback) } as never,
+      { record: jest.fn() } as never,
+    );
+
+    const result = await subject.exchangeSessionToken(
+      'S'.repeat(43),
+      '192.0.2.10',
+    );
+
+    expect(result.token).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(result.token).not.toBe('S'.repeat(43));
+    expect(pendingSession.tokenHash).not.toMatch(/^handoff:/);
+    expect(repository.save).toHaveBeenCalledWith(pendingSession);
+  });
+
+  it.each([
+    ['expired', new Date(Date.now() - 61_000), true],
+    ['already used', new Date(), false],
+  ])(
+    'rejects an %s browser handoff token',
+    async (_label, createdAt, tokenFound) => {
+      const pendingSession = {
+        id: 'session-id',
+        tokenHash: 'pending-token-hash',
+        username: 'alice',
+        userCertificateSerial: '0123',
+        sourceIp: '192.0.2.10',
+        device,
+        createdAt,
+        expiresAt: new Date(Date.now() + 60_000),
+        lastSeenAt: new Date(),
+        presenceRequired: false,
+        presenceExpiresAt: null,
+        revokedAt: null,
+      } as TrustedDeviceSession;
+      const query = {
+        innerJoinAndSelect: jest.fn().mockReturnThis(),
+        where: jest.fn().mockReturnThis(),
+        setLock: jest.fn().mockReturnThis(),
+        getOne: jest.fn().mockResolvedValue(tokenFound ? pendingSession : null),
+      };
+      const repository = {
+        createQueryBuilder: jest.fn().mockReturnValue(query),
+        save: jest.fn(),
+      };
+      const manager = {
+        getRepository: jest.fn().mockReturnValue(repository),
+      };
+      const dataSource = {
+        transaction: jest.fn(
+          (
+            operation: (value: typeof manager) => Promise<TrustedDeviceSession>,
+          ) => operation(manager),
+        ),
+      };
+      const subject = new TrustedDeviceAccessService(
+        {} as Repository<TrustedDevice>,
+        {} as Repository<TrustedDeviceAuthGrant>,
+        {} as Repository<TrustedDeviceSession>,
+        dataSource as never,
+        {
+          get: jest.fn((_name: string, fallback: string) => fallback),
+        } as never,
+        { record: jest.fn() } as never,
+      );
+
+      await expect(
+        subject.exchangeSessionToken('S'.repeat(43), '192.0.2.10'),
+      ).rejects.toBeInstanceOf(UnauthorizedException);
+      expect(repository.save).not.toHaveBeenCalled();
+    },
+  );
 
   it('creates a separate hashed presence lease for a hardware-token session', async () => {
     const { subject, sessionRepository } = createSubject(

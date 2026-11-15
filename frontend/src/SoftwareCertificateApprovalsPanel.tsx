@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { type FormEvent, useCallback, useState } from "react";
 
 import { requestJson } from "./api";
 import { ScrollableTable, TablePagination } from "./TablePagination";
@@ -41,6 +41,18 @@ interface ClientCertificateActionRequest {
   decisionComment: string | null;
 }
 
+type PendingCertificateDecision =
+  | {
+      kind: "enrollment";
+      item: SoftwareCertificateApproval;
+      decision: "approve" | "reject";
+    }
+  | {
+      kind: "action";
+      item: ClientCertificateActionRequest;
+      decision: "approve" | "reject";
+    };
+
 const STATUS_LABELS: Record<SoftwareCertificateApproval["status"], string> = {
   PENDING_APPROVAL: "Ожидает согласования",
   APPROVED: "Согласована",
@@ -64,6 +76,9 @@ export function SoftwareCertificateApprovalsPanel({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string>();
   const [message, setMessage] = useState<string>();
+  const [pendingDecision, setPendingDecision] =
+    useState<PendingCertificateDecision>();
+  const [decisionComment, setDecisionComment] = useState("");
   const pages = usePaginatedRows(items);
   const actionPages = usePaginatedRows(actions);
 
@@ -101,12 +116,8 @@ export function SoftwareCertificateApprovalsPanel({
   async function decide(
     item: SoftwareCertificateApproval,
     decision: "approve" | "reject",
+    comment: string,
   ) {
-    const comment =
-      decision === "reject"
-        ? window.prompt("Укажите причину отклонения заявки")
-        : window.prompt("Комментарий согласующего (необязательно)", "");
-    if (comment === null || (decision === "reject" && !comment.trim())) return;
     setLoading(true);
     setError(undefined);
     setMessage(undefined);
@@ -116,7 +127,7 @@ export function SoftwareCertificateApprovalsPanel({
         `/approver/software-certificate-enrollments/${encodeURIComponent(item.id)}/${decision}`,
         {
           method: "POST",
-          body: JSON.stringify({ comment: comment.trim() || undefined }),
+          body: JSON.stringify({ comment: comment || undefined }),
         },
       );
       setMessage(
@@ -125,6 +136,8 @@ export function SoftwareCertificateApprovalsPanel({
           : "Заявка отклонена",
       );
       await refresh(true);
+      setPendingDecision(undefined);
+      setDecisionComment("");
     } catch (caught) {
       setError(
         caught instanceof Error ? caught.message : "Решение не сохранено",
@@ -137,12 +150,8 @@ export function SoftwareCertificateApprovalsPanel({
   async function decideAction(
     item: ClientCertificateActionRequest,
     decision: "approve" | "reject",
+    comment: string,
   ) {
-    const comment =
-      decision === "reject"
-        ? window.prompt("Укажите причину отклонения заявки")
-        : window.prompt("Комментарий согласующего (необязательно)", "");
-    if (comment === null || (decision === "reject" && !comment.trim())) return;
     setLoading(true);
     setError(undefined);
     setMessage(undefined);
@@ -152,7 +161,7 @@ export function SoftwareCertificateApprovalsPanel({
         `/approver/demo-client-certificates/action-requests/${encodeURIComponent(item.id)}/${decision}`,
         {
           method: "POST",
-          body: JSON.stringify({ comment: comment.trim() || undefined }),
+          body: JSON.stringify({ comment: comment || undefined }),
         },
       );
       setMessage(
@@ -161,12 +170,49 @@ export function SoftwareCertificateApprovalsPanel({
           : "Заявка изменения сертификата отклонена",
       );
       await refresh(true);
+      setPendingDecision(undefined);
+      setDecisionComment("");
     } catch (caught) {
       setError(
         caught instanceof Error ? caught.message : "Решение не сохранено",
       );
     } finally {
       setLoading(false);
+    }
+  }
+
+  function openDecision(selection: PendingCertificateDecision): void {
+    setError(undefined);
+    setMessage(undefined);
+    setDecisionComment("");
+    setPendingDecision(selection);
+  }
+
+  function closeDecision(): void {
+    if (loading) return;
+    setPendingDecision(undefined);
+    setDecisionComment("");
+    setError(undefined);
+  }
+
+  function submitDecision(event: FormEvent<HTMLFormElement>): void {
+    event.preventDefault();
+    if (!pendingDecision) return;
+
+    const comment = decisionComment.trim();
+    if (pendingDecision.decision === "reject" && !comment) {
+      setError("Укажите причину отклонения заявки");
+      return;
+    }
+
+    if (pendingDecision.kind === "enrollment") {
+      void decide(pendingDecision.item, pendingDecision.decision, comment);
+    } else {
+      void decideAction(
+        pendingDecision.item,
+        pendingDecision.decision,
+        comment,
+      );
     }
   }
 
@@ -235,7 +281,13 @@ export function SoftwareCertificateApprovalsPanel({
                       <button
                         type="button"
                         disabled={loading}
-                        onClick={() => void decide(item, "approve")}
+                        onClick={() =>
+                          openDecision({
+                            kind: "enrollment",
+                            item,
+                            decision: "approve",
+                          })
+                        }
                       >
                         Согласовать
                       </button>
@@ -243,7 +295,13 @@ export function SoftwareCertificateApprovalsPanel({
                         type="button"
                         className="danger"
                         disabled={loading}
-                        onClick={() => void decide(item, "reject")}
+                        onClick={() =>
+                          openDecision({
+                            kind: "enrollment",
+                            item,
+                            decision: "reject",
+                          })
+                        }
                       >
                         Отклонить
                       </button>
@@ -318,7 +376,13 @@ export function SoftwareCertificateApprovalsPanel({
                       <button
                         type="button"
                         disabled={loading}
-                        onClick={() => void decideAction(item, "approve")}
+                        onClick={() =>
+                          openDecision({
+                            kind: "action",
+                            item,
+                            decision: "approve",
+                          })
+                        }
                       >
                         Согласовать
                       </button>
@@ -326,7 +390,13 @@ export function SoftwareCertificateApprovalsPanel({
                         type="button"
                         className="danger"
                         disabled={loading}
-                        onClick={() => void decideAction(item, "reject")}
+                        onClick={() =>
+                          openDecision({
+                            kind: "action",
+                            item,
+                            decision: "reject",
+                          })
+                        }
                       >
                         Отклонить
                       </button>
@@ -359,6 +429,85 @@ export function SoftwareCertificateApprovalsPanel({
         pageCount={actionPages.pageCount}
         onPageChange={actionPages.setPage}
       />
+
+      {pendingDecision && (
+        <div
+          className="modal-backdrop"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) closeDecision();
+          }}
+        >
+          <section
+            className="access-details-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="certificate-decision-title"
+          >
+            <div className="access-details-heading">
+              <div>
+                <h2 id="certificate-decision-title">
+                  {pendingDecision.decision === "approve"
+                    ? "Согласовать решение"
+                    : "Отклонить заявку"}
+                </h2>
+              </div>
+            </div>
+
+            <form className="user-modal-form" onSubmit={submitDecision}>
+              <p className="certificate-decision-target">
+                {pendingDecision.kind === "action"
+                  ? `Изменение состояния сертификата пользователя ${pendingDecision.item.ownerUsername}`
+                  : `Выпуск программного сертификата пользователю ${pendingDecision.item.username}`}
+              </p>
+              <label>
+                {pendingDecision.decision === "reject"
+                  ? "Причина отклонения"
+                  : "Комментарий согласующего (необязательно)"}
+                <textarea
+                  className="certificate-decision-comment"
+                  autoFocus
+                  value={decisionComment}
+                  onChange={(event) => setDecisionComment(event.target.value)}
+                  maxLength={1000}
+                  required={pendingDecision.decision === "reject"}
+                  disabled={loading}
+                />
+              </label>
+
+              {error && (
+                <p className="user-modal-feedback error-text" role="alert">
+                  {error}
+                </p>
+              )}
+
+              <div className="resource-modal-actions">
+                <button
+                  className="secondary"
+                  type="button"
+                  disabled={loading}
+                  onClick={closeDecision}
+                >
+                  Отмена
+                </button>
+                <button
+                  className={
+                    pendingDecision.decision === "reject" ? "danger" : ""
+                  }
+                  type="submit"
+                  disabled={loading}
+                >
+                  {loading
+                    ? "Сохранение…"
+                    : pendingDecision.decision === "approve"
+                      ? "Согласовать"
+                      : "Отклонить"}
+                </button>
+              </div>
+            </form>
+          </section>
+        </div>
+      )}
     </section>
   );
 }

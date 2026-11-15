@@ -77,10 +77,19 @@ export class GrafanaProxyController {
       response.setHeader(name, value);
     }
 
-    response.setHeader(
-      'Content-Security-Policy',
-      "default-src 'self'; script-src 'self' 'unsafe-eval' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' wss://localhost:3000; worker-src 'self' blob:; base-uri 'self'; frame-ancestors 'none'; form-action 'self'",
+    const hasUpstreamContentSecurityPolicy = Object.keys(upstream.headers).some(
+      (name) => name.toLowerCase() === 'content-security-policy',
     );
+
+    if (!hasUpstreamContentSecurityPolicy) {
+      // Grafana can attach a per-response nonce to its HTML and CSP. Preserve
+      // that upstream policy when configured; this fallback exists only for
+      // older installations that have not enabled Grafana CSP yet.
+      response.setHeader(
+        'Content-Security-Policy',
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' wss://localhost:3000; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'",
+      );
+    }
 
     if (request.method === 'HEAD' || upstream.status === 204) {
       response.end();

@@ -17,6 +17,9 @@ tmp/
 /данные.txt
 /rJsMJ1rBgYiqS1Sinn4gMu9N7QKH3vJCiwq.txt
 
+# Raw security scanner reports can contain live cookies and URL tokens
+/TLS_HTTP/*.html
+
 # Dependencies and generated output
 **/node_modules/
 **/dist/
@@ -29,6 +32,7 @@ tmp/
 
 # Local certificates and private key material
 backend/certs/
+/runtime/pam-audit-receiver-deploy.tar.gz
 **/*.pfx
 **/*.key
 **/*-key.pem

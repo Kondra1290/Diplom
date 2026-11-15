@@ -17,6 +17,7 @@ import {
   securityHeadersMiddleware,
 } from './security/security-headers.middleware';
 import { csrfProtectionMiddleware } from './security/csrf-protection';
+import { TLS12_AEAD_SERVER_OPTIONS } from './security/tls-policy';
 
 function loadLocalEnvironment(): void {
   if (existsSync('.env')) {
@@ -34,6 +35,8 @@ function createHttpsOptions():
       minVersion: 'TLSv1.2';
       maxVersion: 'TLSv1.2';
       sigalgs: string;
+      ciphers: string;
+      honorCipherOrder: true;
       secureOptions: number;
       sessionTimeout: number;
     }
@@ -59,7 +62,7 @@ function createHttpsOptions():
     ca: readFileSync(caPath),
     requestCert: true,
     rejectUnauthorized: true,
-    minVersion: 'TLSv1.2',
+    ...TLS12_AEAD_SERVER_OPTIONS,
     // Aktiv ruToken CSP v1.0 exposes a legacy CryptoAPI RSA key. TLS 1.3
     // requires RSA-PSS for CertificateVerify, while this provider supports
     // the TLS 1.2 RSA PKCS#1 client-certificate flow used by Windows/Chrome.

@@ -194,6 +194,7 @@ export class TrustedDeviceAccessService implements OnModuleDestroy {
     userCertificateSerial: string,
     ipAddress?: string,
     presenceRequired = false,
+    browserExchangeRequired = false,
   ): Promise<TrustedDeviceSessionResult> {
     if (!/^[A-Za-z0-9_-]{43}$/.test(rawGrant)) {
       await this.recordAuthenticationFailure(
@@ -261,7 +262,9 @@ export class TrustedDeviceAccessService implements OnModuleDestroy {
 
         const session = await sessionRepository.save({
           device: grant.device,
-          tokenHash: this.hash(sessionToken),
+          tokenHash: browserExchangeRequired
+            ? this.browserHandoffHash(sessionToken)
+            : this.hash(sessionToken),
           username,
           userCertificateSerial: normalizedUserSerial,
           sourceIp: this.normalizeIp(ipAddress),
@@ -485,11 +488,19 @@ export class TrustedDeviceAccessService implements OnModuleDestroy {
         .createQueryBuilder('session')
         .innerJoinAndSelect('session.device', 'device')
         .where('session.token_hash = :tokenHash', {
-          tokenHash: this.hash(rawToken),
+          tokenHash: this.browserHandoffHash(rawToken),
         })
         .setLock('pessimistic_write')
         .getOne();
       this.assertActiveSession(locked, ipAddress);
+      if (
+        locked.createdAt.getTime() + this.browserHandoffTtlMs() <=
+        Date.now()
+      ) {
+        throw new UnauthorizedException(
+          'Одноразовый токен входа недействителен, истёк или уже использован',
+        );
+      }
       locked.tokenHash = this.hash(replacement);
       locked.lastSeenAt = new Date();
       return repository.save(locked);
@@ -565,6 +576,10 @@ export class TrustedDeviceAccessService implements OnModuleDestroy {
     return createHash('sha256').update(value, 'utf8').digest('base64url');
   }
 
+  private browserHandoffHash(value: string): string {
+    return `handoff:${this.hash(value)}`;
+  }
+
   private assertActiveSession(
     session: TrustedDeviceSession | null,
     ipAddress?: string,
@@ -634,6 +649,17 @@ export class TrustedDeviceAccessService implements OnModuleDestroy {
     return Number.isFinite(value)
       ? Math.min(maximum, Math.max(minimum, Math.round(value)))
       : fallback;
+  }
+
+  private browserHandoffTtlMs(): number {
+    return (
+      this.numberSetting(
+        'TRUSTED_DEVICE_BROWSER_HANDOFF_TTL_SECONDS',
+        60,
+        10,
+        300,
+      ) * 1000
+    );
   }
 
   async expireTokenPresenceLeases(now = new Date()): Promise<number> {

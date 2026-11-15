@@ -2,6 +2,8 @@ import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:https';
 import { extname, join, normalize, resolve } from 'node:path';
 
+import { stripSensitiveQueryParameters } from './http-security.mjs';
+
 const projectRoot = resolve(import.meta.dirname, '..');
 const distRoot = resolve(projectRoot, 'frontend/dist');
 const keyPath = resolve(projectRoot, 'backend/certs/server-key.pem');
@@ -9,6 +11,11 @@ const certPath = resolve(projectRoot, 'backend/certs/server-cert.pem');
 const host = process.env.FRONTEND_HOST?.trim() || '::';
 const port = 5173;
 const displayHost = host.includes(':') ? `[${host}]` : host;
+const tls12AeadCiphers = [
+  'ECDHE-RSA-AES256-GCM-SHA384',
+  'ECDHE-RSA-AES128-GCM-SHA256',
+  'ECDHE-RSA-CHACHA20-POLY1305',
+].join(':');
 
 for (const required of [distRoot, keyPath, certPath, join(distRoot, 'index.html')]) {
   if (!existsSync(required)) throw new Error(`Production frontend file is missing: ${required}`);
@@ -39,7 +46,13 @@ function securityHeaders(response) {
 }
 
 const server = createServer(
-  { key: readFileSync(keyPath), cert: readFileSync(certPath), minVersion: 'TLSv1.2' },
+  {
+    key: readFileSync(keyPath),
+    cert: readFileSync(certPath),
+    minVersion: 'TLSv1.2',
+    ciphers: tls12AeadCiphers,
+    honorCipherOrder: true,
+  },
   (request, response) => {
     securityHeaders(response);
     if (!['GET', 'HEAD'].includes(request.method ?? '')) {
@@ -48,10 +61,21 @@ const server = createServer(
       return;
     }
 
-    const pathname = new URL(
+    const requestUrl = new URL(
       request.url ?? '/',
       `https://${displayHost}:${port}`,
-    ).pathname;
+    );
+    const cleanLocation = stripSensitiveQueryParameters(
+      requestUrl.href,
+      `https://${displayHost}:${port}`,
+    );
+    if (cleanLocation) {
+      response.writeHead(303, { Location: cleanLocation });
+      response.end();
+      return;
+    }
+
+    const pathname = requestUrl.pathname;
     const relative = normalize(decodeURIComponent(pathname)).replace(/^([/\\])+/, '');
     let filePath = resolve(distRoot, relative || 'index.html');
     if (!filePath.startsWith(`${distRoot}\\`) && filePath !== distRoot) {

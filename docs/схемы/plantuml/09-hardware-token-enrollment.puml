@@ -1,0 +1,164 @@
+@startuml
+title Регистрация и привязка аппаратного токена
+top to bottom direction
+skinparam linetype ortho
+skinparam shadowing false
+skinparam backgroundColor white
+skinparam defaultFontName Arial
+skinparam defaultFontSize 12
+skinparam ArrowColor black
+skinparam ArrowThickness 1.2
+skinparam activityBackgroundColor white
+skinparam activityBorderColor black
+skinparam activityDiamondBackgroundColor white
+skinparam activityDiamondBorderColor black
+skinparam activityStartColor black
+skinparam activityEndColor black
+skinparam conditionStyle diamond
+skinparam ConditionEndStyle hline
+skinparam nodesep 35
+skinparam ranksep 45
+
+label node_start
+:**Начало
+Администратор выбирает пользователя**; <<task>>
+goto node_request
+
+label node_request
+:Создать заявку на новый токен,
+повторную регистрацию или замену;
+goto node_approval
+
+label node_approval
+: |Согласовать заявку
+по схеме 06| ;
+goto node_approved
+
+label node_approved
+if (Заявка одобрена?) then (Да)
+  goto node_agent
+else (Нет)
+  goto node_fail
+endif
+
+label node_agent
+: |Авторизовать службу регистрации аппаратных токенов
+по схеме 10| ;
+goto node_agent_ok
+
+label node_agent_ok
+if (Agent авторизован
+для этой заявки?) then (Да)
+  goto node_select_token
+else (Нет)
+  goto node_fail
+endif
+
+label node_select_token
+:Выбрать токен будущего владельца
+отдельно от токена администратора; <<input>>
+goto node_create_key
+
+label node_create_key
+:Создать в выбранном токене
+неэкспортируемую ключевую пару;
+goto node_csr
+
+label node_csr
+:Сформировать CSR и передать
+метаданные устройства; <<input>>
+goto node_validate_csr
+
+label node_validate_csr
+:Проверить адаптер, метаданные, CSR
+и занятость физического токена;
+goto node_csr_ok
+
+label node_csr_ok
+if (CSR и устройство
+допустимы?) then (Да)
+  goto node_sign
+else (Нет)
+  goto node_fail
+endif
+
+label node_sign
+:CA выпускает клиентский сертификат;
+goto node_install
+
+label node_install
+:Agent устанавливает сертификат
+в контейнер токена;
+goto node_challenge
+
+label node_challenge
+:Подписать challenge закрытым ключом
+и проверить proof-of-possession;
+goto node_proof_ok
+
+label node_proof_ok
+if (Владение ключом
+подтверждено?) then (Да)
+  goto node_replacement
+else (Нет)
+  goto node_fail
+endif
+
+label node_replacement
+if (Операция REENROLL
+или REPLACE?) then (Да)
+  goto node_replace_old
+else (Нет)
+  goto node_pending
+endif
+
+label node_replace_old
+:Закрыть сессии владельца и перевести
+прежние токены в REPLACED;
+goto node_pending
+
+label node_pending
+:Установить FIRST_USE_PENDING
+и передать токен владельцу;
+goto node_first_login
+
+label node_first_login
+:Выполнить первый mTLS-вход владельца;
+goto node_login_ok
+
+label node_login_ok
+if (Первый mTLS-вход
+успешен?) then (Да)
+  goto node_active
+else (Нет)
+  goto node_wait_login
+endif
+
+label node_wait_login
+:Сохранить FIRST_USE_PENDING
+до следующей попытки входа;
+goto node_stop_no
+
+label node_active
+:Установить ACTIVE
+и записать аудит;
+goto node_stop_ok
+
+label node_fail
+:Установить FAILED, EXPIRED или CANCELLED
+без создания активной привязки;
+goto node_stop_no
+
+label node_stop_ok
+:Токен активирован;
+goto node_stop
+
+label node_stop_no
+:Регистрация не завершена;
+goto node_stop
+
+label node_stop
+:**Конец**; <<task>>
+stop
+
+@enduml

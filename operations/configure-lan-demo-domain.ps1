@@ -10,8 +10,8 @@ param(
 
   [string[]]$AdditionalIpSan = @('192.168.56.1'),
 
-  [ValidateRange(1, 825)]
-  [int]$CertificateValidityDays = 825,
+  [ValidateRange(1, 397)]
+  [int]$CertificateValidityDays = 397,
 
   [switch]$EnableTrustedDeviceRequirement,
   [switch]$ConfigureFirewall,

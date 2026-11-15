@@ -284,6 +284,7 @@ try {
     'access_review_items',
     'security_alerts',
     'notification_outbox',
+    'audit_checkpoint_delivery_state',
     'resource_approval_policy_changes',
     'enrollment_stations',
     'hardware_tokens',

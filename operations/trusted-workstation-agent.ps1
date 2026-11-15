@@ -419,6 +419,17 @@ function ConvertFrom-FormBody([string]$Body) {
   return $result
 }
 
+function New-AgentCsrfToken {
+  $bytes = [byte[]]::new(32)
+  $random = [Security.Cryptography.RandomNumberGenerator]::Create()
+  try {
+    $random.GetBytes($bytes)
+    return [Convert]::ToBase64String($bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_')
+  } finally {
+    $random.Dispose()
+  }
+}
+
 function ConvertTo-HtmlText([string]$Value) {
   return [Net.WebUtility]::HtmlEncode($Value)
 }
@@ -439,19 +450,26 @@ function Write-HttpResponse {
   )
 
   $bodyBytes = [Text.Encoding]::UTF8.GetBytes($Body)
-  $lines = @(
-    "HTTP/1.1 $StatusCode $Reason",
-    "Content-Type: $ContentType",
-    "Content-Length: $($bodyBytes.Length)",
-    'Cache-Control: no-store, max-age=0',
-    'Pragma: no-cache',
-    'Referrer-Policy: no-referrer',
-    'X-Content-Type-Options: nosniff',
-    'X-Frame-Options: DENY',
-    'Connection: close'
-  )
+  $responseHeaders = [ordered]@{
+    'Content-Type' = $ContentType
+    'Content-Length' = [string]$bodyBytes.Length
+    'Cache-Control' = 'no-store, max-age=0'
+    'Pragma' = 'no-cache'
+    'Content-Security-Policy' = "default-src 'none'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'"
+    'Permissions-Policy' = 'camera=(), microphone=(), geolocation=()'
+    'Referrer-Policy' = 'no-referrer'
+    'X-Content-Type-Options' = 'nosniff'
+    'X-Frame-Options' = 'DENY'
+    'Cross-Origin-Opener-Policy' = 'same-origin'
+    'Cross-Origin-Resource-Policy' = 'same-origin'
+    'Connection' = 'close'
+  }
   foreach ($name in $Headers.Keys) {
-    $lines += "${name}: $($Headers[$name])"
+    $responseHeaders[$name] = [string]$Headers[$name]
+  }
+  $lines = @("HTTP/1.1 $StatusCode $Reason")
+  foreach ($name in $responseHeaders.Keys) {
+    $lines += "${name}: $($responseHeaders[$name])"
   }
   $headerBytes = [Text.Encoding]::ASCII.GetBytes(($lines -join "`r`n") + "`r`n`r`n")
   $Stream.Write($headerBytes, 0, $headerBytes.Length)
@@ -463,7 +481,14 @@ function Write-AgentError($stream, [string]$message) {
   $body = '<!doctype html><html lang="en"><meta charset="utf-8"><title>Trusted workstation</title><body><h1>Device verification failed</h1><p>' + (ConvertTo-HtmlText $message) + '</p></body></html>'
   Write-HttpResponse -Stream $stream -StatusCode 502 -Reason 'Bad Gateway' `
     -ContentType 'text/html; charset=utf-8' -Body $body `
-    -Headers @{ 'Content-Security-Policy' = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'" }
+    -Headers @{ 'Content-Security-Policy' = "default-src 'none'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'" }
+}
+
+function Write-AgentLoginExpired($stream) {
+  $body = '<!doctype html><html lang="en"><meta charset="utf-8"><title>Sign-in request expired</title><body><h1>Sign-in request expired</h1><p>The one-time request is no longer active. This can happen if the local agent was restarted or the certificate was not selected in time.</p><p><a href="/device-auth/start">Verify the workstation and choose a certificate again</a></p></body></html>'
+  Write-HttpResponse -Stream $stream -StatusCode 410 -Reason 'Gone' `
+    -ContentType 'text/html; charset=utf-8' -Body $body `
+    -Headers @{ 'Content-Security-Policy' = "default-src 'none'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'" }
 }
 
 $pendingLogins = @{}
@@ -579,6 +604,15 @@ try {
         continue
       }
 
+      if ($method -eq 'POST') {
+        $contentType = ([string]$headers['content-type']).Split(';')[0].Trim().ToLowerInvariant()
+        if ($contentType -ne 'application/x-www-form-urlencoded') {
+          Write-HttpResponse -Stream $stream -StatusCode 415 -Reason 'Unsupported Media Type' `
+            -ContentType 'text/plain; charset=utf-8' -Body 'Unsupported content type'
+          continue
+        }
+      }
+
       try {
         foreach ($key in @($pendingLogins.Keys)) {
           if ($pendingLogins[$key].ExpiresAt -le (Get-Date)) { $pendingLogins.Remove($key) }
@@ -599,17 +633,21 @@ try {
           if ($allowedSerials.Count -eq 0) {
             throw 'The server did not return any currently allowed user certificates.'
           }
+          $grantExpiresAt = [DateTimeOffset]::Parse([string]$payload.expiresAt).LocalDateTime
+          if ($grantExpiresAt -le (Get-Date)) {
+            throw 'The device contour returned an already expired login request.'
+          }
           $certificates = @(Get-UserCertificates -AllowedSerialNumbers $allowedSerials)
           if ($certificates.Count -eq 0) {
             throw 'No currently allowed user certificate with a private key was found in CurrentUser\My.'
           }
-          $pendingId = [Guid]::NewGuid().ToString('N')
-          $pendingLogins[$pendingId] = [pscustomobject]@{
+          $csrfToken = New-AgentCsrfToken
+          $pendingLogins[$csrfToken] = [pscustomobject]@{
             LoginUrl = $loginUri.AbsoluteUri
             BrowserLoginUrl = $browserLoginUri.AbsoluteUri
             Grant = [string]$payload.grant
             AllowedThumbprints = @($certificates.Thumbprint)
-            ExpiresAt = (Get-Date).AddSeconds(55)
+            ExpiresAt = $grantExpiresAt
           }
           $certificateItems = @()
           for ($index = 0; $index -lt $certificates.Count; $index++) {
@@ -617,36 +655,47 @@ try {
             $checked = if ($index -eq 0) { ' checked' } else { '' }
             $certificateItems += '<label><input type="radio" name="thumbprint" value="' + (ConvertTo-HtmlText $certificate.Thumbprint) + '"' + $checked + '> <strong>User: ' + (ConvertTo-HtmlText $certificate.UserIdentity) + '</strong><br><small>URI SAN: urn:pam:user:' + (ConvertTo-HtmlText $certificate.UserIdentity) + ' | ' + (ConvertTo-HtmlText $certificate.Subject) + '<br>' + (ConvertTo-HtmlText $certificate.Issuer) + ' | ' + (ConvertTo-HtmlText $certificate.Thumbprint) + ' | valid until ' + (ConvertTo-HtmlText $certificate.NotAfter.ToString('yyyy-MM-dd HH:mm')) + '</small></label><br><br>'
           }
-          $body = '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Select user certificate</title></head><body><h1>Select a certificate or hardware token</h1><p>The workstation is verified. The local agent, not the browser, will present the selected certificate.</p><form method="post" action="/device-auth/complete"><input type="hidden" name="pending" value="' + $pendingId + '">' + ($certificateItems -join '') + '<button type="submit">Sign in with the selected certificate</button></form></body></html>'
+          $body = '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Select user certificate</title></head><body><h1>Select a certificate or hardware token</h1><p>The workstation is verified. The local agent, not the browser, will present the selected certificate.</p><form method="post" action="/device-auth/complete"><input type="hidden" name="csrfToken" value="' + $csrfToken + '">' + ($certificateItems -join '') + '<button type="submit">Sign in with the selected certificate</button></form></body></html>'
           Write-HttpResponse -Stream $stream -StatusCode 200 -Reason 'OK' `
             -ContentType 'text/html; charset=utf-8' -Body $body `
             -Headers @{ 'Content-Security-Policy' = "default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'" }
           continue
         }
 
-        # Browsers differ in whether they send Origin for a same-origin form
-        # POST from a loopback HTTP page. Origin is not an authentication
-        # factor here: the listener is bound to loopback, Host is restricted
-        # above, and the request must contain an unguessable one-time ID.
+        # Browser Origin and Sec-Fetch-Site values can legitimately describe
+        # this handoff as cross-origin (the application and local agent use
+        # different ports). The unguessable, single-use token is therefore the
+        # authorization boundary for this form submission.
         $form = ConvertFrom-FormBody $requestBody
-        $pendingId = [string]$form['pending']
+        $csrfToken = [string]$form['csrfToken']
         $thumbprint = ([string]$form['thumbprint'] -replace '[^0-9A-Fa-f]', '').ToUpperInvariant()
-        $pending = $pendingLogins[$pendingId]
-        if (-not $pending -or $pending.ExpiresAt -le (Get-Date)) {
-          throw 'The login request expired. Return to the application and start again.'
+        if ($csrfToken -notmatch '^[A-Za-z0-9_-]{43}$') {
+          Write-HttpResponse -Stream $stream -StatusCode 403 -Reason 'Forbidden' `
+            -ContentType 'text/plain; charset=utf-8' -Body 'Invalid sign-in request'
+          continue
         }
-        $pendingLogins.Remove($pendingId)
+        $pending = $pendingLogins[$csrfToken]
+        if (-not $pending -or $pending.ExpiresAt -le (Get-Date)) {
+          Write-AgentLoginExpired $stream
+          continue
+        }
+        $pendingLogins.Remove($csrfToken)
         if ($thumbprint -notin @($pending.AllowedThumbprints)) {
           throw 'The selected certificate is not part of this login request.'
         }
         $session = Invoke-UserMtls -Url $pending.LoginUrl -Grant $pending.Grant -Thumbprint $thumbprint
-        if ($session.presenceToken) {
+        $presenceToken = ''
+        $presenceTokenProperty = $session.PSObject.Properties['presenceToken']
+        if ($null -ne $presenceTokenProperty) {
+          $presenceToken = [string]$presenceTokenProperty.Value
+        }
+        if (-not [string]::IsNullOrWhiteSpace($presenceToken)) {
           $presenceUri = [UriBuilder]([Uri]$pending.LoginUrl)
           $presenceUri.Path = '/ldap/token-presence'
           $presenceUri.Query = ''
           $activePresenceSessions[[Guid]::NewGuid().ToString('N')] = [pscustomobject]@{
             Url = $presenceUri.Uri.AbsoluteUri
-            Token = [string]$session.presenceToken
+            Token = $presenceToken
             Thumbprint = $thumbprint
             ExpiresAt = [DateTimeOffset]::Parse([string]$session.expiresAt).LocalDateTime
             Failures = 0

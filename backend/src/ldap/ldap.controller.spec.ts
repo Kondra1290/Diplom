@@ -146,6 +146,68 @@ describe('LdapController administrator login', () => {
     expect(response.redirect).toHaveBeenCalledWith(303, '/ldap/access-console');
   });
 
+  it('returns explicit null presence fields for a software-certificate session', async () => {
+    const identity: LdapUserIdentity = {
+      username: 'petrov',
+      displayName: 'Petr Petrov',
+      groups: ['employees'],
+      role: 'user',
+      canManageSystem: false,
+      canApproveAccess: false,
+    };
+    const ldapService = {
+      findIdentity: jest.fn().mockResolvedValue(identity),
+    } as unknown as LdapService;
+    const expiresAt = new Date('2030-01-01T00:00:00Z');
+    const trustedDevices = {
+      consumeGrant: jest.fn().mockResolvedValue({
+        token: 'S'.repeat(43),
+        expiresAt,
+        deviceId: '550e8400-e29b-41d4-a716-446655440000',
+        deviceName: 'WORKSTATION-1',
+      }),
+    };
+    const json = jest.fn();
+    const response = {
+      clearCookie: jest.fn(),
+      status: jest.fn().mockReturnValue({ json }),
+    } as unknown as Response;
+    const controller = new LdapController(
+      ldapService,
+      undefined,
+      trustedDevices as never,
+    );
+
+    await controller.completeTrustedDeviceLogin(
+      'petrov',
+      '01:23',
+      'G'.repeat(43),
+      undefined,
+      '::1',
+      response,
+      'application/json',
+      {
+        clientCertificateKind: 'SOFTWARE_CERTIFICATE',
+      } as AuthenticatedRequest,
+    );
+
+    expect(trustedDevices.consumeGrant).toHaveBeenCalledWith(
+      'G'.repeat(43),
+      'petrov',
+      '01:23',
+      '::1',
+      false,
+      true,
+    );
+    expect(json).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sessionToken: 'S'.repeat(43),
+        presenceToken: null,
+        presenceExpiresAt: null,
+      }),
+    );
+  });
+
   it('exchanges an agent token for a browser session without a client certificate', async () => {
     const identity: LdapUserIdentity = {
       username: 'petrov',

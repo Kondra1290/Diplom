@@ -4,6 +4,12 @@ import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
 import { defineConfig, loadEnv } from "vite";
 
+const tls12AeadCiphers = [
+  "ECDHE-RSA-AES256-GCM-SHA384",
+  "ECDHE-RSA-AES128-GCM-SHA256",
+  "ECDHE-RSA-CHACHA20-POLY1305",
+].join(":");
+
 function httpsOrigin(value: string | undefined): string | undefined {
   if (!value) return undefined;
   try {
@@ -68,6 +74,9 @@ export default defineConfig(({ command, isPreview, mode }) => {
               new URL("../backend/certs/server-cert.pem", import.meta.url),
             ),
           ),
+          minVersion: "TLSv1.2" as const,
+          ciphers: tls12AeadCiphers,
+          honorCipherOrder: true,
         }
       : undefined;
 

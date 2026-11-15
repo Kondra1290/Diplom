@@ -82,6 +82,7 @@ try {
     'trusted_device_deletion_requests',
     'software_certificate_enrollments',
     'resource_health_statuses',
+    'audit_checkpoint_delivery_state',
     'schema_migrations',
   ];
   const missingTables = requiredTables.filter(

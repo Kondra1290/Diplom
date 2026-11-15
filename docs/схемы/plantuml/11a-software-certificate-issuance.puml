@@ -1,0 +1,98 @@
+@startuml
+title Выпуск программного клиентского сертификата
+top to bottom direction
+skinparam linetype ortho
+skinparam shadowing false
+skinparam backgroundColor white
+skinparam defaultFontName Arial
+skinparam defaultFontSize 12
+skinparam ArrowColor black
+skinparam ArrowThickness 1.2
+skinparam activityBackgroundColor white
+skinparam activityBorderColor black
+skinparam activityDiamondBackgroundColor white
+skinparam activityDiamondBorderColor black
+skinparam activityStartColor black
+skinparam activityEndColor black
+skinparam conditionStyle diamond
+skinparam ConditionEndStyle hline
+skinparam nodesep 35
+skinparam ranksep 45
+
+label node_start
+:**Начало
+Администратор открывает форму выпуска**; <<task>>
+goto node_issue_input
+
+label node_issue_input
+:Выбрать пользователя, срок 30–825 дней
+и пароль PFX с подтверждением; <<input>>
+goto node_validate
+
+label node_validate
+:Проверить пользователя, срок
+и требования к паролю PFX;
+goto node_input_ok
+
+label node_input_ok
+if (Введённые данные
+корректны?) then (Да)
+  goto node_token_check
+else (Нет)
+  goto node_reject
+endif
+
+label node_token_check
+if (У пользователя отсутствует
+аппаратный токен?) then (Да)
+  goto node_issue
+else (Нет)
+  goto node_reject
+endif
+
+label node_issue
+:Выпустить клиентский сертификат
+и сформировать PFX;
+goto node_issued
+
+label node_issued
+if (Выпуск сертификата
+завершён успешно?) then (Да)
+  goto node_deliver
+else (Нет)
+  goto node_reject
+endif
+
+label node_deliver
+:Передать PFX оператору<U+003B>
+пароль не сохранять; <<input>>
+goto node_audit_ok
+
+label node_audit_ok
+:Записать успешный выпуск
+в журнал аудита;
+goto node_stop_ok
+
+label node_reject
+:Отклонить выпуск
+без создания сертификата;
+goto node_audit_no
+
+label node_audit_no
+:Записать причину отказа
+в журнал аудита;
+goto node_stop_no
+
+label node_stop_ok
+:PFX передан оператору;
+goto node_stop
+
+label node_stop_no
+:Сертификат не выпущен;
+goto node_stop
+
+label node_stop
+:**Конец**; <<task>>
+stop
+
+@enduml

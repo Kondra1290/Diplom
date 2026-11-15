@@ -1,0 +1,115 @@
+@startuml
+title Изменение защищённой политики согласования
+top to bottom direction
+skinparam linetype ortho
+skinparam shadowing false
+skinparam backgroundColor white
+skinparam defaultFontName Arial
+skinparam defaultFontSize 12
+skinparam ArrowColor black
+skinparam ArrowThickness 1.2
+skinparam activityBackgroundColor white
+skinparam activityBorderColor black
+skinparam activityDiamondBackgroundColor white
+skinparam activityDiamondBorderColor black
+skinparam activityStartColor black
+skinparam activityEndColor black
+skinparam conditionStyle diamond
+skinparam ConditionEndStyle hline
+skinparam nodesep 35
+skinparam ranksep 45
+
+label node_start
+:**Начало
+Администратор меняет требование согласования**; <<task>>
+goto node_protected
+
+label node_protected
+if (Политика защищена
+независимым решением?) then (Нет)
+  goto node_direct
+else (Да)
+  goto node_reason
+endif
+
+label node_direct
+:Сохранить новое значение
+для последующих запросов;
+goto node_audit_direct
+
+label node_reason
+:Указать требуемое состояние
+и обоснование изменения; <<input>>
+goto node_request
+
+label node_request
+:Создать отдельную заявку PENDING
+на изменение политики;
+goto node_cancelled
+
+label node_cancelled
+if (Инициатор отзывает
+заявку?) then (Да)
+  goto node_cancel
+else (Нет)
+  goto node_approval
+endif
+
+label node_cancel
+:Установить статус CANCELLED
+и сохранить прежнюю политику;
+goto node_audit_cancel
+
+label node_approval
+: |Согласовать заявку
+по схеме 06| ;
+goto node_approved
+
+label node_approved
+if (Изменение одобрено?) then (Да)
+  goto node_apply
+else (Нет)
+  goto node_unchanged
+endif
+
+label node_apply
+:Атомарно применить новое значение,
+закрыть старые сессии и записать аудит;
+goto node_stop_apply
+
+label node_unchanged
+:Сохранить прежнее значение политики;
+goto node_audit_unchanged
+
+label node_audit_direct
+:Записать инициатора и новое значение
+политики в журнал аудита;
+goto node_stop_direct
+
+label node_audit_unchanged
+:Записать отклонение изменения
+в журнал аудита;
+goto node_stop_no
+
+label node_audit_cancel
+:Записать отзыв заявки
+в журнал аудита;
+goto node_stop_no
+
+label node_stop_direct
+:Политика изменена;
+goto node_stop
+
+label node_stop_apply
+:Политика изменена;
+goto node_stop
+
+label node_stop_no
+:Политика не изменена;
+goto node_stop
+
+label node_stop
+:**Конец**; <<task>>
+stop
+
+@enduml

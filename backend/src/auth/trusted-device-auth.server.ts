@@ -1,4 +1,8 @@
-import { constants as cryptoConstants, createHash } from 'node:crypto';
+import {
+  constants as cryptoConstants,
+  createHash,
+  randomBytes,
+} from 'node:crypto';
 import { createServer, type Server } from 'node:https';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { PeerCertificate, TLSSocket } from 'node:tls';
@@ -7,6 +11,7 @@ import { Logger } from '@nestjs/common';
 
 import { normalizeCertificateSerialNumber } from './certificate-serial';
 import { TrustedDeviceAccessService } from './trusted-device-access.service';
+import { TLS12_AEAD_SERVER_OPTIONS } from '../security/tls-policy';
 
 export interface TrustedDeviceAuthServerOptions {
   port: number;
@@ -49,7 +54,7 @@ export function startTrustedDeviceAuthServer(
       ca: options.ca,
       requestCert: true,
       rejectUnauthorized: true,
-      minVersion: 'TLSv1.2',
+      ...TLS12_AEAD_SERVER_OPTIONS,
       maxVersion: 'TLSv1.2',
       // Windows TPM keys enrolled with KeySpec=1 and legacy smart-card CSPs
       // can sign RSA PKCS#1 but may stall when Schannel selects RSA-PSS.
@@ -173,11 +178,12 @@ async function handleRequest(
 
     response.statusCode = 200;
     response.setHeader('Content-Type', 'text/html; charset=utf-8');
+    const nonce = randomBytes(18).toString('base64');
     response.setHeader(
       'Content-Security-Policy',
-      `default-src 'none'; script-src 'unsafe-inline'; form-action ${redirect.origin}; base-uri 'none'; frame-ancestors 'none'`,
+      `default-src 'none'; script-src 'nonce-${nonce}'; form-action ${redirect.origin}; base-uri 'none'; frame-ancestors 'none'`,
     );
-    response.end(renderGrantSubmissionPage(redirect, issued.grant));
+    response.end(renderGrantSubmissionPage(redirect, issued.grant, nonce));
   } catch (error: unknown) {
     writeError(
       response,
@@ -218,8 +224,9 @@ export function resolveUserLoginUrl(
 export function renderGrantSubmissionPage(
   loginUrl: URL,
   grant: string,
+  scriptNonce: string,
 ): string {
-  return `<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>Проверка доверенного рабочего места</title></head><body><p>Рабочее место подтверждено. Выполняется проверка сертификата пользователя…</p><form id="device-login" method="post" action="${escapeHtml(loginUrl.toString())}"><input type="hidden" name="grant" value="${escapeHtml(grant)}"><noscript><button type="submit">Продолжить</button></noscript></form><script>document.getElementById('device-login').submit();</script></body></html>`;
+  return `<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>Проверка доверенного рабочего места</title></head><body><p>Рабочее место подтверждено. Выполняется проверка сертификата пользователя…</p><form id="device-login" method="post" action="${escapeHtml(loginUrl.toString())}"><input type="hidden" name="grant" value="${escapeHtml(grant)}"><noscript><button type="submit">Продолжить</button></noscript></form><script nonce="${escapeHtml(scriptNonce)}">document.getElementById('device-login').submit();</script></body></html>`;
 }
 
 function writeError(

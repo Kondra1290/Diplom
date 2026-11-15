@@ -12,12 +12,7 @@ export interface AccessApprovalSummary {
   resourceCode: string;
   justification: string;
   status:
-    | "PENDING"
-    | "APPROVED"
-    | "RESERVED"
-    | "REJECTED"
-    | "CONSUMED"
-    | "EXPIRED";
+    "PENDING" | "APPROVED" | "RESERVED" | "REJECTED" | "CONSUMED" | "EXPIRED";
   requestedAt: string;
   expiresAt: string;
   decidedAt: string | null;
@@ -207,7 +202,10 @@ export interface SecurityAlertSummary {
   actorUsername: string;
   objectName: string | null;
   message: string | null;
-  status: "OPEN" | "ACKNOWLEDGED";
+  status: "OPEN" | "ACKNOWLEDGED" | "RESOLVED";
+  occurrenceCount: number;
+  lastOccurredAt: string;
+  resolvedAt: string | null;
   createdAt: string;
   acknowledgedBy: string | null;
 }

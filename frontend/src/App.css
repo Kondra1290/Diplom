@@ -1138,6 +1138,17 @@ footer {
   margin: 0;
 }
 
+.certificate-decision-target {
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.certificate-decision-comment {
+  min-height: 110px;
+  resize: vertical;
+}
+
 .access-policy-fields {
   display: grid;
   grid-column: 1 / -1;

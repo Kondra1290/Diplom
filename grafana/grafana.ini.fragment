@@ -24,3 +24,8 @@ auto_assign_org_role = Viewer
 [security]
 cookie_secure = true
 cookie_samesite = strict
+hide_version = true
+asset_sri_checks_enabled = true
+content_security_policy = true
+angular_support_enabled = false
+content_security_policy_template = """default-src 'self'; script-src 'self' 'strict-dynamic' $NONCE; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' wss://$ROOT_PATH; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'; manifest-src 'self'; media-src 'none'"""

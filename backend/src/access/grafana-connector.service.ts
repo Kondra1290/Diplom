@@ -249,6 +249,10 @@ export class GrafanaConnectorService {
         response.headers,
         'content-disposition',
       );
+      const contentSecurityPolicy = this.readResponseHeader(
+        response.headers,
+        'content-security-policy',
+      );
       const location = this.readResponseHeader(response.headers, 'location');
 
       if (responseContentType) {
@@ -257,6 +261,10 @@ export class GrafanaConnectorService {
 
       if (contentDisposition) {
         headers['Content-Disposition'] = contentDisposition;
+      }
+
+      if (contentSecurityPolicy) {
+        headers['Content-Security-Policy'] = contentSecurityPolicy;
       }
 
       if (location) {

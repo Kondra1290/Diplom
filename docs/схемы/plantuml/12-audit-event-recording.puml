@@ -1,0 +1,110 @@
+@startuml
+title Регистрация события и контроль целостности аудита
+top to bottom direction
+skinparam linetype ortho
+skinparam shadowing false
+skinparam backgroundColor white
+skinparam defaultFontName Arial
+skinparam defaultFontSize 12
+skinparam ArrowColor black
+skinparam ArrowThickness 1.2
+skinparam activityBackgroundColor white
+skinparam activityBorderColor black
+skinparam activityDiamondBackgroundColor white
+skinparam activityDiamondBorderColor black
+skinparam activityStartColor black
+skinparam activityEndColor black
+skinparam conditionStyle diamond
+skinparam ConditionEndStyle hline
+skinparam nodesep 35
+skinparam ranksep 45
+
+label node_start
+:**Начало
+Компонент формирует событие**; <<task>>
+goto node_normalize
+
+label node_normalize
+:Нормализовать тип, время, инициатора,
+объект, результат и correlation ID;
+goto node_secrets
+
+label node_secrets
+if (Событие содержит пароль, токен,
+закрытый ключ или cookie?) then (Да)
+  goto node_remove
+else (Нет)
+  goto node_begin
+endif
+
+label node_remove
+:Удалить секретные значения<U+003B> для SQL
+сохранить тип операции и хэш;
+goto node_begin
+
+label node_begin
+:Начать транзакцию append-only
+и заблокировать вершину цепочки;
+goto node_previous
+
+label node_previous
+:Получить хэш предыдущей записи; <<input>>
+goto node_hash
+
+label node_hash
+:Вычислить SHA-256 от предыдущего хэша
+и канонического события;
+goto node_append
+
+label node_append
+:Добавить новую запись
+и обновить вершину цепочки;
+goto node_stored
+
+label node_stored
+if (Транзакция сохранена?) then (Да)
+  goto node_checkpoint
+else (Нет)
+  goto node_required
+endif
+
+label node_checkpoint
+if (Требуется внешняя
+контрольная точка?) then (Да)
+  goto node_sign
+else (Нет)
+  goto node_success
+endif
+
+label node_sign
+:Подписать вершину через Vault Transit
+и передать независимому получателю;
+goto node_success
+
+label node_success
+:Подтвердить регистрацию события; <<input>>
+goto node_stop
+
+label node_required
+if (Аудит обязателен
+для исходной операции?) then (Да)
+  goto node_fail_closed
+else (Нет)
+  goto node_error
+endif
+
+label node_fail_closed
+:Запретить исходную операцию
+по принципу безопасного отказа;
+goto node_error
+
+label node_error
+:Зафиксировать техническую ошибку
+в доступном резервном канале;
+goto node_stop
+
+label node_stop
+:**Конец**; <<task>>
+stop
+
+@enduml
