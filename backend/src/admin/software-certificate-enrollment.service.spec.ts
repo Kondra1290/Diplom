@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 
-import { UnauthorizedException } from '@nestjs/common';
+import { ForbiddenException, UnauthorizedException } from '@nestjs/common';
 
 import { SoftwareCertificateEnrollment } from './software-certificate-enrollment.entity';
 import {
@@ -33,6 +33,52 @@ function expirationQueryBuilder() {
 }
 
 describe('SoftwareCertificateEnrollmentService', () => {
+  it('allows only the requesting administrator to download an approved installer', async () => {
+    const expiry = expirationQueryBuilder();
+    const row = {
+      id: '11111111-1111-4111-8111-111111111111',
+      username: 'petrov',
+      trustedDevice: {
+        id: '22222222-2222-4222-8222-222222222222',
+        name: 'WS-01',
+        platform: 'WINDOWS',
+      },
+      status: 'APPROVED',
+      requestedBy: 'admin2',
+      expiresAt: new Date(Date.now() + 60_000),
+    } as SoftwareCertificateEnrollment;
+    const load = {
+      leftJoinAndSelect: jest.fn().mockReturnThis(),
+      addSelect: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      getOne: jest.fn().mockResolvedValue(row),
+    };
+    const repository = {
+      createQueryBuilder: jest
+        .fn()
+        .mockReturnValueOnce(expiry)
+        .mockReturnValueOnce(load),
+    };
+    const service = new SoftwareCertificateEnrollmentService(
+      repository as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+    );
+
+    await expect(
+      service.issueApproved(row.id, {
+        actor: {
+          username: 'admin1',
+          role: 'admin',
+          groups: ['admins'],
+        } as never,
+        ipAddress: '192.0.2.20',
+      }),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
   it('creates a pending approval without exposing an installer secret', async () => {
     const expiry = expirationQueryBuilder();
     const repository = {

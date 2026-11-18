@@ -323,6 +323,26 @@ if (
 
 $trustedWorkstationAgentPort = 3546
 if (-not (Test-TcpPort -HostName '127.0.0.1' -Port $trustedWorkstationAgentPort)) {
+  $localAgentServerCertificate = Get-ChildItem Cert:\CurrentUser\My -ErrorAction SilentlyContinue |
+    Where-Object {
+      $certificate = $_
+      $serverAuth = @(
+        $certificate.Extensions |
+          Where-Object { $_ -is [Security.Cryptography.X509Certificates.X509EnhancedKeyUsageExtension] } |
+          ForEach-Object { $_.EnhancedKeyUsages } |
+          Where-Object { $_.Value -eq '1.3.6.1.5.5.7.3.1' }
+      ).Count -gt 0
+      $san = $certificate.Extensions |
+        Where-Object { $_.Oid.Value -eq '2.5.29.17' } |
+        Select-Object -First 1
+      $certificate.HasPrivateKey -and $certificate.NotAfter -gt (Get-Date) -and
+        $serverAuth -and $san -and $san.Format($false) -match '(?i)localhost'
+    } |
+    Sort-Object NotAfter -Descending |
+    Select-Object -First 1
+  if (-not $localAgentServerCertificate) {
+    throw 'Для локального HTTPS-агента не найден действующий ServerAuth-сертификат localhost в Cert:\CurrentUser\My.'
+  }
   Start-TrackedProcess `
     -ServiceName 'trusted-workstation-agent' `
     -FilePath (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') `
@@ -331,7 +351,8 @@ if (-not (Test-TcpPort -HostName '127.0.0.1' -Port $trustedWorkstationAgentPort)
       '-ExecutionPolicy', 'Bypass',
       '-File', (Join-Path $PSScriptRoot 'trusted-workstation-agent.ps1'),
       '-DeviceMtlsUrl', "https://localhost:$deviceMtlsPort/device-auth/start",
-      '-Port', [string]$trustedWorkstationAgentPort
+      '-Port', [string]$trustedWorkstationAgentPort,
+      '-ServerCertificateThumbprint', [string]$localAgentServerCertificate.Thumbprint
     ) `
     -WorkingDirectory $script:ProjectRoot `
     -ExpectedProcessName 'powershell'
@@ -340,7 +361,7 @@ if (-not (Test-TcpPort -HostName '127.0.0.1' -Port $trustedWorkstationAgentPort)
     -Port $trustedWorkstationAgentPort `
     -ServiceName 'Локальный агент доверенного рабочего места' `
     -TimeoutSeconds 15
-  if (-not (Test-HttpEndpoint -Uri "http://127.0.0.1:$trustedWorkstationAgentPort/health")) {
+  if (-not (Test-HttpEndpoint -Uri "https://localhost:$trustedWorkstationAgentPort/health")) {
     throw 'Локальный агент доверенного рабочего места открыл порт, но не прошёл проверку готовности.'
   }
 }

@@ -1,5 +1,5 @@
 @startuml
-title Аудит, цепочка целостности и внешняя контрольная точка
+title Контур доставки и внешней проверки контрольных точек аудита
 left to right direction
 skinparam componentStyle rectangle
 skinparam shadowing false
@@ -9,14 +9,14 @@ rectangle "Источники событий" {
   component "Согласование" as Approval
   component "Сессия ресурса" as Session
   component "Административное действие" as AdminAction
-  component "Ротация" as Rotation
+  component "Плановая смена секретов" as Rotation
 }
 
-component "Backend\nнормализация события" as Backend
-database "PostgreSQL\nappend-only аудит" as AuditDB
-component "SHA-256 hash chain\nверсионированный формат" as Chain
+component "Сервер PAM\nнормализация и регистрация события" as Backend
+database "PostgreSQL\nнеизменяемый журнал аудита" as AuditDB
+component "Хэш-цепочка SHA-256" as Chain
 component "Vault Transit\nнеэкспортируемый ключ" as Transit
-database "Независимый checkpoint receiver\n(отдельный контур)" as Receiver
+database "Независимый приёмник\nконтрольных точек" as Receiver
 actor "Аудитор" as Auditor
 
 Access --> Backend
@@ -25,25 +25,25 @@ Session --> Backend
 AdminAction --> Backend
 Rotation --> Backend
 
-Backend --> AuditDB : событие без секретов\n+ correlation ID\n+ session ID при наличии
+Backend --> AuditDB : событие без секретов\n+ идентификатор взаимосвязанных событий\n+ идентификатор сеанса при наличии
 AuditDB --> Chain : предыдущий хэш + текущая запись
 Chain --> AuditDB : новый хэш вершины
 AuditDB --> Backend : вершина цепочки
 Backend --> Transit : подписать контрольную точку
 Transit --> Backend : подпись
-Backend ..> Receiver : mTLS, хэш + подпись\nпри развёрнутом контуре
+Backend ..> Receiver : взаимная аутентификация по TLS,\nхэш и подпись
 
 Auditor --> AuditDB : сверить цепочку и события
 Auditor --> Receiver : проверить независимую точку
 
 note bottom of AuditDB
   Изменение старой записи нарушает
-  последующие хэши. Значения паролей
+  последующие хэши. Секреты
   в журнал не записываются.
 end note
 
 note bottom of Receiver
-  Реальная независимость требует другого узла,
-  отдельного хранилища и прав доступа.
+  Независимость обеспечивается отдельным узлом,
+  хранилищем и правами доступа.
 end note
 @enduml

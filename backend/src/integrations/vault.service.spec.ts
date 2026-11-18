@@ -19,6 +19,7 @@ describe('VaultService', () => {
     VAULT_CA_PATH: 'certs/ca-cert.pem',
     VAULT_PKI_MOUNT: 'pki_int',
     VAULT_PKI_CLIENT_ROLE: 'pam-client',
+    VAULT_PKI_LOCAL_AGENT_ROLE: 'pam-local-agent',
     NODE_ENV: 'test',
   };
   const configService = {
@@ -74,6 +75,47 @@ describe('VaultService', () => {
       },
     } as AxiosResponse;
   }
+
+  it('issues a localhost-only ServerAuth certificate for the local agent', async () => {
+    httpService.post
+      .mockReturnValueOnce(of(loginResponse('token-1')))
+      .mockReturnValueOnce(
+        of({
+          data: {
+            data: {
+              certificate: 'server-certificate',
+              issuing_ca: 'intermediate-ca',
+              ca_chain: ['root-ca'],
+              serial_number: '01:02',
+              expiration: 1_800_000_000,
+            },
+          },
+        }),
+      );
+    const service = createService();
+
+    await expect(
+      service.signLocalAgentServerCertificate('csr-pem', 365),
+    ).resolves.toEqual(
+      expect.objectContaining({
+        certificate: 'server-certificate',
+        issuingCa: 'intermediate-ca',
+        caChain: ['root-ca'],
+      }),
+    );
+    expect(httpService.post).toHaveBeenNthCalledWith(
+      2,
+      'https://localhost:8300/v1/pki_int/sign/pam-local-agent',
+      expect.objectContaining({
+        csr: 'csr-pem',
+        common_name: 'localhost',
+        alt_names: 'localhost',
+        ip_sans: '127.0.0.1,::1',
+        exclude_cn_from_sans: true,
+      }),
+      expect.objectContaining({ headers: { 'X-Vault-Token': 'token-1' } }),
+    );
+  });
 
   it('caches the short-lived AppRole token in memory', async () => {
     httpService.post.mockReturnValue(of(loginResponse('token-1')));

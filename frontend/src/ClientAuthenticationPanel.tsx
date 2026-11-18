@@ -673,9 +673,13 @@ export function ClientAuthenticationPanel({
         },
       );
       if (!response.ok) {
-        const payload = (await response.json()) as {
-          message?: string | string[];
-        };
+        const text = await response.text();
+        let payload: { message?: string | string[] } = {};
+        try {
+          payload = JSON.parse(text) as { message?: string | string[] };
+        } catch {
+          if (text.trim()) payload = { message: text.trim() };
+        }
         throw new Error(
           Array.isArray(payload.message)
             ? payload.message.join("; ")
@@ -939,7 +943,9 @@ export function ClientAuthenticationPanel({
                       </td>
                       <td>
                         <div className="table-action-group">
-                          {item.status === "APPROVED" && (
+                          {item.status === "APPROVED" &&
+                            item.requestedBy.toLowerCase() ===
+                              currentUsername.toLowerCase() && (
                             <button
                               type="button"
                               className="secondary table-action"
@@ -950,7 +956,7 @@ export function ClientAuthenticationPanel({
                             >
                               Скачать установщик
                             </button>
-                          )}
+                            )}
                           {["PENDING_APPROVAL", "APPROVED", "READY"].includes(
                             item.status,
                           ) &&

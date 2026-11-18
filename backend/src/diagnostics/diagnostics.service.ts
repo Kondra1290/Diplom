@@ -42,7 +42,6 @@ export interface ResourceHealthSummary {
   resourceCode: string;
   resourceName: string;
   connectorType: string;
-  targetUrl: string | null;
   configuredActive: boolean;
   status: OperationalHealthStatus;
   failureCode: string | null;
@@ -505,7 +504,6 @@ export class DiagnosticsService implements OnModuleInit, OnModuleDestroy {
       resourceCode: resource.code,
       resourceName: resource.name,
       connectorType: resource.connectorType,
-      targetUrl: resource.targetUrl,
       configuredActive: resource.active,
       status: health?.status ?? (resource.active ? 'UNKNOWN' : 'DISABLED'),
       failureCode: health?.failureCode ?? null,

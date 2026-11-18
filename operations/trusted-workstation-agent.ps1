@@ -3,11 +3,14 @@ param(
   [ValidateRange(1024, 65535)]
   [int]$Port = 3546,
   [string]$CertificateThumbprint,
+  [string]$ServerCertificateThumbprint,
   [string]$ConfigPath
 )
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+$securityModulePath = Join-Path $PSHOME 'Modules\Microsoft.PowerShell.Security\Microsoft.PowerShell.Security.psd1'
+Import-Module $securityModulePath -ErrorAction Stop
 
 if ($ConfigPath) {
   $resolvedConfigPath = (Resolve-Path -LiteralPath $ConfigPath).Path
@@ -20,6 +23,9 @@ if ($ConfigPath) {
   }
   if ($configuration.certificateThumbprint) {
     $CertificateThumbprint = [string]$configuration.certificateThumbprint
+  }
+  if ($configuration.serverCertificateThumbprint) {
+    $ServerCertificateThumbprint = [string]$configuration.serverCertificateThumbprint
   }
 }
 
@@ -41,6 +47,42 @@ function Test-ClientAuthenticationEku($certificate) {
     }
   }
   return $false
+}
+
+function Test-ServerAuthenticationEku($certificate) {
+  foreach ($extension in $certificate.Extensions) {
+    if ($extension -is [Security.Cryptography.X509Certificates.X509EnhancedKeyUsageExtension]) {
+      foreach ($usage in $extension.EnhancedKeyUsages) {
+        if ($usage.Value -eq '1.3.6.1.5.5.7.3.1') { return $true }
+      }
+    }
+  }
+  return $false
+}
+
+function Get-LocalAgentServerCertificate {
+  $normalizedThumbprint = $ServerCertificateThumbprint -replace '[^0-9A-Fa-f]', ''
+  foreach ($storePath in @('Cert:\CurrentUser\My', 'Cert:\LocalMachine\My')) {
+    $candidates = @(
+      Get-ChildItem $storePath -ErrorAction SilentlyContinue | Where-Object {
+        $san = $_.Extensions |
+          Where-Object { $_.Oid.Value -eq '2.5.29.17' } |
+          Select-Object -First 1
+        $sanText = if ($san) { $san.Format($false) } else { '' }
+        $_.HasPrivateKey -and
+        $_.NotBefore -le (Get-Date) -and
+        $_.NotAfter -gt (Get-Date) -and
+        (Test-ServerAuthenticationEku $_) -and
+        $sanText -match '(?i)localhost' -and
+        (
+          -not $normalizedThumbprint -or
+          (($_.Thumbprint -replace '[^0-9A-Fa-f]', '') -eq $normalizedThumbprint)
+        )
+      } | Sort-Object NotAfter -Descending
+    )
+    if ($candidates.Count -gt 0) { return $candidates[0] }
+  }
+  throw 'A valid localhost ServerAuth certificate with a private key was not found for the local HTTPS agent.'
 }
 
 function Get-PamUserSanIdentity($certificate) {
@@ -455,6 +497,7 @@ function Write-HttpResponse {
     'Content-Length' = [string]$bodyBytes.Length
     'Cache-Control' = 'no-store, max-age=0'
     'Pragma' = 'no-cache'
+    'Strict-Transport-Security' = 'max-age=31536000'
     'Content-Security-Policy' = "default-src 'none'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'"
     'Permissions-Policy' = 'camera=(), microphone=(), geolocation=()'
     'Referrer-Policy' = 'no-referrer'
@@ -494,9 +537,10 @@ function Write-AgentLoginExpired($stream) {
 $pendingLogins = @{}
 $activePresenceSessions = @{}
 $nextPresenceSweepAt = Get-Date
+$serverCertificate = Get-LocalAgentServerCertificate
 $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, $Port)
 $listener.Start()
-Write-Output "Trusted-workstation agent is listening on http://127.0.0.1:$Port"
+Write-Output "Trusted-workstation agent is listening on https://localhost:$Port"
 
 try {
   while ($true) {
@@ -527,10 +571,18 @@ try {
       continue
     }
     $client = $listener.AcceptTcpClient()
+    $stream = $null
     try {
       $client.ReceiveTimeout = 5000
       $client.SendTimeout = 5000
-      $stream = $client.GetStream()
+      $networkStream = $client.GetStream()
+      $stream = [Net.Security.SslStream]::new($networkStream, $false)
+      $stream.AuthenticateAsServer(
+        $serverCertificate,
+        $false,
+        [Security.Authentication.SslProtocols]::Tls12,
+        $false
+      )
       $reader = [IO.StreamReader]::new(
         $stream,
         [Text.UTF8Encoding]::new($false),
@@ -587,7 +639,7 @@ try {
           -ContentType 'text/plain; charset=utf-8' -Body 'Invalid loopback host'
         continue
       }
-      $path = ([Uri]::new("http://127.0.0.1:$Port$requestTarget")).AbsolutePath
+      $path = ([Uri]::new("https://localhost:$Port$requestTarget")).AbsolutePath
       if ($method -eq 'GET' -and $path -eq '/health') {
         Write-HttpResponse -Stream $stream -StatusCode 200 -Reason 'OK' `
           -ContentType 'application/json; charset=utf-8' -Body '{"status":"ok"}'
@@ -716,8 +768,11 @@ try {
         Write-AgentError $stream $_.Exception.Message
       }
     } catch {
-      # A health probe may connect and close without sending an HTTP request.
+      if ($stream) {
+        Write-Warning "Rejected local HTTPS connection: $($_.Exception.Message)"
+      }
     } finally {
+      if ($stream) { $stream.Dispose() }
       $client.Dispose()
     }
   }

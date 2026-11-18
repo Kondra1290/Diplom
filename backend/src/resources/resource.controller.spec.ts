@@ -147,6 +147,52 @@ describe('ResourceController', () => {
     ]);
   });
 
+  it('does not expose internal routing, network policy, or credential references', async () => {
+    ldapService.findIdentity.mockResolvedValue({
+      username: 'petrov',
+      displayName: 'Petr Petrov',
+      groups: ['employees'],
+      role: 'user',
+    });
+    resourceService.listActive.mockResolvedValue([
+      {
+        code: 'grafana',
+        name: 'Grafana',
+        description: 'Monitoring',
+        allowedAction: 'open_session',
+        connectorType: 'grafana_basic_proxy',
+        connectorProfileCode: 'grafana-v1',
+        targetUrl: 'https://192.168.56.11:8443/grafana/',
+        credentialReferenceId: 'internal-credential-id',
+        sessionTtlSeconds: 300,
+        approvalRequired: true,
+        criticalResource: false,
+        approvalTtlSeconds: 60,
+        active: true,
+        accessAllowedCidrs: ['192.168.56.0/24'],
+        accessTimezone: 'Europe/Moscow',
+        accessStartHour: 8,
+        accessEndHour: 23,
+        accessAllowedWeekdays: ['Monday'],
+      },
+    ]);
+    opaService.isAllowed.mockResolvedValue(true);
+
+    const result = await controller.list('petrov');
+
+    expect(result).toEqual([
+      expect.objectContaining({
+        code: 'grafana',
+        connectorType: 'grafana_basic_proxy',
+      }),
+    ]);
+    expect(result[0]).not.toHaveProperty('targetUrl');
+    expect(result[0]).not.toHaveProperty('accessAllowedCidrs');
+    expect(result[0]).not.toHaveProperty('credentialReferenceId');
+    expect(result[0]).not.toHaveProperty('connectorProfileCode');
+    expect(result[0]).not.toHaveProperty('accessTimezone');
+  });
+
   it('returns no protected resources to a system management identity', async () => {
     ldapService.findIdentity.mockResolvedValue({
       username: 'admin1',

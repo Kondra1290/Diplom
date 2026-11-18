@@ -1,53 +1,24 @@
 @startuml
-!include _sequence-style.puml
 title Аутентификация пользователя по клиентскому сертификату
-autonumber
+hide footbox
 
 actor "Пользователь" as User
 boundary "Браузер" as Browser
-boundary "HTTPS и взаимная\nпроверка TLS" as TLS
-control "ClientCertificateGuard" as Guard
-database "PostgreSQL\nреестры сертификатов" as DB
-control "TrustedDeviceAccessService" as Trusted
-control "LdapService" as LdapService
-database "OpenLDAP" as LDAP
-control "AuditService" as Audit
+control "Сервер PAM" as Pam
+database "Каталог пользователей\n(OpenLDAP)" as Ldap
+collections "Журнал аудита" as Audit
 
-User -> Browser : Открыть защищённый программный интерфейс
-Browser -> TLS : Установить соединение с клиентским сертификатом
-TLS -> TLS : Проверить цепочку, срок действия\nи владение закрытым ключом
+User -> Browser : Открыть защищённый интерфейс
+Browser -> Pam : Запрос с клиентским сертификатом\n(взаимная аутентификация по TLS)
+Pam -> Pam : Проверить сертификат и средство аутентификации
+Pam -> Ldap : Получить учётную запись и группы
+Ldap --> Pam : Результат проверки
+Pam -> Audit : Зарегистрировать результат
+Pam --> Browser : Разрешить либо отклонить запрос
 
-alt TLS-соединение не авторизовано
-  TLS --> Browser : Прервать соединение
-else Сертификат принят транспортным уровнем
-  TLS -> Guard : Передать запрос и сертификат узла
-  Guard -> Guard : Извлечь URI SAN или CN,\nнормализовать серийный номер и отпечаток
-  Guard -> DB : Проверить реестр токенов, карантин\nи локальный отзыв программного сертификата
-  DB --> Guard : Вид и состояние сертификата
-
-  alt Сертификат неизвестен, отозван или находится в карантине
-    Guard -> Audit : Записать USER_LOGIN_FAILED
-    Audit -> DB : Сохранить событие аудита
-    Guard --> Browser : 401 Безопасный отказ
-  else Сертификат разрешён
-    opt Проверка доверенного рабочего места включена
-      Guard -> Trusted : Проверить сеанс устройства и пользователя
-      Trusted -> DB : Найти действующую сессию по хэшу маркера
-      DB --> Trusted : Устройство, пользователь, сертификат и срок
-      Trusted --> Guard : Сеанс действителен
-    end
-    Guard -> LdapService : Получить идентичность пользователя
-    LdapService -> LDAP : Найти uid, группы, роль и атрибуты
-    LDAP --> LdapService : Подтверждённая запись каталога
-    LdapService --> Guard : LdapUserIdentity
-    Guard --> Browser : 200 Идентичность и разрешённое представление
-  end
-end
-
-note over Browser,LDAP
-  Имя пользователя и пароль в PAM не вводятся.
-  OpenLDAP подтверждает существование, группы и атрибуты
-  уже установленной сертификатной идентичности.
+note right of Pam
+  При невозможности выполнить обязательную
+  проверку или зарегистрировать событие
+  доступ не предоставляется.
 end note
 @enduml
-

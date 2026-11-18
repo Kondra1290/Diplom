@@ -109,6 +109,9 @@ async function bootstrap(): Promise<void> {
 
   app.enableShutdownHooks();
   app.disable('x-powered-by');
+  // Keep API values intact for JSON clients while escaping raw HTML-significant
+  // characters so untrusted text is never emitted as literal markup.
+  app.set('json escape', true);
   app.use(
     browserOriginProtectionMiddleware(
       new Set([...frontendOrigins, ...backendOrigins]),

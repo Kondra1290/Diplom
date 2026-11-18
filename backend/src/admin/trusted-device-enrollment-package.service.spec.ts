@@ -14,7 +14,7 @@ jest.mock('node:crypto', () => {
 });
 
 describe('TrustedDeviceEnrollmentPackageService', () => {
-  it('packages an unambiguous existing-key directive and a unique enrollment filename', () => {
+  it('packages safe existing-key directives and a unique enrollment filename', () => {
     const service = new TrustedDeviceEnrollmentPackageService();
     jest
       .spyOn(service as unknown as { signingKey(): object }, 'signingKey')
@@ -40,10 +40,19 @@ describe('TrustedDeviceEnrollmentPackageService', () => {
       },
     );
     const archive = bundle.buffer.toString('utf8');
+    const deviceReuseBranch = archive.match(
+      /\$deviceKeyDirectives = if \(\$reuseExistingKey\) \{([\s\S]*?)\} else \{/,
+    )?.[1];
+    const localAgentReuseBranch = archive.match(
+      /\$localAgentKeyDirectives = if \(\$reuseLocalAgentKey\) \{([\s\S]*?)\} else \{/,
+    )?.[1];
 
     expect(archive).not.toContain('$existingKeyDirectiveMachineKeySet');
     expect(archive).not.toContain('$listeners.OwningProcess');
-    expect(archive).toMatch(/\$existingKeyDirective\r?\nMachineKeySet = FALSE/);
+    expect(deviceReuseBranch).toContain('UseExistingKeySet = TRUE');
+    expect(deviceReuseBranch).not.toContain('Exportable');
+    expect(localAgentReuseBranch).toContain('UseExistingKeySet = TRUE');
+    expect(localAgentReuseBranch).not.toContain('Exportable');
     expect(archive).toContain('foreach ($ownerPid in $listenerProcessIds)');
     expect(archive).toContain("'.enrollment-package-consumed.json'");
     expect(archive).toContain(

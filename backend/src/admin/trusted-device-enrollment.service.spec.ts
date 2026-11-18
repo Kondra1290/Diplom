@@ -38,6 +38,11 @@ describe('TrustedDeviceEnrollmentService', () => {
       save: jest.fn().mockImplementation((value) => Promise.resolve(value)),
     };
     const devices = {
+      issueLocalAgentServerCertificate: jest.fn().mockResolvedValue({
+        certificate: 'local-agent-issued',
+        certificateChain: 'local-agent-chain',
+        certificateSerial: '01',
+      }),
       issueCertificate: jest.fn().mockResolvedValue({ certificate: 'issued' }),
     };
     const ldap = {
@@ -60,6 +65,7 @@ describe('TrustedDeviceEnrollmentService', () => {
       enrollment.id,
       secret,
       '-----BEGIN CERTIFICATE REQUEST-----\ntest\n-----END CERTIFICATE REQUEST-----',
+      '-----BEGIN CERTIFICATE REQUEST-----\nlocal-agent\n-----END CERTIFICATE REQUEST-----',
       '::ffff:192.0.2.10',
     );
 
@@ -68,6 +74,7 @@ describe('TrustedDeviceEnrollmentService', () => {
     expect(enrollment.ticketConsumedAt).toBeInstanceOf(Date);
     expect(enrollment.ticketSecretHash).not.toBe(originalHash);
     expect(enrollment.claimedIp).toBe('192.0.2.10');
+    expect(result.localAgentCertificate).toBe('local-agent-issued');
     expect(repository.save).toHaveBeenCalledWith(enrollment);
   });
 

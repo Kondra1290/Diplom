@@ -116,6 +116,15 @@ interface TrustedDeviceEnrollmentRequest {
   failureMessage: string | null;
 }
 
+interface PendingTrustedDeviceEnrollmentDecision {
+  item: TrustedDeviceEnrollmentRequest;
+  decision: "approve" | "reject";
+}
+
+interface PendingTokenInstallerDownload {
+  item: EnrollmentRequest;
+}
+
 export interface EnrollmentUserOption {
   username: string;
   displayName: string;
@@ -245,6 +254,13 @@ export function TokenEnrollmentPanels({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string>();
   const [message, setMessage] = useState<string>();
+  const [pendingTokenInstallerDownload, setPendingTokenInstallerDownload] =
+    useState<PendingTokenInstallerDownload>();
+  const [tokenDeviceSerial, setTokenDeviceSerial] = useState("");
+  const [pendingDeviceEnrollmentDecision, setPendingDeviceEnrollmentDecision] =
+    useState<PendingTrustedDeviceEnrollmentDecision>();
+  const [deviceEnrollmentDecisionComment, setDeviceEnrollmentDecisionComment] =
+    useState("");
   const openEnrollmentUsernames = useMemo(
     () =>
       new Set(
@@ -377,7 +393,11 @@ export function TokenEnrollmentPanels({
 
   useVisibilityPolling(() => refresh(true), 1_000, true, true);
 
-  async function mutate(path: string, body?: object, success?: string) {
+  async function mutate(
+    path: string,
+    body?: object,
+    success?: string,
+  ): Promise<boolean> {
     setLoading(true);
     setError(undefined);
     setMessage(undefined);
@@ -388,10 +408,12 @@ export function TokenEnrollmentPanels({
       });
       setMessage(success);
       await refresh(true);
+      return true;
     } catch (caught) {
       setError(
         caught instanceof Error ? caught.message : "Операция не выполнена",
       );
+      return false;
     } finally {
       setLoading(false);
     }
@@ -533,18 +555,46 @@ export function TokenEnrollmentPanels({
   async function decideDeviceEnrollmentRequest(
     item: TrustedDeviceEnrollmentRequest,
     decision: "approve" | "reject",
+    comment: string,
   ) {
-    const comment = window.prompt(
-      decision === "approve"
-        ? "Комментарий согласующего (необязательно)"
-        : "Укажите причину отклонения",
-      "",
-    );
-    if (comment === null || (decision === "reject" && !comment.trim())) return;
-    await mutate(
+    const saved = await mutate(
       `/approver/trusted-devices/enrollment-requests/${item.id}/${decision}`,
       { comment: comment.trim() || undefined },
       decision === "approve" ? "Добавление согласовано" : "Заявка отклонена",
+    );
+    if (!saved) return;
+    setPendingDeviceEnrollmentDecision(undefined);
+    setDeviceEnrollmentDecisionComment("");
+  }
+
+  function openDeviceEnrollmentDecision(
+    item: TrustedDeviceEnrollmentRequest,
+    decision: "approve" | "reject",
+  ) {
+    setError(undefined);
+    setMessage(undefined);
+    setDeviceEnrollmentDecisionComment("");
+    setPendingDeviceEnrollmentDecision({ item, decision });
+  }
+
+  function closeDeviceEnrollmentDecision() {
+    if (loading) return;
+    setPendingDeviceEnrollmentDecision(undefined);
+    setDeviceEnrollmentDecisionComment("");
+  }
+
+  function submitDeviceEnrollmentDecision(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!pendingDeviceEnrollmentDecision) return;
+    const comment = deviceEnrollmentDecisionComment.trim();
+    if (pendingDeviceEnrollmentDecision.decision === "reject" && !comment) {
+      setError("Укажите причину отклонения заявки");
+      return;
+    }
+    void decideDeviceEnrollmentRequest(
+      pendingDeviceEnrollmentDecision.item,
+      pendingDeviceEnrollmentDecision.decision,
+      comment,
     );
   }
 
@@ -630,12 +680,10 @@ export function TokenEnrollmentPanels({
     }
   }
 
-  async function downloadEnrollmentScript(item: EnrollmentRequest) {
-    const deviceSerial = window.prompt(
-      "Введите серийный номер подключаемого аппаратного токена",
-      "",
-    );
-    if (deviceSerial === null) return;
+  async function downloadEnrollmentScript(
+    item: EnrollmentRequest,
+    deviceSerial: string,
+  ) {
     if (!/^[A-Za-z0-9._:-]{3,128}$/.test(deviceSerial.trim())) {
       setError(
         "Серийный номер должен содержать от 3 до 128 букв, цифр или символов . _ : -",
@@ -689,6 +737,8 @@ export function TokenEnrollmentPanels({
         `Одноразовый файл скачан. Вставьте указанный токен и выполните .\\Регистрация-токена-${item.username}.cmd. Дополнительные параметры не требуются; после первой попытки эта копия больше не действует.`,
       );
       await refresh(true);
+      setPendingTokenInstallerDownload(undefined);
+      setTokenDeviceSerial("");
     } catch (caught) {
       setError(
         caught instanceof Error
@@ -698,6 +748,36 @@ export function TokenEnrollmentPanels({
     } finally {
       setLoading(false);
     }
+  }
+
+  function openTokenInstallerDownload(item: EnrollmentRequest) {
+    setError(undefined);
+    setMessage(undefined);
+    setTokenDeviceSerial("");
+    setPendingTokenInstallerDownload({ item });
+  }
+
+  function closeTokenInstallerDownload() {
+    if (loading) return;
+    setPendingTokenInstallerDownload(undefined);
+    setTokenDeviceSerial("");
+    setError(undefined);
+  }
+
+  function submitTokenInstallerDownload(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!pendingTokenInstallerDownload) return;
+    const deviceSerial = tokenDeviceSerial.trim();
+    if (!/^[A-Za-z0-9._:-]{3,128}$/.test(deviceSerial)) {
+      setError(
+        "Серийный номер должен содержать от 3 до 128 букв, цифр или символов . _ : -",
+      );
+      return;
+    }
+    void downloadEnrollmentScript(
+      pendingTokenInstallerDownload.item,
+      deviceSerial,
+    );
   }
 
   const RootElement = embedded ? "div" : "section";
@@ -885,7 +965,7 @@ export function TokenEnrollmentPanels({
                           <button
                             type="button"
                             disabled={loading}
-                            onClick={() => void downloadEnrollmentScript(item)}
+                            onClick={() => openTokenInstallerDownload(item)}
                           >
                             Скачать скрипт
                           </button>
@@ -1255,10 +1335,7 @@ export function TokenEnrollmentPanels({
                             type="button"
                             disabled={loading}
                             onClick={() =>
-                              void decideDeviceEnrollmentRequest(
-                                item,
-                                "approve",
-                              )
+                              openDeviceEnrollmentDecision(item, "approve")
                             }
                           >
                             Согласовать
@@ -1268,7 +1345,7 @@ export function TokenEnrollmentPanels({
                             className="danger table-action"
                             disabled={loading}
                             onClick={() =>
-                              void decideDeviceEnrollmentRequest(item, "reject")
+                              openDeviceEnrollmentDecision(item, "reject")
                             }
                           >
                             Отклонить
@@ -1617,6 +1694,158 @@ export function TokenEnrollmentPanels({
             onPageChange={tokenPages.setPage}
           />
         </>
+      )}
+
+      {pendingDeviceEnrollmentDecision && (
+        <div
+          className="modal-backdrop"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) {
+              closeDeviceEnrollmentDecision();
+            }
+          }}
+        >
+          <section
+            className="access-details-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="trusted-device-enrollment-decision-title"
+          >
+            <div className="access-details-heading">
+              <h2 id="trusted-device-enrollment-decision-title">
+                {pendingDeviceEnrollmentDecision.decision === "approve"
+                  ? "Согласовать добавление рабочего места"
+                  : "Отклонить добавление рабочего места"}
+              </h2>
+            </div>
+            <form
+              className="user-modal-form"
+              onSubmit={submitDeviceEnrollmentDecision}
+            >
+              <p className="certificate-decision-target">
+                Рабочее место: {pendingDeviceEnrollmentDecision.item.deviceName}
+              </p>
+              <label>
+                {pendingDeviceEnrollmentDecision.decision === "reject"
+                  ? "Причина отклонения"
+                  : "Комментарий согласующего (необязательно)"}
+                <textarea
+                  className="certificate-decision-comment"
+                  autoFocus
+                  value={deviceEnrollmentDecisionComment}
+                  onChange={(event) =>
+                    setDeviceEnrollmentDecisionComment(event.target.value)
+                  }
+                  maxLength={1000}
+                  required={
+                    pendingDeviceEnrollmentDecision.decision === "reject"
+                  }
+                  disabled={loading}
+                />
+              </label>
+              {error && (
+                <p className="user-modal-feedback error-text" role="alert">
+                  {error}
+                </p>
+              )}
+              <div className="resource-modal-actions">
+                <button
+                  className="secondary"
+                  type="button"
+                  disabled={loading}
+                  onClick={closeDeviceEnrollmentDecision}
+                >
+                  Отмена
+                </button>
+                <button
+                  className={
+                    pendingDeviceEnrollmentDecision.decision === "reject"
+                      ? "danger"
+                      : ""
+                  }
+                  type="submit"
+                  disabled={loading}
+                >
+                  {loading
+                    ? "Сохранение…"
+                    : pendingDeviceEnrollmentDecision.decision === "approve"
+                      ? "Согласовать"
+                      : "Отклонить"}
+                </button>
+              </div>
+            </form>
+          </section>
+        </div>
+      )}
+
+      {pendingTokenInstallerDownload && (
+        <div
+          className="modal-backdrop"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) {
+              closeTokenInstallerDownload();
+            }
+          }}
+        >
+          <section
+            className="access-details-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="token-installer-download-title"
+          >
+            <div className="access-details-heading">
+              <h2 id="token-installer-download-title">
+                Скачать скрипт привязки токена
+              </h2>
+            </div>
+            <form
+              className="user-modal-form"
+              onSubmit={submitTokenInstallerDownload}
+            >
+              <p className="certificate-decision-target">
+                Пользователь: {pendingTokenInstallerDownload.item.username}
+              </p>
+              <label>
+                Серийный номер аппаратного токена
+                <input
+                  autoFocus
+                  value={tokenDeviceSerial}
+                  onChange={(event) => setTokenDeviceSerial(event.target.value)}
+                  minLength={3}
+                  maxLength={128}
+                  pattern="[A-Za-z0-9._:-]{3,128}"
+                  title="От 3 до 128 букв, цифр или символов . _ : -"
+                  required
+                  disabled={loading}
+                />
+              </label>
+              <small>
+                Укажите серийный номер именно того токена, который будет
+                привязан к пользователю.
+              </small>
+              {error && (
+                <p className="user-modal-feedback error-text" role="alert">
+                  {error}
+                </p>
+              )}
+              <div className="resource-modal-actions">
+                <button
+                  className="secondary"
+                  type="button"
+                  disabled={loading}
+                  onClick={closeTokenInstallerDownload}
+                >
+                  Отмена
+                </button>
+                <button type="submit" disabled={loading}>
+                  {loading ? "Подготовка…" : "Скачать скрипт"}
+                </button>
+              </div>
+            </form>
+          </section>
+        </div>
       )}
     </RootElement>
   );

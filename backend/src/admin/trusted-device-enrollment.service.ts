@@ -105,11 +105,16 @@ export class TrustedDeviceEnrollmentService {
     id: string,
     secret: string,
     csrPem: string,
+    localAgentCsrPem: string,
     ipAddress?: string,
   ) {
     const row = await this.loadSensitive(id);
     this.requireReady(row, secret);
     const actor = await this.ldap.findIdentity(row.requestedBy);
+    const localAgent = await this.devices.issueLocalAgentServerCertificate(
+      localAgentCsrPem,
+      row.validityDays,
+    );
     const issued = await this.devices.issueCertificate(
       {
         deviceId: row.deviceId,
@@ -128,7 +133,13 @@ export class TrustedDeviceEnrollmentService {
     row.runSecretHash = this.hash(runSecret);
     row.claimedIp = this.normalizeIp(ipAddress);
     await this.enrollments.save(row);
-    return { ...issued, runSecret };
+    return {
+      ...issued,
+      localAgentCertificate: localAgent.certificate,
+      localAgentCertificateChain: localAgent.certificateChain,
+      localAgentCertificateSerial: localAgent.certificateSerial,
+      runSecret,
+    };
   }
 
   async complete(

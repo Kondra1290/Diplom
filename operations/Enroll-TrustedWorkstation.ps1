@@ -17,6 +17,26 @@ function Get-NormalizedThumbprint([string]$Value) {
   return ($Value -replace '[^0-9A-Fa-f]', '').ToUpperInvariant()
 }
 
+function Invoke-CertreqNew(
+  [Parameter(Mandatory)][string]$InfPath,
+  [Parameter(Mandatory)][string]$CsrPath,
+  [Parameter(Mandatory)][string]$Description
+) {
+  $previousPreference = $ErrorActionPreference
+  $ErrorActionPreference = 'Continue'
+  try {
+    $certreqOutput = & certreq.exe -user -new $InfPath $CsrPath 2>&1
+    $certreqExitCode = $LASTEXITCODE
+  } finally {
+    $ErrorActionPreference = $previousPreference
+  }
+  if ($certreqExitCode -ne 0 -or -not (Test-Path -LiteralPath $CsrPath -PathType Leaf)) {
+    $details = ($certreqOutput | Out-String).Trim()
+    if ([string]::IsNullOrWhiteSpace($details)) { $details = 'certreq.exe returned no diagnostic output.' }
+    throw "$Description failed (certreq exit $certreqExitCode): $details"
+  }
+}
+
 function Assert-PackageIntegrity {
   foreach ($required in @(
     'manifest.json',
@@ -156,7 +176,10 @@ function Test-EnrollmentServer {
   }
 }
 
-function Install-LocalAgent([string]$CertificateThumbprint) {
+function Install-LocalAgent(
+  [string]$CertificateThumbprint,
+  [string]$ServerCertificateThumbprint
+) {
   $targetDirectory = Join-Path $env:LOCALAPPDATA 'PasswordManager'
   $targetScript = Join-Path $targetDirectory 'trusted-workstation-agent.ps1'
   $targetTokenHelper = Join-Path $targetDirectory 'trusted-workstation-token-auth.ps1'
@@ -171,6 +194,7 @@ function Install-LocalAgent([string]$CertificateThumbprint) {
     (@{
       deviceMtlsUrl = ([Uri][string]$ticket.deviceMtlsUrl).AbsoluteUri
       certificateThumbprint = Get-NormalizedThumbprint $CertificateThumbprint
+      serverCertificateThumbprint = Get-NormalizedThumbprint $ServerCertificateThumbprint
       port = 3546
     } | ConvertTo-Json -Compress),
     [Text.UTF8Encoding]::new($false)
@@ -202,7 +226,7 @@ function Install-LocalAgent([string]$CertificateThumbprint) {
     Start-Sleep -Milliseconds 250
     if ($process.HasExited) { break }
     try {
-      $health = Invoke-RestMethod -Uri 'http://127.0.0.1:3546/health' -Method Get -TimeoutSec 2
+      $health = Invoke-RestMethod -Uri 'https://localhost:3546/health' -Method Get -TimeoutSec 2
       if ($health.status -eq 'ok') { $ready = $true; break }
     } catch {}
   }
@@ -265,6 +289,10 @@ try {
   $csrPath = Join-Path $temporaryDirectory 'device.csr'
   $certificatePath = Join-Path $temporaryDirectory 'device.cer'
   $chainPath = Join-Path $temporaryDirectory 'device-chain.cer'
+  $localAgentInfPath = Join-Path $temporaryDirectory 'local-agent.inf'
+  $localAgentCsrPath = Join-Path $temporaryDirectory 'local-agent.csr'
+  $localAgentCertificatePath = Join-Path $temporaryDirectory 'local-agent.cer'
+  $localAgentChainPath = Join-Path $temporaryDirectory 'local-agent-chain.cer'
   $reuseExistingKey = $false
   $platformProvider = [Security.Cryptography.CngProvider]::new('Microsoft Platform Crypto Provider')
   try {
@@ -273,20 +301,25 @@ try {
   } catch [Security.Cryptography.CryptographicException] {
     $reuseExistingKey = $false
   }
-  $existingKeyDirective = if ($reuseExistingKey) { 'UseExistingKeySet = TRUE' } else { '' }
+  $deviceKeyDirectives = if ($reuseExistingKey) {
+    'UseExistingKeySet = TRUE'
+  } else {
+    @'
+KeyLength = 2048
+KeyAlgorithm = RSA
+Exportable = FALSE
+KeySpec = 1
+'@
+  }
   $inf = @"
 [Version]
 Signature="`$Windows NT`$"
 [NewRequest]
 Subject = "CN=$($ticket.deviceId).pam-device.corp.test"
-KeyLength = 2048
-KeyAlgorithm = RSA
 ProviderName = "Microsoft Platform Crypto Provider"
 KeyContainer = "$containerName"
-$existingKeyDirective
+$deviceKeyDirectives
 MachineKeySet = FALSE
-Exportable = FALSE
-KeySpec = 1
 RequestType = PKCS10
 HashAlgorithm = SHA256
 KeyUsage = 0xa0
@@ -300,25 +333,85 @@ OID=1.3.6.1.5.5.7.3.2
   } else {
     Write-Output 'Creating a non-exportable trusted-workstation key in TPM.'
   }
-  & certreq.exe -user -new $infPath $csrPath | Out-Null
-  if ($LASTEXITCODE -ne 0) { throw 'TPM key and CSR creation failed.' }
+  Invoke-CertreqNew -InfPath $infPath -CsrPath $csrPath -Description 'TPM key and CSR creation'
   $csrText = [IO.File]::ReadAllText($csrPath).Trim()
   if ($csrText -notmatch '^-----BEGIN') {
     $base64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes($csrPath), [Base64FormattingOptions]::InsertLineBreaks)
     $csrText = "-----BEGIN CERTIFICATE REQUEST-----`r`n$base64`r`n-----END CERTIFICATE REQUEST-----`r`n"
   }
-  $issued = Invoke-AgentApi 'csr' $reportSecret @{ csrPem = $csrText }
+  $localAgentContainerName = "pam-local-agent-$($ticket.deviceId)"
+  $reuseLocalAgentKey = $false
+  try {
+    $existingLocalAgentKey = [Security.Cryptography.CngKey]::Open($localAgentContainerName, $platformProvider)
+    try { $reuseLocalAgentKey = $true } finally { $existingLocalAgentKey.Dispose() }
+  } catch [Security.Cryptography.CryptographicException] {
+    $reuseLocalAgentKey = $false
+  }
+  $localAgentKeyDirectives = if ($reuseLocalAgentKey) {
+    'UseExistingKeySet = TRUE'
+  } else {
+    @'
+KeyLength = 2048
+KeyAlgorithm = RSA
+Exportable = FALSE
+KeySpec = 1
+'@
+  }
+  $localAgentInf = @"
+[Version]
+Signature="`$Windows NT`$"
+[NewRequest]
+Subject = "CN=localhost"
+ProviderName = "Microsoft Platform Crypto Provider"
+KeyContainer = "$localAgentContainerName"
+$localAgentKeyDirectives
+MachineKeySet = FALSE
+RequestType = PKCS10
+HashAlgorithm = SHA256
+KeyUsage = 0xa0
+Silent = FALSE
+[EnhancedKeyUsageExtension]
+OID=1.3.6.1.5.5.7.3.1
+"@
+  [IO.File]::WriteAllText($localAgentInfPath, $localAgentInf, [Text.UTF8Encoding]::new($false))
+  if ($reuseLocalAgentKey) {
+    Write-Output 'Reusing the non-exportable local-agent HTTPS key already present in TPM.'
+  } else {
+    Write-Output 'Creating a non-exportable local-agent HTTPS key in TPM.'
+  }
+  Invoke-CertreqNew -InfPath $localAgentInfPath -CsrPath $localAgentCsrPath -Description 'Local-agent TPM key and CSR creation'
+  $localAgentCsrText = [IO.File]::ReadAllText($localAgentCsrPath).Trim()
+  if ($localAgentCsrText -notmatch '^-----BEGIN') {
+    $localAgentBase64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes($localAgentCsrPath), [Base64FormattingOptions]::InsertLineBreaks)
+    $localAgentCsrText = "-----BEGIN CERTIFICATE REQUEST-----`r`n$localAgentBase64`r`n-----END CERTIFICATE REQUEST-----`r`n"
+  }
+  $issued = Invoke-AgentApi 'csr' $reportSecret @{
+    csrPem = $csrText
+    localAgentCsrPem = $localAgentCsrText
+  }
   $reportSecret = [string]$issued.runSecret
   [IO.File]::WriteAllText($chainPath, [string]$issued.certificateChain, [Text.UTF8Encoding]::new($false))
   [IO.File]::WriteAllText($certificatePath, [string]$issued.certificate, [Text.UTF8Encoding]::new($false))
+  [IO.File]::WriteAllText($localAgentChainPath, [string]$issued.localAgentCertificateChain, [Text.UTF8Encoding]::new($false))
+  [IO.File]::WriteAllText($localAgentCertificatePath, [string]$issued.localAgentCertificate, [Text.UTF8Encoding]::new($false))
   Import-Certificate -FilePath $chainPath -CertStoreLocation Cert:\CurrentUser\CA -ErrorAction SilentlyContinue | Out-Null
+  Import-Certificate -FilePath $localAgentChainPath -CertStoreLocation Cert:\CurrentUser\CA -ErrorAction SilentlyContinue | Out-Null
   & certreq.exe -user -accept $certificatePath | Out-Null
   if ($LASTEXITCODE -ne 0) { throw 'The device certificate could not be bound to the TPM key.' }
+  & certreq.exe -user -accept $localAgentCertificatePath | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw 'The local-agent HTTPS certificate could not be bound to the TPM key.' }
   $serial = Get-NormalizedThumbprint ([string]$issued.device.certificateSerial)
   $installed = Get-ChildItem Cert:\CurrentUser\My | Where-Object {
     (Get-NormalizedThumbprint $_.SerialNumber) -eq $serial -and $_.HasPrivateKey
   } | Select-Object -First 1
   if (-not $installed) { throw 'The installed device certificate with its TPM private key was not found.' }
+  $localAgentSerial = Get-NormalizedThumbprint ([string]$issued.localAgentCertificateSerial)
+  $installedLocalAgentCertificate = Get-ChildItem Cert:\CurrentUser\My | Where-Object {
+    (Get-NormalizedThumbprint $_.SerialNumber) -eq $localAgentSerial -and $_.HasPrivateKey
+  } | Select-Object -First 1
+  if (-not $installedLocalAgentCertificate) {
+    throw 'The installed local-agent HTTPS certificate with its TPM private key was not found.'
+  }
   $rsa = [Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($installed)
   try {
     $signature = $rsa.SignData(
@@ -333,7 +426,9 @@ OID=1.3.6.1.5.5.7.3.2
   }
   $reportSecret = [string]$completed.reportSecret
   if (-not $reportSecret) { throw 'The enrollment server did not issue an installation report secret.' }
-  Install-LocalAgent -CertificateThumbprint ([string]$installed.Thumbprint)
+  Install-LocalAgent `
+    -CertificateThumbprint ([string]$installed.Thumbprint) `
+    -ServerCertificateThumbprint ([string]$installedLocalAgentCertificate.Thumbprint)
   [void](Invoke-AgentApi 'installed' $reportSecret @{})
   Remove-OneTimeTicket
   Write-ConsumedMarker

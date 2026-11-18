@@ -29,6 +29,11 @@ export class IssueTrustedDeviceCertificateDto {
   @Length(200, 16384)
   csrPem!: string;
 
+  @IsOptional()
+  @IsString()
+  @Length(200, 16384)
+  localAgentCsrPem?: string;
+
   @IsInt()
   @Min(1)
   @Max(825)
@@ -43,6 +48,17 @@ export class ActivateTrustedDeviceDto {
   @IsBase64()
   @Length(16, 8192)
   signature!: string;
+}
+
+export class IssueLocalAgentServerCertificateDto {
+  @IsString()
+  @Length(200, 16384)
+  csrPem!: string;
+
+  @IsInt()
+  @Min(1)
+  @Max(825)
+  validityDays = 365;
 }
 
 export class CreateTrustedDeviceEnrollmentDto {

@@ -11,7 +11,7 @@ function trustedDeviceAuthenticationUrl(): string {
     | string
     | undefined
   if (agentUrl) return agentUrl
-  return 'http://127.0.0.1:3546/device-auth/start'
+  return 'https://localhost:3546/device-auth/start'
 }
 
 function CertificateLoginPage() {

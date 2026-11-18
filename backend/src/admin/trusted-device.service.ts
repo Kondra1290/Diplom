@@ -137,6 +137,9 @@ export class TrustedDeviceService {
     certificate: string;
     certificateChain: string;
     challenge: string;
+    localAgentCertificate?: string;
+    localAgentCertificateChain?: string;
+    localAgentCertificateSerial?: string;
   }> {
     if (await this.devices.existsBy({ id: input.deviceId })) {
       throw new ConflictException(
@@ -152,6 +155,12 @@ export class TrustedDeviceService {
       throw new ConflictException('CSR должен быть PEM-запросом PKCS#10');
     }
 
+    const localAgent = input.localAgentCsrPem
+      ? await this.issueLocalAgentServerCertificate(
+          input.localAgentCsrPem,
+          input.validityDays,
+        )
+      : undefined;
     const issued = await this.vaultService.signDeviceCertificate(
       csr,
       input.deviceId,
@@ -231,7 +240,107 @@ export class TrustedDeviceService {
       certificate: issued.certificate,
       certificateChain,
       challenge: challenge.toString('base64'),
+      ...(localAgent
+        ? {
+            localAgentCertificate: localAgent.certificate,
+            localAgentCertificateChain: localAgent.certificateChain,
+            localAgentCertificateSerial: localAgent.certificateSerial,
+          }
+        : {}),
     };
+  }
+
+  async issueLocalAgentServerCertificate(
+    csrPem: string,
+    validityDays: number,
+  ): Promise<{
+    certificate: string;
+    certificateChain: string;
+    certificateSerial: string;
+  }> {
+    const csr = csrPem.trim();
+    if (
+      !/^-----BEGIN (?:NEW )?CERTIFICATE REQUEST-----[\s\S]+-----END (?:NEW )?CERTIFICATE REQUEST-----$/.test(
+        csr,
+      )
+    ) {
+      throw new ConflictException(
+        'CSR HTTPS-сертификата локального агента должен быть PEM-запросом PKCS#10',
+      );
+    }
+    const issued = await this.vaultService.signLocalAgentServerCertificate(
+      csr,
+      validityDays,
+    );
+    const certificate = new X509Certificate(issued.certificate);
+    const sans = new Set(
+      (certificate.subjectAltName ?? '')
+        .split(',')
+        .map((item) => item.trim().toLowerCase()),
+    );
+    if (!sans.has('dns:localhost') || !sans.has('ip address:127.0.0.1')) {
+      throw new ConflictException(
+        'Vault выпустил HTTPS-сертификат локального агента с неправильным SAN',
+      );
+    }
+    if (!certificate.keyUsage.includes('1.3.6.1.5.5.7.3.1')) {
+      throw new ConflictException(
+        'Vault выпустил HTTPS-сертификат локального агента без ServerAuth EKU',
+      );
+    }
+    return {
+      certificate: issued.certificate,
+      certificateChain: [issued.issuingCa, ...issued.caChain]
+        .filter(
+          (value, index, values) => value && values.indexOf(value) === index,
+        )
+        .join('\n'),
+      certificateSerial: normalizeCertificateSerialNumber(
+        certificate.serialNumber,
+      ),
+    };
+  }
+
+  async issueLocalAgentCertificateForDevice(
+    id: string,
+    csrPem: string,
+    requestedValidityDays: number,
+    context: AdministrationContext,
+  ) {
+    const device = await this.devices.findOneBy({ id });
+    if (!device) {
+      throw new NotFoundException('Доверенное устройство не найдено');
+    }
+    if (device.status !== 'ACTIVE') {
+      throw new ConflictException(
+        'HTTPS-сертификат локального агента можно выпустить только для активного устройства',
+      );
+    }
+    const remainingDays = Math.max(
+      1,
+      Math.ceil(
+        (device.certificateNotAfter.getTime() - Date.now()) / 86_400_000,
+      ),
+    );
+    const issued = await this.issueLocalAgentServerCertificate(
+      csrPem,
+      Math.min(requestedValidityDays, remainingDays),
+    );
+    await this.auditService.record({
+      correlationId: randomUUID(),
+      eventTypeCode: 'DEVICE_CERTIFICATE_ISSUED',
+      resultCode: 'SUCCESS',
+      severityCode: 'INFO',
+      actionCode: 'manage_trusted_device',
+      objectTypeCode: 'TRUSTED_DEVICE',
+      actorUsername: context.actor.username,
+      actorRole: context.actor.role,
+      actorGroups: context.actor.groups,
+      objectName: device.name,
+      ipAddress: context.ipAddress,
+      message: `Выпущен HTTPS-сертификат локального агента устройства ${device.id}`,
+    });
+    return issued;
   }
 
   async activate(

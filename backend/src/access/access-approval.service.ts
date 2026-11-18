@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import {
+  BadRequestException,
   ConflictException,
   ForbiddenException,
   Injectable,
@@ -58,6 +59,11 @@ export class AccessApprovalService {
     const normalized = justification.trim();
     if (!normalized) {
       throw new ForbiddenException('Укажите обоснование доступа');
+    }
+    if (/[<>]/u.test(normalized)) {
+      throw new BadRequestException(
+        'Обоснование не должно содержать HTML-разметку',
+      );
     }
 
     const entity = await this.repository.save({

@@ -392,6 +392,80 @@ export class VaultService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  async signLocalAgentServerCertificate(
+    csrPem: string,
+    validityDays: number,
+  ): Promise<IssuedVaultClientCertificate> {
+    const mount = this.encodePath(
+      this.configService.get<string>('VAULT_PKI_MOUNT', 'pki_int'),
+    );
+    const role = this.encodePath(
+      this.configService.get<string>(
+        'VAULT_PKI_LOCAL_AGENT_ROLE',
+        'pam-local-agent',
+      ),
+    );
+    const url = `${this.vaultAddress}/v1/${mount}/sign/${role}`;
+    const request = async (token: string) => {
+      const response = await firstValueFrom(
+        this.httpService.post<VaultPkiSignResponse>(
+          url,
+          {
+            csr: csrPem,
+            common_name: 'localhost',
+            alt_names: 'localhost',
+            ip_sans: '127.0.0.1,::1',
+            ttl: `${validityDays * 24}h`,
+            format: 'pem',
+            exclude_cn_from_sans: true,
+          },
+          {
+            headers: { 'X-Vault-Token': token },
+            httpsAgent: this.httpsAgent,
+          },
+        ),
+      );
+      const data = response.data.data;
+      if (
+        typeof data?.certificate !== 'string' ||
+        typeof data?.issuing_ca !== 'string' ||
+        typeof data?.serial_number !== 'string' ||
+        typeof data?.expiration !== 'number'
+      ) {
+        throw new Error(
+          'Vault PKI returned an invalid local-agent server certificate',
+        );
+      }
+      return {
+        certificate: data.certificate,
+        issuingCa: data.issuing_ca,
+        caChain: Array.isArray(data.ca_chain) ? data.ca_chain : [],
+        serialNumber: data.serial_number,
+        expiresAt: new Date(data.expiration * 1000),
+      };
+    };
+
+    try {
+      const token = await this.getToken();
+      try {
+        return await request(token);
+      } catch (error: unknown) {
+        if (this.getHttpStatus(error) !== 403) throw error;
+        return await request(await this.refreshRejectedToken(token));
+      }
+    } catch (error: unknown) {
+      const status = this.getHttpStatus(error);
+      this.logger.error(
+        status === undefined
+          ? 'Vault PKI local-agent certificate signing failed'
+          : `Vault PKI local-agent certificate signing failed with HTTP ${status}`,
+      );
+      throw new ServiceUnavailableException(
+        'Vault Intermediate CA не смог выпустить HTTPS-сертификат локального агента',
+      );
+    }
+  }
+
   private async getToken(): Promise<string> {
     if (this.cachedToken) {
       if (Date.now() < this.cachedToken.renewAt) {

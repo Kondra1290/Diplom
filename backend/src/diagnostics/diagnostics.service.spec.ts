@@ -12,7 +12,7 @@ describe('DiagnosticsService', () => {
           code: 'reports',
           name: 'Отчёты',
           connectorType: 'http_basic',
-          targetUrl: 'https://192.0.2.1/',
+          targetUrl: 'https://192.168.56.11:8443/reports/',
           active: true,
         },
       ]),
@@ -39,6 +39,8 @@ describe('DiagnosticsService', () => {
       resourceCode: 'reports',
       status: 'UNKNOWN',
     });
+    expect(result.resources[0]).not.toHaveProperty('targetUrl');
+    expect(JSON.stringify(result)).not.toContain('192.168.56.11');
     expect(result.components).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ code: 'postgresql', status: 'HEALTHY' }),
@@ -69,7 +71,7 @@ describe('DiagnosticsService', () => {
           code: 'reports',
           name: 'Отчёты',
           connectorType: 'http_basic',
-          targetUrl: 'https://192.0.2.1/',
+          targetUrl: 'https://192.168.56.11:8443/reports/',
           active: true,
         },
       ]),
@@ -93,6 +95,8 @@ describe('DiagnosticsService', () => {
         status: 'HEALTHY',
       }),
     ]);
+    expect(result.resources[0]).not.toHaveProperty('targetUrl');
+    expect(JSON.stringify(result)).not.toContain('192.168.56.11');
     const storage = result.components.find(
       (component) => component.code === 'diagnostics-storage',
     );

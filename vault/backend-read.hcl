@@ -50,6 +50,10 @@ path "pki_int/sign/pam-device" {
   capabilities = ["update"]
 }
 
+path "pki_int/sign/pam-local-agent" {
+  capabilities = ["update"]
+}
+
 path "pki_int/sign/pam-enrollment-station" {
   capabilities = ["update"]
 }

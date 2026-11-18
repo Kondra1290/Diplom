@@ -84,6 +84,11 @@ $requestPath = Join-Path $temporaryDirectory 'device.csr'
 $requestConfigurationPath = Join-Path $temporaryDirectory 'device.inf'
 $certificatePath = Join-Path $temporaryDirectory 'device.cer'
 $chainPath = Join-Path $temporaryDirectory 'device-chain.cer'
+$localAgentContainerName = "pam-local-agent-$($DeviceId.ToString())"
+$localAgentRequestPath = Join-Path $temporaryDirectory 'local-agent.csr'
+$localAgentRequestConfigurationPath = Join-Path $temporaryDirectory 'local-agent.inf'
+$localAgentCertificatePath = Join-Path $temporaryDirectory 'local-agent.cer'
+$localAgentChainPath = Join-Path $temporaryDirectory 'local-agent-chain.cer'
 
 function Invoke-PamApi {
   param(
@@ -193,20 +198,68 @@ OID=1.3.6.1.5.5.7.3.2
     $csrPem = "-----BEGIN CERTIFICATE REQUEST-----`r`n$csrBody`r`n-----END CERTIFICATE REQUEST-----`r`n"
   }
 
+  $localAgentConfiguration = @"
+[Version]
+Signature="`$Windows NT`$"
+[NewRequest]
+Subject = "CN=localhost"
+KeyLength = 2048
+KeyAlgorithm = RSA
+ProviderName = "Microsoft Platform Crypto Provider"
+KeyContainer = "$localAgentContainerName"
+MachineKeySet = FALSE
+Exportable = FALSE
+KeySpec = 1
+RequestType = PKCS10
+HashAlgorithm = SHA256
+KeyUsage = 0xa0
+Silent = FALSE
+[EnhancedKeyUsageExtension]
+OID=1.3.6.1.5.5.7.3.1
+"@
+  [IO.File]::WriteAllText(
+    $localAgentRequestConfigurationPath,
+    $localAgentConfiguration,
+    [Text.UTF8Encoding]::new($false)
+  )
+  Write-Output 'TPM may request confirmation while creating the non-exportable local-agent HTTPS key.'
+  & certreq.exe -user -new $localAgentRequestConfigurationPath $localAgentRequestPath | Out-Null
+  if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $localAgentRequestPath)) {
+    throw 'Windows could not create the local-agent TPM key and PKCS#10 CSR.'
+  }
+  $localAgentRequestText = [IO.File]::ReadAllText($localAgentRequestPath).Trim()
+  if ($localAgentRequestText -match '^-----BEGIN (?:NEW )?CERTIFICATE REQUEST-----') {
+    $localAgentCsrPem = $localAgentRequestText
+  } else {
+    $localAgentCsrBody = [Convert]::ToBase64String(
+      [IO.File]::ReadAllBytes($localAgentRequestPath),
+      [Base64FormattingOptions]::InsertLineBreaks
+    )
+    $localAgentCsrPem = "-----BEGIN CERTIFICATE REQUEST-----`r`n$localAgentCsrBody`r`n-----END CERTIFICATE REQUEST-----`r`n"
+  }
+
   $issued = Invoke-PamApi -Path '/admin/trusted-devices/issue' -Body @{
     deviceId = $DeviceId.ToString()
     name = $Name
     platform = 'WINDOWS'
     assuranceLevel = 'TPM_DECLARED'
     csrPem = $csrPem
+    localAgentCsrPem = $localAgentCsrPem
     validityDays = $ValidityDays
   }
   [IO.File]::WriteAllText($chainPath, [string]$issued.certificateChain, [Text.UTF8Encoding]::new($false))
   [IO.File]::WriteAllText($certificatePath, [string]$issued.certificate, [Text.UTF8Encoding]::new($false))
+  [IO.File]::WriteAllText($localAgentChainPath, [string]$issued.localAgentCertificateChain, [Text.UTF8Encoding]::new($false))
+  [IO.File]::WriteAllText($localAgentCertificatePath, [string]$issued.localAgentCertificate, [Text.UTF8Encoding]::new($false))
   Import-Certificate -FilePath $chainPath -CertStoreLocation Cert:\CurrentUser\CA -ErrorAction SilentlyContinue | Out-Null
+  Import-Certificate -FilePath $localAgentChainPath -CertStoreLocation Cert:\CurrentUser\CA -ErrorAction SilentlyContinue | Out-Null
   & certreq.exe -user -accept $certificatePath | Out-Null
   if ($LASTEXITCODE -ne 0) {
     throw 'Windows could not bind the device certificate to the TPM key.'
+  }
+  & certreq.exe -user -accept $localAgentCertificatePath | Out-Null
+  if ($LASTEXITCODE -ne 0) {
+    throw 'Windows could not bind the local-agent HTTPS certificate to the TPM key.'
   }
 
   $serial = ([string]$issued.device.certificateSerial -replace '[^0-9A-Fa-f]', '').ToUpperInvariant()
@@ -218,6 +271,16 @@ OID=1.3.6.1.5.5.7.3.2
     Select-Object -First 1
   if (-not $installed) {
     throw 'The installed trusted-device certificate with its private key was not found.'
+  }
+  $localAgentSerial = ([string]$issued.localAgentCertificateSerial -replace '[^0-9A-Fa-f]', '').ToUpperInvariant()
+  $installedLocalAgentCertificate = Get-ChildItem Cert:\CurrentUser\My |
+    Where-Object {
+      (($_.SerialNumber -replace '[^0-9A-Fa-f]', '').ToUpperInvariant() -eq $localAgentSerial) -and
+      $_.HasPrivateKey
+    } |
+    Select-Object -First 1
+  if (-not $installedLocalAgentCertificate) {
+    throw 'The installed local-agent HTTPS certificate with its private key was not found.'
   }
   $rsa = [Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($installed)
   try {
@@ -242,7 +305,8 @@ OID=1.3.6.1.5.5.7.3.2
   $deviceMtlsUri.Fragment = ''
   & (Join-Path $PSScriptRoot 'install-trusted-workstation-agent.ps1') `
     -DeviceMtlsUrl $deviceMtlsUri.Uri.AbsoluteUri `
-    -CertificateThumbprint ([string]$installed.Thumbprint)
+    -CertificateThumbprint ([string]$installed.Thumbprint) `
+    -ServerCertificateThumbprint ([string]$installedLocalAgentCertificate.Thumbprint)
   Write-Output "Trusted workstation activated: $($activated.name)"
   Write-Output "Device ID: $($activated.id)"
   Write-Output "Certificate serial: $($activated.certificateSerial)"

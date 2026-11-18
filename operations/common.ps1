@@ -335,8 +335,8 @@ function Get-StackServiceStatus {
     },
     [pscustomobject]@{
       Service = 'Локальный агент доверенного рабочего места'
-      Endpoint = '127.0.0.1:3546'
-      Available = Test-HttpEndpoint -Uri 'http://127.0.0.1:3546/health'
+      Endpoint = 'localhost:3546 (HTTPS)'
+      Available = Test-HttpEndpoint -Uri 'https://localhost:3546/health'
     }
   )
 

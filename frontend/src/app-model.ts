@@ -73,7 +73,6 @@ export interface ResourceHealthSummary {
   resourceCode: string;
   resourceName: string;
   connectorType: string;
-  targetUrl: string | null;
   configuredActive: boolean;
   status: OperationalHealthStatus;
   failureCode: string | null;

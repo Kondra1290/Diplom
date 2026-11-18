@@ -1,6 +1,7 @@
 param(
   [Parameter(Mandatory=$true)][string]$DeviceMtlsUrl,
   [Parameter(Mandatory=$true)][string]$CertificateThumbprint,
+  [string]$ServerCertificateThumbprint,
   [ValidateRange(1024, 65535)][int]$Port = 3546
 )
 
@@ -25,6 +26,7 @@ $stderrLogPath = Join-Path $targetDirectory 'trusted-workstation-agent.stderr.lo
 [void](New-Item -ItemType Directory -Path $targetDirectory -Force)
 
 $normalizedThumbprint = ($CertificateThumbprint -replace '[^0-9A-Fa-f]', '').ToUpperInvariant()
+$normalizedServerThumbprint = ($ServerCertificateThumbprint -replace '[^0-9A-Fa-f]', '').ToUpperInvariant()
 $deviceCertificate = Get-Item "Cert:\CurrentUser\My\$normalizedThumbprint" -ErrorAction SilentlyContinue
 if (-not $deviceCertificate) {
   throw "The trusted-workstation certificate is not installed for the current Windows user: $normalizedThumbprint"
@@ -49,6 +51,21 @@ function Test-PamDeviceSan($certificate) {
 }
 if (-not (Test-PamDeviceSan $deviceCertificate)) {
   throw "The selected certificate is not a trusted-workstation certificate: $($deviceCertificate.Subject)"
+}
+if ($normalizedServerThumbprint) {
+  $serverCertificate = Get-Item "Cert:\CurrentUser\My\$normalizedServerThumbprint" -ErrorAction SilentlyContinue
+  if (-not $serverCertificate -or -not $serverCertificate.HasPrivateKey -or $serverCertificate.NotAfter -le (Get-Date)) {
+    throw "The local-agent HTTPS certificate is missing, expired, or has no private key: $normalizedServerThumbprint"
+  }
+  $serverAuth = @(
+    $serverCertificate.Extensions |
+      Where-Object { $_ -is [Security.Cryptography.X509Certificates.X509EnhancedKeyUsageExtension] } |
+      ForEach-Object { $_.EnhancedKeyUsages } |
+      Where-Object { $_.Value -eq '1.3.6.1.5.5.7.3.1' }
+  ).Count -gt 0
+  if (-not $serverAuth) {
+    throw "The local-agent HTTPS certificate does not contain the ServerAuth EKU: $normalizedServerThumbprint"
+  }
 }
 
 $rsa = [Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($deviceCertificate)
@@ -78,6 +95,15 @@ Copy-Item -LiteralPath $sourceTokenHelper -Destination $targetTokenHelper -Force
   } | ConvertTo-Json -Compress),
   [Text.UTF8Encoding]::new($false)
 )
+$configuration = [IO.File]::ReadAllText($configPath) | ConvertFrom-Json
+if ($normalizedServerThumbprint) {
+  $configuration | Add-Member -NotePropertyName serverCertificateThumbprint -NotePropertyValue $normalizedServerThumbprint
+  [IO.File]::WriteAllText(
+    $configPath,
+    ($configuration | ConvertTo-Json -Compress),
+    [Text.UTF8Encoding]::new($false)
+  )
+}
 
 $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $command = "powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$targetScript`" -ConfigPath `"$configPath`""
@@ -105,7 +131,7 @@ $arguments = "-NoProfile -ExecutionPolicy Bypass -File `"$targetScript`" -Config
 $agentProcess = Start-Process -FilePath powershell.exe -WindowStyle Hidden -ArgumentList $arguments `
   -RedirectStandardOutput $stdoutLogPath -RedirectStandardError $stderrLogPath -PassThru
 
-$healthUrl = "http://127.0.0.1:$Port/health"
+$healthUrl = "https://localhost:$Port/health"
 $ready = $false
 for ($attempt = 0; $attempt -lt 40; $attempt++) {
   Start-Sleep -Milliseconds 250

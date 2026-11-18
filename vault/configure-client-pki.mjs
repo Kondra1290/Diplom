@@ -229,6 +229,32 @@ try {
     ],
     rootToken,
   );
+  vault(
+    [
+      'write', 'pki_int/roles/pam-local-agent',
+      'allow_any_name=false',
+      'allowed_domains=localhost',
+      'allow_bare_domains=true',
+      'allow_subdomains=false',
+      'allow_ip_sans=true',
+      'enforce_hostnames=true',
+      'require_cn=true',
+      'use_csr_common_name=false',
+      'use_csr_sans=false',
+      'client_flag=false',
+      'server_flag=true',
+      'code_signing_flag=false',
+      'email_protection_flag=false',
+      'key_type=rsa',
+      'key_bits=2048',
+      'key_usage=DigitalSignature,KeyEncipherment',
+      'ext_key_usage=ServerAuth',
+      'not_before_duration=5m',
+      'max_ttl=19800h',
+      'no_store=false',
+    ],
+    rootToken,
+  );
   vault(['policy', 'write', 'backend-read', backendPolicyPath], rootToken);
   process.stdout.write([
     'Vault Intermediate CA and constrained client/station roles are configured.',

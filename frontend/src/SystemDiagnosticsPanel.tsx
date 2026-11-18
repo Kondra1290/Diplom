@@ -178,13 +178,13 @@ export function SystemDiagnosticsPanel({ apiUrl }: SystemDiagnosticsPanelProps) 
             resetKey={`${resourcePages.currentPage}:${summary.resources.length}`}
           >
             <table>
-              <thead><tr><th>Ресурс</th><th>Статус</th><th>Адрес / коннектор</th><th>Диагностика</th><th>Время</th><th>Действие</th></tr></thead>
+              <thead><tr><th>Ресурс</th><th>Статус</th><th>Тип соединителя</th><th>Диагностика</th><th>Время</th><th>Действие</th></tr></thead>
               <tbody>
                 {resourcePages.pageRows.map((resource) => (
                   <tr key={resource.resourceCode}>
                     <td><strong>{resource.resourceName}</strong><small>{resource.resourceCode}</small></td>
                     <td><span className={`diagnostic-status ${statusClass(resource.status)}`}>{STATUS_LABELS[resource.status]}</span><small>сбоев подряд: {resource.consecutiveFailures}</small></td>
-                    <td><code>{resource.targetUrl ?? "не задан"}</code><small>{resource.connectorType}</small></td>
+                    <td><code>{resource.connectorType}</code></td>
                     <td>{resource.message}{resource.failureCode && <small>код: {resource.failureCode}</small>}</td>
                     <td>{formatLatency(resource.latencyMs)}<small>проверен: {formatDate(resource.checkedAt)}</small><small>последний успех: {formatDate(resource.lastSuccessAt)}</small></td>
                     <td><button type="button" className="secondary" disabled={loading || checkingResource !== null} onClick={() => void checkResource(resource)}>{checkingResource === resource.resourceCode ? "Проверка…" : "Проверить"}</button></td>

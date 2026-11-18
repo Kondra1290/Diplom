@@ -330,6 +330,14 @@ export class SoftwareCertificateEnrollmentService {
   ): Promise<SoftwareCertificateEnrollmentTicket> {
     const row = await this.loadSensitive(id);
     this.requireStatus(row, 'APPROVED');
+    if (
+      row.requestedBy.trim().toLowerCase() !==
+      context.actor.username.trim().toLowerCase()
+    ) {
+      throw new ForbiddenException(
+        'Скачать установщик может только администратор, создавший заявку',
+      );
+    }
     await this.ldapService.findIdentity(row.username);
     await this.certificates.assertIssuanceAllowed(row.username);
     const devices = await this.trustedDevices.list();

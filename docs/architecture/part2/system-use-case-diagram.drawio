@@ -1,218 +1,55 @@
-<mxfile host="65bd71144e" compressed="false">
-    <diagram id="lightweight-pam-use-cases" name="Варианты использования">
-        <mxGraphModel dx="1463" dy="705" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="2200" pageHeight="1600" math="0" shadow="0">
+<mxfile host="65bd71144e">
+    <diagram id="system-use-cases" name="Варианты использования">
+        <mxGraphModel dx="1259" dy="694" grid="0" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1500" pageHeight="900" math="0" shadow="0">
             <root>
                 <mxCell id="0"/>
                 <mxCell id="1" parent="0"/>
-                <mxCell id="title" parent="1" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;fontFamily=Arial;fontSize=20;fontStyle=1;fontColor=#000000;" value="Диаграмма вариантов использования системы управления привилегированным доступом" vertex="1">
-                    <mxGeometry height="42" width="970" x="767.5" y="90" as="geometry"/>
+                <mxCell id="title" parent="1" style="text;html=1;align=left;verticalAlign=middle;fontSize=22;fontStyle=1;" value="Варианты использования системы управления привилегированным доступом" vertex="1">
+                    <mxGeometry height="35" width="1200" x="40" y="25" as="geometry"/>
                 </mxCell>
-                <mxCell id="system-boundary" parent="1" style="swimlane;html=1;horizontal=1;startSize=52;container=1;collapsible=0;rounded=0;shadow=0;glass=0;whiteSpace=wrap;fontFamily=Arial;fontSize=15;fontStyle=1;fontColor=#000000;fillColor=#FFFFFF;swimlaneFillColor=#FFFFFF;strokeColor=#000000;strokeWidth=2;" value="Система управления привилегированным доступом Lightweight PAM" vertex="1">
-                    <mxGeometry height="850" width="1240" x="660" y="150" as="geometry"/>
+                <mxCell id="boundary" parent="1" style="swimlane;html=1;horizontal=1;startSize=45;container=1;collapsible=0;rounded=0;whiteSpace=wrap;fontSize=15;fontStyle=1;fillColor=#ffffff;swimlaneFillColor=#ffffff;strokeColor=#000000;strokeWidth=1.5;" value="Система управления привилегированным доступом Lightweight PAM" vertex="1">
+                    <mxGeometry height="424" width="730" x="280" y="100" as="geometry"/>
                 </mxCell>
-                <mxCell id="group-admin" parent="system-boundary" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;fontFamily=Arial;fontSize=13;fontStyle=1;fontColor=#000000;" value="Цели системного администратора" vertex="1">
-                    <mxGeometry height="30" width="280" x="920" y="70" as="geometry"/>
+                <mxCell id="access" parent="boundary" style="ellipse;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;fontSize=13;fillColor=#ffffff;strokeColor=#000000;" value="Запросить доступ&#xa;к защищаемому ресурсу" vertex="1">
+                    <mxGeometry height="75" width="220" x="72" y="56" as="geometry"/>
                 </mxCell>
-                <mxCell id="uc-manage-users" parent="system-boundary" style="ellipse;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=12;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.5;shadow=0;glass=0;" value="Управлять пользователями&lt;br&gt;и их полномочиями" vertex="1">
-                    <mxGeometry height="78" width="280" x="920" y="110" as="geometry"/>
+                <mxCell id="session" parent="boundary" style="ellipse;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;fontSize=13;fillColor=#ffffff;strokeColor=#000000;" value="Работать в управляемом&#xa;сеансе доступа" vertex="1">
+                    <mxGeometry height="75" width="220" x="424" y="116" as="geometry"/>
                 </mxCell>
-                <mxCell id="uc-manage-resources" parent="system-boundary" style="ellipse;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=12;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.5;shadow=0;glass=0;" value="Управлять каталогом&lt;br&gt;защищённых ресурсов" vertex="1">
-                    <mxGeometry height="78" width="280" x="712.5" y="170" as="geometry"/>
+                <mxCell id="approve" parent="boundary" style="ellipse;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;fontSize=13;fillColor=#ffffff;strokeColor=#000000;" value="Рассмотреть и принять&#xa;решение по заявке" vertex="1">
+                    <mxGeometry height="75" width="220" x="72" y="216" as="geometry"/>
                 </mxCell>
-                <mxCell id="uc-manage-client-auth" parent="system-boundary" style="ellipse;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=12;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.5;shadow=0;glass=0;" value="Управлять средствами&lt;br&gt;клиентской аутентификации" vertex="1">
-                    <mxGeometry height="78" width="280" x="910" y="248" as="geometry"/>
+                <mxCell id="administer" parent="boundary" style="ellipse;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;fontSize=13;fillColor=#ffffff;strokeColor=#000000;" value="Управлять пользователями,&#xa;ресурсами и средствами аутентификации" vertex="1">
+                    <mxGeometry height="75" width="270" x="352" y="233" as="geometry"/>
                 </mxCell>
-                <mxCell id="uc-manage-workstations" parent="system-boundary" style="ellipse;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=12;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.5;shadow=0;glass=0;" value="Управлять доверенными&lt;br&gt;рабочими местами" vertex="1">
-                    <mxGeometry height="78" width="280" x="720" y="353" as="geometry"/>
+                <mxCell id="audit" parent="boundary" style="ellipse;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;fontSize=13;fillColor=#ffffff;strokeColor=#000000;" value="Просматривать аудит&#xa;и диагностику" vertex="1">
+                    <mxGeometry height="75" width="230" x="217" y="324" as="geometry"/>
                 </mxCell>
-                <mxCell id="uc-manage-credentials" parent="system-boundary" style="ellipse;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=12;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.5;shadow=0;glass=0;" value="Управлять учётными данными&lt;br&gt;защищённых ресурсов" vertex="1">
-                    <mxGeometry height="78" width="280" x="920" y="431" as="geometry"/>
+                <mxCell id="user" parent="1" style="shape=umlActor;verticalLabelPosition=bottom;verticalAlign=top;html=1;outlineConnect=0;fontSize=13;fillColor=#ffffff;strokeColor=#000000;" value="Пользователь" vertex="1">
+                    <mxGeometry height="120" width="70" x="170" y="182" as="geometry"/>
                 </mxCell>
-                <mxCell id="uc-request-policy-change" parent="system-boundary" style="ellipse;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=12;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.5;shadow=0;glass=0;" value="Запросить изменение&lt;br&gt;защищённой политики" vertex="1">
-                    <mxGeometry height="78" width="280" x="740" y="509" as="geometry"/>
+                <mxCell id="approver" parent="1" style="shape=umlActor;verticalLabelPosition=bottom;verticalAlign=top;html=1;outlineConnect=0;fontSize=13;fillColor=#ffffff;strokeColor=#000000;" value="Согласующий" vertex="1">
+                    <mxGeometry height="120" width="70" x="164" y="366" as="geometry"/>
                 </mxCell>
-                <mxCell id="uc-view-access-requests" parent="system-boundary" style="ellipse;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=12;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.5;shadow=0;glass=0;" value="Просматривать заявки&lt;br&gt;на доступ" vertex="1">
-                    <mxGeometry height="78" width="280" x="930" y="584" as="geometry"/>
+                <mxCell id="admin" parent="1" style="shape=umlActor;verticalLabelPosition=bottom;verticalAlign=top;html=1;outlineConnect=0;fontSize=13;fillColor=#ffffff;strokeColor=#000000;" value="Администратор" vertex="1">
+                    <mxGeometry height="120" width="80" x="1051" y="364" as="geometry"/>
                 </mxCell>
-                <mxCell id="uc-review-audit" parent="system-boundary" style="ellipse;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=12;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.5;shadow=0;glass=0;" value="Анализировать журнал аудита&lt;br&gt;и предупреждения безопасности" vertex="1">
-                    <mxGeometry height="78" width="280" x="740" y="672" as="geometry"/>
-                </mxCell>
-                <mxCell id="group-user" parent="system-boundary" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;fontFamily=Arial;fontSize=13;fontStyle=1;fontColor=#000000;" value="Цели обычного пользователя" vertex="1">
-                    <mxGeometry height="30" width="270" x="80" y="90" as="geometry"/>
-                </mxCell>
-                <mxCell id="uc-view-resources" parent="system-boundary" style="ellipse;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=12;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.5;shadow=0;glass=0;" value="Просмотреть доступные ресурсы&lt;br&gt;и их состояние" vertex="1">
-                    <mxGeometry height="82" width="220" x="30" y="130" as="geometry"/>
-                </mxCell>
-                <mxCell id="uc-request-access" parent="system-boundary" style="ellipse;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=12;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.5;shadow=0;glass=0;" value="Запросить доступ&lt;br&gt;к защищённому ресурсу" vertex="1">
-                    <mxGeometry height="82" width="220" x="210" y="193" as="geometry"/>
-                </mxCell>
-                <mxCell id="uc-view-own-request" parent="system-boundary" style="ellipse;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=12;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.5;shadow=0;glass=0;" value="Просмотреть состояние&lt;br&gt;собственной заявки" vertex="1">
-                    <mxGeometry height="82" width="210" x="70" y="283" as="geometry"/>
-                </mxCell>
-                <mxCell id="uc-use-resource" parent="system-boundary" style="ellipse;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=12;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.5;shadow=0;glass=0;" value="Работать с защищённым ресурсом&lt;br&gt;в управляемом сеансе" vertex="1">
-                    <mxGeometry height="82" width="262.5" x="188.75" y="372" as="geometry"/>
-                </mxCell>
-                <mxCell id="uc-close-session" parent="system-boundary" style="ellipse;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=12;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.5;shadow=0;glass=0;" value="Завершить&lt;br&gt;управляемый сеанс" vertex="1">
-                    <mxGeometry height="68" width="180" x="50" y="441" as="geometry"/>
-                </mxCell>
-                <mxCell id="actor-user" parent="system-boundary" style="shape=umlActor;verticalLabelPosition=bottom;verticalAlign=top;html=1;outlineConnect=0;fontFamily=Arial;fontSize=12;fontColor=#000000;strokeColor=#000000;fillColor=#FFFFFF;" value="Обычный пользователь" vertex="1">
-                    <mxGeometry height="90" width="65" x="-165" y="270" as="geometry"/>
-                </mxCell>
-                <mxCell id="assoc-user-view-resources" edge="1" parent="system-boundary" source="actor-user" style="endArrow=none;startArrow=none;html=1;rounded=0;strokeColor=#000000;strokeWidth=1.25;" target="uc-view-resources" value="">
-                    <mxGeometry relative="1" as="geometry">
-                        <Array as="points"/>
-                    </mxGeometry>
-                </mxCell>
-                <mxCell id="assoc-user-request-access" edge="1" parent="system-boundary" source="actor-user" style="endArrow=none;startArrow=none;html=1;rounded=0;strokeColor=#000000;strokeWidth=1.25;" target="uc-request-access" value="">
-                    <mxGeometry relative="1" as="geometry">
-                        <Array as="points"/>
-                    </mxGeometry>
-                </mxCell>
-                <mxCell id="assoc-user-view-request" edge="1" parent="system-boundary" source="actor-user" style="endArrow=none;startArrow=none;html=1;rounded=0;strokeColor=#000000;strokeWidth=1.25;" target="uc-view-own-request" value="">
-                    <mxGeometry relative="1" as="geometry">
-                        <Array as="points">
-                            <mxPoint x="20" y="320"/>
-                        </Array>
-                    </mxGeometry>
-                </mxCell>
-                <mxCell id="assoc-user-use-resource" edge="1" parent="system-boundary" source="actor-user" style="endArrow=none;startArrow=none;html=1;rounded=0;strokeColor=#000000;strokeWidth=1.25;" target="uc-use-resource" value="">
-                    <mxGeometry relative="1" as="geometry">
-                        <Array as="points">
-                            <mxPoint x="-110" y="330"/>
-                        </Array>
-                    </mxGeometry>
-                </mxCell>
-                <mxCell id="assoc-user-close-session" edge="1" parent="system-boundary" source="actor-user" style="endArrow=none;startArrow=none;html=1;rounded=0;strokeColor=#000000;strokeWidth=1.25;" target="uc-close-session" value="">
-                    <mxGeometry relative="1" x="-0.0711" as="geometry">
-                        <Array as="points"/>
-                    </mxGeometry>
-                </mxCell>
-                <mxCell id="uc-authenticate" parent="system-boundary" style="ellipse;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=12;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.5;shadow=0;glass=0;" value="Получить подтверждённую личность&lt;br&gt;по клиентскому сертификату" vertex="1">
-                    <mxGeometry height="82" width="280" x="30" y="550" as="geometry"/>
-                </mxCell>
-                <mxCell id="uc-decide-access" parent="system-boundary" style="ellipse;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=11;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.5;shadow=0;glass=0;" value="Принять решение&lt;br&gt;по заявке на доступ" vertex="1">
-                    <mxGeometry height="68" width="180" x="50" y="767" as="geometry"/>
-                </mxCell>
-                <mxCell id="uc-decide-policy" parent="system-boundary" style="ellipse;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=11;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.5;shadow=0;glass=0;" value="Принять решение&lt;br&gt;по изменению политики" vertex="1">
-                    <mxGeometry height="68" width="190" x="100" y="681" as="geometry"/>
-                </mxCell>
-                <mxCell id="uc-decide-token" parent="system-boundary" style="ellipse;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=11;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.5;shadow=0;glass=0;" value="Принять решение по операции&lt;br&gt;с аппаратным токеном" vertex="1">
-                    <mxGeometry height="63" width="227.5" x="268.75" y="741" as="geometry"/>
-                </mxCell>
-                <mxCell id="uc-decide-workstation" parent="system-boundary" style="ellipse;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=11;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.5;shadow=0;glass=0;" value="Принять решение по операции&lt;br&gt;с доверенным рабочим местом" vertex="1">
-                    <mxGeometry height="63" width="250" x="450" y="689" as="geometry"/>
-                </mxCell>
-                <mxCell id="uc-view-diagnostics" parent="system-boundary" style="ellipse;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=11;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.5;shadow=0;glass=0;" value="Получить подробное состояние&lt;br&gt;системы и ресурсов" vertex="1">
-                    <mxGeometry height="78" width="215" x="550" y="764" as="geometry"/>
-                </mxCell>
-                <mxCell id="group-approver" parent="system-boundary" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;fontFamily=Arial;fontSize=13;fontStyle=1;fontColor=#000000;" value="Цели согласующего доступа" vertex="1">
-                    <mxGeometry height="30" width="262.5" x="240" y="672" as="geometry"/>
-                </mxCell>
-                <mxCell id="actor-admin" parent="1" style="shape=umlActor;verticalLabelPosition=bottom;verticalAlign=top;html=1;outlineConnect=0;fontFamily=Arial;fontSize=12;fontColor=#000000;strokeColor=#000000;fillColor=#FFFFFF;" value="Системный администратор" vertex="1">
-                    <mxGeometry height="90" width="65" x="2000" y="529" as="geometry"/>
-                </mxCell>
-                <mxCell id="generalization-admin" edge="1" parent="1" source="actor-admin" style="endArrow=block;endFill=0;endSize=14;startArrow=none;html=1;rounded=0;strokeColor=#000000;strokeWidth=1.25;" target="actor-certificate-holder" value="">
-                    <mxGeometry relative="1" x="0.1286" as="geometry">
-                        <Array as="points">
-                            <mxPoint x="2030" y="1010"/>
-                            <mxPoint x="1270" y="1010"/>
-                            <mxPoint x="600" y="1020"/>
-                        </Array>
-                    </mxGeometry>
-                </mxCell>
-                <mxCell id="generalization-approver" edge="1" parent="1" source="actor-approver" style="endArrow=block;endFill=0;endSize=14;startArrow=none;html=1;rounded=0;strokeColor=#000000;strokeWidth=1.25;" target="actor-certificate-holder" value="">
-                    <mxGeometry relative="1" x="0.3032" as="geometry">
-                        <Array as="points">
-                            <mxPoint x="660" y="1056"/>
-                        </Array>
-                    </mxGeometry>
-                </mxCell>
-                <mxCell id="assoc-admin-manage-users" edge="1" parent="1" source="actor-admin" style="endArrow=none;startArrow=none;html=1;rounded=0;strokeColor=#000000;strokeWidth=1.25;" target="uc-manage-users" value="">
-                    <mxGeometry relative="1" x="-0.0015" as="geometry">
-                        <Array as="points">
-                            <mxPoint x="1930" y="340"/>
-                        </Array>
-                    </mxGeometry>
-                </mxCell>
-                <mxCell id="assoc-admin-manage-resources" edge="1" parent="1" source="actor-admin" style="endArrow=none;startArrow=none;html=1;rounded=0;strokeColor=#000000;strokeWidth=1.25;" target="uc-manage-resources" value="">
-                    <mxGeometry relative="1" x="0.0075" as="geometry">
-                        <Array as="points">
-                            <mxPoint x="1870" y="380"/>
-                        </Array>
-                    </mxGeometry>
-                </mxCell>
-                <mxCell id="assoc-admin-manage-client-auth" edge="1" parent="1" source="actor-admin" style="endArrow=none;startArrow=none;html=1;rounded=0;strokeColor=#000000;strokeWidth=1.25;" target="uc-manage-client-auth" value="">
-                    <mxGeometry relative="1" as="geometry">
-                        <Array as="points"/>
-                    </mxGeometry>
-                </mxCell>
-                <mxCell id="assoc-admin-manage-workstations" edge="1" parent="1" source="actor-admin" style="endArrow=none;startArrow=none;html=1;rounded=0;strokeColor=#000000;strokeWidth=1.25;" target="uc-manage-workstations" value="">
-                    <mxGeometry relative="1" x="-0.2201" as="geometry">
-                        <Array as="points"/>
-                    </mxGeometry>
-                </mxCell>
-                <mxCell id="assoc-admin-manage-credentials" edge="1" parent="1" source="actor-admin" style="endArrow=none;startArrow=none;html=1;rounded=0;strokeColor=#000000;strokeWidth=1.25;" target="uc-manage-credentials" value="">
-                    <mxGeometry relative="1" as="geometry">
-                        <Array as="points">
-                            <mxPoint x="1860" y="620"/>
-                        </Array>
-                    </mxGeometry>
-                </mxCell>
-                <mxCell id="assoc-admin-request-policy" edge="1" parent="1" source="actor-admin" style="endArrow=none;startArrow=none;html=1;rounded=0;strokeColor=#000000;strokeWidth=1.25;" target="uc-request-policy-change" value="">
-                    <mxGeometry relative="1" as="geometry">
-                        <Array as="points">
-                            <mxPoint x="1720" y="700"/>
-                        </Array>
-                    </mxGeometry>
-                </mxCell>
-                <mxCell id="assoc-admin-view-requests" edge="1" parent="1" source="actor-admin" style="endArrow=none;startArrow=none;html=1;rounded=0;strokeColor=#000000;strokeWidth=1.25;" target="uc-view-access-requests" value="">
-                    <mxGeometry relative="1" x="0.3056" as="geometry">
-                        <Array as="points"/>
-                    </mxGeometry>
-                </mxCell>
-                <mxCell id="assoc-admin-review-audit" edge="1" parent="1" source="actor-admin" style="endArrow=none;startArrow=none;html=1;rounded=0;strokeColor=#000000;strokeWidth=1.25;" target="uc-review-audit" value="">
-                    <mxGeometry relative="1" x="0.0569" as="geometry">
-                        <Array as="points">
-                            <mxPoint x="1840" y="860"/>
-                        </Array>
-                    </mxGeometry>
-                </mxCell>
-                <mxCell id="assoc-admin-view-diagnostics" edge="1" parent="1" source="actor-admin" style="endArrow=none;startArrow=none;html=1;rounded=0;strokeColor=#000000;strokeWidth=1.25;" target="uc-view-diagnostics" value="">
-                    <mxGeometry relative="1" as="geometry">
-                        <Array as="points">
-                            <mxPoint x="1920" y="890"/>
-                        </Array>
-                    </mxGeometry>
-                </mxCell>
-                <mxCell id="actor-certificate-holder" parent="1" style="shape=umlActor;verticalLabelPosition=bottom;verticalAlign=top;html=1;outlineConnect=0;fontFamily=Arial;fontSize=12;fontColor=#000000;strokeColor=#000000;fillColor=#FFFFFF;" value="Участник с клиентским сертификатом" vertex="1">
-                    <mxGeometry height="80" width="65" x="520" y="700" as="geometry"/>
-                </mxCell>
-                <mxCell id="assoc-certificate-auth" edge="1" parent="1" source="actor-certificate-holder" style="endArrow=none;startArrow=none;html=1;rounded=0;strokeColor=#000000;strokeWidth=1.25;" target="uc-authenticate" value="">
+                <mxCell id="e1" edge="1" parent="1" source="user" style="endArrow=none;startArrow=none;html=1;rounded=0;strokeColor=#000000;" target="access" value="">
                     <mxGeometry relative="1" as="geometry"/>
                 </mxCell>
-                <mxCell id="generalization-user" edge="1" parent="1" source="actor-user" style="endArrow=block;endFill=0;endSize=14;startArrow=none;html=1;rounded=0;strokeColor=#000000;strokeWidth=1.25;" target="actor-certificate-holder" value="">
-                    <mxGeometry relative="1" x="0.0111" as="geometry">
-                        <Array as="points">
-                            <mxPoint x="527.5" y="680"/>
-                        </Array>
-                    </mxGeometry>
-                </mxCell>
-                <mxCell id="actor-approver" parent="1" style="shape=umlActor;verticalLabelPosition=bottom;verticalAlign=top;html=1;outlineConnect=0;fontFamily=Arial;fontSize=12;fontColor=#000000;strokeColor=#000000;fillColor=#FFFFFF;" value="Согласующий доступа" vertex="1">
-                    <mxGeometry height="90" width="65" x="1010" y="1050" as="geometry"/>
-                </mxCell>
-                <mxCell id="assoc-approver-decide-access" edge="1" parent="1" source="actor-approver" style="endArrow=none;startArrow=none;html=1;rounded=0;strokeColor=#000000;strokeWidth=1.25;" target="uc-decide-access" value="">
+                <mxCell id="e2" edge="1" parent="1" source="user" style="endArrow=none;startArrow=none;html=1;rounded=0;strokeColor=#000000;" target="session" value="">
                     <mxGeometry relative="1" as="geometry"/>
                 </mxCell>
-                <mxCell id="assoc-approver-decide-policy" edge="1" parent="1" source="actor-approver" style="endArrow=none;startArrow=none;html=1;rounded=0;strokeColor=#000000;strokeWidth=1.25;" target="uc-decide-policy" value="">
+                <mxCell id="e3" edge="1" parent="1" source="approver" style="endArrow=none;startArrow=none;html=1;rounded=0;strokeColor=#000000;" target="approve" value="">
                     <mxGeometry relative="1" as="geometry"/>
                 </mxCell>
-                <mxCell id="assoc-approver-decide-token" edge="1" parent="1" source="actor-approver" style="endArrow=none;startArrow=none;html=1;rounded=0;strokeColor=#000000;strokeWidth=1.25;" target="uc-decide-token" value="">
+                <mxCell id="e4" edge="1" parent="1" source="approver" style="endArrow=none;startArrow=none;html=1;rounded=0;strokeColor=#000000;" target="audit" value="">
                     <mxGeometry relative="1" as="geometry"/>
                 </mxCell>
-                <mxCell id="assoc-approver-decide-workstation" edge="1" parent="1" source="actor-approver" style="endArrow=none;startArrow=none;html=1;rounded=0;strokeColor=#000000;strokeWidth=1.25;" target="uc-decide-workstation" value="">
+                <mxCell id="e5" edge="1" parent="1" source="admin" style="endArrow=none;startArrow=none;html=1;rounded=0;strokeColor=#000000;" target="administer" value="">
                     <mxGeometry relative="1" as="geometry"/>
                 </mxCell>
-                <mxCell id="assoc-approver-view-diagnostics" edge="1" parent="1" source="actor-approver" style="endArrow=none;startArrow=none;html=1;rounded=0;strokeColor=#000000;strokeWidth=1.25;" target="uc-view-diagnostics" value="">
+                <mxCell id="e6" edge="1" parent="1" source="admin" style="endArrow=none;startArrow=none;html=1;rounded=0;strokeColor=#000000;" target="audit" value="">
                     <mxGeometry relative="1" as="geometry"/>
                 </mxCell>
             </root>

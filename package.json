@@ -9,6 +9,7 @@
   },
   "scripts": {
     "test:audit-receiver": "node --test operations/audit-receiver/checkpoint-receiver.test.mjs",
+    "test:local-agent-security": "node --test operations/trusted-workstation-agent.test.mjs",
     "test:zap-sanitizer": "node --test operations/sanitize-zap-report.test.mjs",
     "sanitize:zap": "node operations/sanitize-zap-report.mjs"
   },

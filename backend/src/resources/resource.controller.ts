@@ -15,6 +15,21 @@ import {
   ResourceSummary,
 } from './resource.service';
 
+export interface PublicResourceSummary {
+  code: string;
+  name: string;
+  description: string | null;
+  allowedAction: string;
+  connectorType: string;
+  sessionTtlSeconds: number;
+  approvalRequired: boolean;
+  approvalTtlSeconds: number;
+  availableNow: boolean;
+  operationalStatus?: ResourceSummary['operationalStatus'];
+  operationalMessage?: string | null;
+  operationalCheckedAt?: string | null;
+}
+
 @Controller('resources')
 @UseGuards(ClientCertificateGuard)
 export class ResourceController {
@@ -27,7 +42,7 @@ export class ResourceController {
   @Get()
   async list(
     @ClientIdentity() clientIdentity: string,
-  ): Promise<ResourceSummary[]> {
+  ): Promise<PublicResourceSummary[]> {
     const identity = await this.ldapService.findIdentity(clientIdentity);
 
     if (identity.canManageSystem) {
@@ -78,7 +93,15 @@ export class ResourceController {
     return availableResources.map((resource) => {
       const health = operationalHealth.get(resource.code);
       return {
-        ...resource,
+        code: resource.code,
+        name: resource.name,
+        description: resource.description,
+        allowedAction: resource.allowedAction,
+        connectorType: resource.connectorType,
+        sessionTtlSeconds: resource.sessionTtlSeconds,
+        approvalRequired: resource.approvalRequired,
+        approvalTtlSeconds: resource.approvalTtlSeconds,
+        availableNow: resource.availableNow,
         operationalStatus: health?.status ?? 'UNKNOWN',
         operationalMessage:
           health?.message ?? 'Техническая проверка ещё не выполнялась',

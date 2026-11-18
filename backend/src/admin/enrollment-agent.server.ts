@@ -102,6 +102,7 @@ async function handleRequest(
             requestId,
             secret,
             stringField(body, 'csrPem', 200, 16_384),
+            stringField(body, 'localAgentCsrPem', 200, 16_384),
             request.socket.remoteAddress,
           ),
         );

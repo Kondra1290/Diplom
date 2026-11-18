@@ -20,6 +20,7 @@ import { LdapService, LdapUserIdentity } from '../ldap/ldap.service';
 import {
   ActivateTrustedDeviceDto,
   IssueTrustedDeviceCertificateDto,
+  IssueLocalAgentServerCertificateDto,
   CreateTrustedDeviceEnrollmentRequestDto,
   TrustedDeviceDeletionDecisionDto,
   TrustedDeviceEnrollmentDecisionDto,
@@ -146,6 +147,22 @@ export class TrustedDeviceController {
     const actor = await this.requireAdministrator(clientIdentity);
     await this.service.assertInitialBootstrapActivationAllowed(id);
     return this.service.activate(id, input, { actor, ipAddress });
+  }
+
+  @Post(':id/local-agent-certificate')
+  async issueLocalAgentCertificate(
+    @ClientIdentity() clientIdentity: string,
+    @Ip() ipAddress: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() input: IssueLocalAgentServerCertificateDto,
+  ) {
+    const actor = await this.requireAdministrator(clientIdentity);
+    return this.service.issueLocalAgentCertificateForDevice(
+      id,
+      input.csrPem,
+      input.validityDays,
+      { actor, ipAddress },
+    );
   }
 
   @Post(':id/proof-challenge')

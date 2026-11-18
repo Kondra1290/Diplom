@@ -1,4 +1,8 @@
-import { ConflictException, ForbiddenException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+} from '@nestjs/common';
 
 import { AccessApprovalApproverController } from './access-approval-approver.controller';
 import { AccessApprovalService } from './access-approval.service';
@@ -11,6 +15,32 @@ describe('access approval separation of duties', () => {
     status: 'PENDING',
     expiresAt: new Date(Date.now() + 60_000),
   };
+
+  it('rejects HTML-like justification before it is persisted', async () => {
+    const repository = { save: jest.fn() };
+    const service = new AccessApprovalService(
+      repository as never,
+      {} as never,
+      {} as never,
+    );
+
+    await expect(
+      service.create(
+        '00000000-0000-4000-8000-000000000002',
+        {
+          username: 'petrov',
+          displayName: 'Petr Petrov',
+          groups: ['employees'],
+          role: 'user',
+          canManageSystem: false,
+          canApproveAccess: false,
+        },
+        { code: 'grafana' } as never,
+        '<scrIpt>alert(1);</scRipt>',
+      ),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(repository.save).not.toHaveBeenCalled();
+  });
 
   it('rejects a system administrator at the approver decision endpoint', async () => {
     const approvals = { decide: jest.fn(), listForAdministrator: jest.fn() };
