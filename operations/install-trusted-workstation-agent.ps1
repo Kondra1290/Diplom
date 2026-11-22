@@ -10,16 +10,21 @@ Set-StrictMode -Version Latest
 
 $sourceScript = Join-Path $PSScriptRoot 'trusted-workstation-agent.ps1'
 $sourceTokenHelper = Join-Path $PSScriptRoot 'trusted-workstation-token-auth.ps1'
+$sourceTokenSetupHelper = Join-Path $PSScriptRoot 'token-setup-helper.ps1'
 if (-not (Test-Path -LiteralPath $sourceScript -PathType Leaf)) {
   throw "Trusted-workstation agent source was not found: $sourceScript"
 }
 if (-not (Test-Path -LiteralPath $sourceTokenHelper -PathType Leaf)) {
   throw "Trusted-workstation token helper was not found: $sourceTokenHelper"
 }
+if (-not (Test-Path -LiteralPath $sourceTokenSetupHelper -PathType Leaf)) {
+  throw "Hardware-token setup helper was not found: $sourceTokenSetupHelper"
+}
 
 $targetDirectory = Join-Path $env:LOCALAPPDATA 'PasswordManager'
 $targetScript = Join-Path $targetDirectory 'trusted-workstation-agent.ps1'
 $targetTokenHelper = Join-Path $targetDirectory 'trusted-workstation-token-auth.ps1'
+$targetTokenSetupHelper = Join-Path $targetDirectory 'token-setup-helper.ps1'
 $configPath = Join-Path $targetDirectory 'trusted-workstation-agent.json'
 $stdoutLogPath = Join-Path $targetDirectory 'trusted-workstation-agent.stdout.log'
 $stderrLogPath = Join-Path $targetDirectory 'trusted-workstation-agent.stderr.log'
@@ -86,6 +91,7 @@ try {
 
 Copy-Item -LiteralPath $sourceScript -Destination $targetScript -Force
 Copy-Item -LiteralPath $sourceTokenHelper -Destination $targetTokenHelper -Force
+Copy-Item -LiteralPath $sourceTokenSetupHelper -Destination $targetTokenSetupHelper -Force
 [IO.File]::WriteAllText(
   $configPath,
   (@{

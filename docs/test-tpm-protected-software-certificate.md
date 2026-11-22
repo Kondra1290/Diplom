@@ -194,19 +194,20 @@ $certificate=Get-ChildItem Cert:\CurrentUser\My | Where-Object { $_.HasPrivateKe
 5. В отдельной сессии войти под согласующим и нажать «Согласовать». Автор заявки
    не может согласовать её самостоятельно.
 6. Снова войти как `admin1` и нажать «Скачать пакет регистрации».
-7. Записать SHA-256, показанный интерфейсом, и передать ZIP на целевую машину по
+7. Записать SHA-256, показанный интерфейсом, и передать `.cmd` на целевую машину по
    доверенному каналу.
 
-На целевой машине найти последний ZIP и вычислить его SHA-256:
+На целевой машине найти последний установочный файл и вычислить его SHA-256:
 
 ```powershell
-$zip=Get-ChildItem "$env:USERPROFILE\Downloads" -Filter 'trusted-workstation-*.zip' | Sort-Object LastWriteTime -Descending | Select-Object -First 1; if (-not $zip) { throw 'Пакет регистрации не найден' }; Get-FileHash -LiteralPath $zip.FullName -Algorithm SHA256
+$installer=Get-ChildItem "$env:USERPROFILE\Downloads" -Filter 'trusted-workstation-*.cmd' | Sort-Object LastWriteTime -Descending | Select-Object -First 1; if (-not $installer) { throw 'Установочный файл не найден' }; Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256
 ```
 
-Хеш должен совпасть со значением в интерфейсе. Распаковать и запустить пакет:
+Хеш должен совпасть со значением в интерфейсе. Запустить файл без распаковки и
+параметров командной строки:
 
 ```powershell
-$zip=Get-ChildItem "$env:USERPROFILE\Downloads" -Filter 'trusted-workstation-*.zip' | Sort-Object LastWriteTime -Descending | Select-Object -First 1; if (-not $zip) { throw 'Пакет регистрации не найден' }; $target=Join-Path $env:TEMP ("pam-workstation-"+[Guid]::NewGuid().ToString('N')); Expand-Archive -LiteralPath $zip.FullName -DestinationPath $target; powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $target 'Enroll-TrustedWorkstation.ps1')
+$installer=Get-ChildItem "$env:USERPROFILE\Downloads" -Filter 'trusted-workstation-*.cmd' | Sort-Object LastWriteTime -Descending | Select-Object -First 1; if (-not $installer) { throw 'Установочный файл не найден' }; & $installer.FullName
 ```
 
 После выполнения повторить проверки из раздела 6.1. Заявка регистрации должна

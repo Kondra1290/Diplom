@@ -56,6 +56,9 @@ const SUPPORTED_TOKEN_ADAPTERS = new Map([
   ],
 ]);
 
+const ENROLLMENT_COMPLETION_WINDOW_MS = 15 * 60 * 1000;
+const FIRST_USE_ACTIVATION_WINDOW_MS = 10 * 60 * 1000;
+
 export interface TokenEnrollmentSummary {
   id: string;
   username: string;
@@ -253,7 +256,7 @@ export class TokenEnrollmentService implements OnModuleInit, OnModuleDestroy {
     row.decidedAt = new Date();
     row.activationExpiresAt =
       decision === 'APPROVED'
-        ? new Date(row.decidedAt.getTime() + 3 * 60 * 1000)
+        ? new Date(row.decidedAt.getTime() + ENROLLMENT_COMPLETION_WINDOW_MS)
         : null;
     row.decisionComment = comment?.trim() || null;
     const saved = await this.requests.save(row);
@@ -279,6 +282,7 @@ export class TokenEnrollmentService implements OnModuleInit, OnModuleDestroy {
   async issueEnrollmentTicket(
     id: string,
     context: AdministrationContext,
+    deviceSerial?: string,
   ): Promise<EnrollmentTicketResult> {
     await this.expireRequests();
     return this.dataSource.transaction(async (manager) => {
@@ -304,6 +308,26 @@ export class TokenEnrollmentService implements OnModuleInit, OnModuleDestroy {
         throw new ForbiddenException(
           'Скачать скрипт может только создавший заявку администратор',
         );
+      }
+      if (row.operation === 'NEW' && deviceSerial?.trim()) {
+        const occupied = await manager
+          .getRepository(HardwareToken)
+          .createQueryBuilder('token')
+          .where('lower(token.manufacturer) = :manufacturer', {
+            manufacturer: 'aktiv',
+          })
+          .andWhere('token.device_serial = :deviceSerial', {
+            deviceSerial: deviceSerial.trim(),
+          })
+          .andWhere('token.status IN (:...statuses)', {
+            statuses: ['FIRST_USE_PENDING', 'ACTIVE', 'SUSPENDED'],
+          })
+          .getOne();
+        if (occupied) {
+          throw new ConflictException(
+            'Этот физический токен уже зарегистрирован. Для того же носителя выберите «Перевыпуск», для другого носителя пользователя — «Замена».',
+          );
+        }
       }
       return this.activateEnrollmentTicket(row, context, manager);
     });
@@ -877,6 +901,9 @@ export class TokenEnrollmentService implements OnModuleInit, OnModuleDestroy {
         lockedRow.token = token;
         lockedRow.status = 'FIRST_USE_PENDING';
         lockedRow.completedAt = new Date();
+        lockedRow.activationExpiresAt = new Date(
+          lockedRow.completedAt.getTime() + FIRST_USE_ACTIVATION_WINDOW_MS,
+        );
         lockedRow.proofChallengeHash = null;
         lockedRow.proofExpiresAt = null;
         lockedRow.enrollmentSecretHash = null;
@@ -1186,7 +1213,7 @@ export class TokenEnrollmentService implements OnModuleInit, OnModuleDestroy {
         row.completedAt = now;
         row.failureCode = 'FIRST_USE_TIMEOUT';
         row.failureMessage =
-          'Токен не был активирован первым входом в течение трёх минут после согласования';
+          'Токен не был активирован первым входом в течение десяти минут после подтверждения владения ключом';
         row.enrollmentSecretHash = null;
         row.enrollmentSecretExpiresAt = null;
         row.enrollmentSecretConsumedAt = now;

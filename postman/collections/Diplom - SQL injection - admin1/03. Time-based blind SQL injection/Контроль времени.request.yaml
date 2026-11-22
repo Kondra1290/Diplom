@@ -1,0 +1,15 @@
+$kind: http-request
+url: "{{baseUrl}}/audit?actorUsername=time-control-user&limit=20"
+method: GET
+headers:
+  Accept: application/json
+queryParams:
+  actorUsername: time-control-user
+  limit: "20"
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Контрольный запрос выполнен', () => { pm.response.to.have.status(200); pm.expect(pm.response.json()).to.be.an('array'); });
+      pm.environment.set('controlResponseTimeMs', String(pm.response.responseTime));
+    language: text/javascript
+order: 1000

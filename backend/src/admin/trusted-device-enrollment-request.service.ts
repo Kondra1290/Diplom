@@ -2,7 +2,10 @@ import {
   BadRequestException,
   ConflictException,
   Injectable,
+  Logger,
   NotFoundException,
+  OnModuleDestroy,
+  OnModuleInit,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
@@ -10,6 +13,7 @@ import { DataSource, Repository } from 'typeorm';
 import { AuditService } from '../audit/audit.service';
 import type { LdapUserIdentity } from '../ldap/ldap.service';
 import type { CreateTrustedDeviceEnrollmentRequestDto } from './dto/trusted-device.dto';
+import { TrustedDeviceEnrollment } from './trusted-device-enrollment.entity';
 import { TrustedDeviceEnrollmentPackageService } from './trusted-device-enrollment-package.service';
 import {
   TrustedDeviceEnrollmentRequest,
@@ -28,8 +32,17 @@ export interface TrustedDevicePackageDownload {
   filename: string;
 }
 
+const ENROLLMENT_APPROVAL_TTL_MS = 5 * 60 * 1000;
+
 @Injectable()
-export class TrustedDeviceEnrollmentRequestService {
+export class TrustedDeviceEnrollmentRequestService
+  implements OnModuleInit, OnModuleDestroy
+{
+  private readonly logger = new Logger(
+    TrustedDeviceEnrollmentRequestService.name,
+  );
+  private expirationTimer?: NodeJS.Timeout;
+
   constructor(
     @InjectRepository(TrustedDeviceEnrollmentRequest)
     private readonly requests: Repository<TrustedDeviceEnrollmentRequest>,
@@ -39,10 +52,29 @@ export class TrustedDeviceEnrollmentRequestService {
     private readonly audit: AuditService,
   ) {}
 
+  onModuleInit(): void {
+    const expire = () => {
+      void this.expireApprovedRequests().catch((error: unknown) => {
+        this.logger.error(
+          `Не удалось завершить просроченные регистрации доверенных рабочих мест: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+      });
+    };
+    expire();
+    this.expirationTimer = setInterval(expire, 1_000);
+    this.expirationTimer.unref();
+  }
+
+  onModuleDestroy(): void {
+    if (this.expirationTimer) clearInterval(this.expirationTimer);
+  }
+
   async list(
     status?: TrustedDeviceEnrollmentRequestStatus,
   ): Promise<TrustedDeviceEnrollmentRequest[]> {
-    await this.expireIssuedPackages();
+    await this.expireApprovedRequests();
     return this.requests.find({
       where: status ? { status } : {},
       order: { requestedAt: 'DESC' },
@@ -207,6 +239,7 @@ export class TrustedDeviceEnrollmentRequestService {
     id: string,
     context: ActionContext,
   ): Promise<TrustedDevicePackageDownload> {
+    await this.expireApprovedRequests();
     return this.dataSource.transaction(async (manager) => {
       const repository = manager.getRepository(TrustedDeviceEnrollmentRequest);
       const request = await repository
@@ -218,9 +251,9 @@ export class TrustedDeviceEnrollmentRequestService {
         throw new NotFoundException(
           'Заявка добавления рабочего места не найдена',
         );
-      if (!['APPROVED', 'FAILED', 'EXPIRED'].includes(request.status)) {
+      if (!['APPROVED', 'PACKAGE_ISSUED', 'FAILED'].includes(request.status)) {
         throw new ConflictException(
-          'Пакет можно получить только по согласованной заявке или повторно после неудачной либо истёкшей регистрации',
+          'Пакет можно получить только по действующей согласованной заявке',
         );
       }
       if (
@@ -237,15 +270,60 @@ export class TrustedDeviceEnrollmentRequestService {
         );
       }
       const reissued = request.status !== 'APPROVED';
+      const firstPackageIssuedAt = request.packageIssuedAt;
+      if (!request.decidedAt) {
+        throw new ConflictException(
+          'Для заявки отсутствует время согласования',
+        );
+      }
+      const approvalExpiresAt = new Date(
+        request.decidedAt.getTime() + ENROLLMENT_APPROVAL_TTL_MS,
+      );
+      if (approvalExpiresAt.getTime() <= Date.now()) {
+        throw new ConflictException(
+          'Пятиминутный срок регистрации после согласования истёк. Создайте и согласуйте новую заявку.',
+        );
+      }
+      if (request.status === 'PACKAGE_ISSUED') {
+        if (!request.enrollmentId) {
+          throw new ConflictException(
+            'Для ранее выданного пакета отсутствует технический билет',
+          );
+        }
+        const enrollmentRepository = manager.getRepository(
+          TrustedDeviceEnrollment,
+        );
+        const previousEnrollment = await enrollmentRepository
+          .createQueryBuilder('enrollment')
+          .where('enrollment.id = :id', { id: request.enrollmentId })
+          .setLock('pessimistic_write')
+          .getOne();
+        if (!previousEnrollment || previousEnrollment.status !== 'READY') {
+          throw new ConflictException(
+            'Регистрация по ранее выданному пакету уже началась; повторное скачивание запрещено',
+          );
+        }
+        previousEnrollment.status = 'EXPIRED';
+        previousEnrollment.completedAt = new Date();
+        previousEnrollment.runSecretHash = null;
+        previousEnrollment.reportSecretHash = null;
+        previousEnrollment.failureMessage =
+          'Одноразовый пакет заменён повторно скачанным пакетом';
+        await enrollmentRepository.save(previousEnrollment);
+      }
       const ticket = await this.enrollments.create(
-        { name: request.deviceName, validityDays: request.validityDays },
+        {
+          name: request.deviceName,
+          validityDays: request.validityDays,
+          expiresAt: approvalExpiresAt,
+        },
         context,
         manager,
       );
       const bundle = this.packages.create(request, ticket);
       request.status = 'PACKAGE_ISSUED';
       request.enrollmentId = ticket.enrollmentId;
-      request.packageIssuedAt = new Date();
+      request.packageIssuedAt = firstPackageIssuedAt ?? new Date();
       request.packageSha256 = bundle.sha256;
       request.completedAt = null;
       request.failureMessage = null;
@@ -271,7 +349,7 @@ export class TrustedDeviceEnrollmentRequestService {
     });
   }
 
-  private async expireIssuedPackages(): Promise<void> {
+  private async expireApprovedRequests(): Promise<void> {
     await this.dataSource.transaction(async (manager) => {
       await manager.query(
         `UPDATE trusted_devices
@@ -280,35 +358,39 @@ export class TrustedDeviceEnrollmentRequestService {
                 deleted_at = COALESCE(deleted_at, now()),
                 proof_challenge_hash = NULL,
                 proof_expires_at = NULL
-          WHERE status = 'PENDING_PROOF'
+          WHERE status IN ('PENDING_PROOF', 'ACTIVE')
             AND id IN (
               SELECT enrollment.device_id
                 FROM trusted_device_enrollments enrollment
                 JOIN trusted_device_enrollment_requests request
                   ON request.enrollment_id = enrollment.id
-               WHERE request.status = 'PACKAGE_ISSUED'
-                 AND enrollment.expires_at <= now()
+               WHERE request.status IN ('APPROVED', 'PACKAGE_ISSUED', 'FAILED')
+                 AND request.decided_at + interval '5 minutes' <= now()
             )`,
       );
       await manager.query(
         `UPDATE trusted_device_enrollment_requests request
             SET status = 'EXPIRED',
                 completed_at = now(),
-                failure_message = 'Одноразовый пакет регистрации истёк'
-           FROM trusted_device_enrollments enrollment
-          WHERE request.enrollment_id = enrollment.id
-            AND request.status = 'PACKAGE_ISSUED'
-            AND enrollment.expires_at <= now()`,
+                failure_message = 'Пятиминутный срок регистрации после согласования истёк'
+          WHERE request.status IN ('APPROVED', 'PACKAGE_ISSUED', 'FAILED')
+            AND request.decided_at + interval '5 minutes' <= now()`,
       );
       await manager.query(
-        `UPDATE trusted_device_enrollments
+        `UPDATE trusted_device_enrollments enrollment
             SET status = 'EXPIRED',
                 completed_at = now(),
-                failure_message = 'Одноразовый пакет регистрации истёк',
+                failure_message = 'Пятиминутный срок регистрации после согласования истёк',
                 run_secret_hash = NULL,
                 report_secret_hash = NULL
-          WHERE status IN ('READY', 'CERTIFICATE_ISSUED')
-            AND expires_at <= now()`,
+           FROM trusted_device_enrollment_requests request
+          WHERE request.enrollment_id = enrollment.id
+            AND request.status = 'EXPIRED'
+            AND request.decided_at + interval '5 minutes' <= now()
+            AND enrollment.status IN (
+              'READY', 'CERTIFICATE_ISSUED', 'INSTALLATION_PENDING',
+              'COMPLETED', 'FAILED'
+            )`,
       );
     });
   }

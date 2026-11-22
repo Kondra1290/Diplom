@@ -6,7 +6,12 @@ import {
 } from 'typeorm';
 
 export type TrustedDeviceEnrollmentStatus =
-  'READY' | 'CERTIFICATE_ISSUED' | 'COMPLETED' | 'FAILED' | 'EXPIRED';
+  | 'READY'
+  | 'CERTIFICATE_ISSUED'
+  | 'INSTALLATION_PENDING'
+  | 'COMPLETED'
+  | 'FAILED'
+  | 'EXPIRED';
 
 @Entity({ name: 'trusted_device_enrollments' })
 export class TrustedDeviceEnrollment {

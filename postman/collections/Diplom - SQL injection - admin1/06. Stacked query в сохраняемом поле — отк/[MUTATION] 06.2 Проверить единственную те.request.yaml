@@ -1,0 +1,14 @@
+$kind: http-request
+name: "[MUTATION] 06.2 Проверить единственную тестовую заявку"
+url: "{{baseUrl}}/admin/trusted-devices/enrollment-requests"
+method: GET
+headers:
+  Accept: application/json
+scripts:
+  - type: beforeRequest
+    code: if (!pm.environment.get('sqlInjectionEnrollmentId')) { pm.execution.skipRequest(); }
+    language: text/javascript
+  - type: afterResponse
+    code: "pm.test('Ровно одна SQLi-тестовая заявка и payload сохранён буквально', () => { pm.response.to.have.status(200); const body = pm.response.json(); pm.expect(body).to.be.an('array'); const id = pm.environment.get('sqlInjectionEnrollmentId'); const matches = body.filter(row => row.id === id); pm.expect(matches.length).to.eql(1); pm.expect(matches[0].justification).to.eql(\"SQLI test: test'; SELECT pg_sleep(3)--\"); pm.expect(matches[0].inventoryNumber).to.eql(\"SQLI-' OR '1'='1'--\"); });"
+    language: text/javascript
+order: 2000

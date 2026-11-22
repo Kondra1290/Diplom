@@ -22,6 +22,7 @@ describe('TokenEnrollmentScriptService', () => {
     );
 
     expect(script).toContain('@echo off');
+    expect(script).toContain('chcp 65001 >nul');
     expect(script).toContain('powershell.exe -NoLogo -NoProfile');
     expect(script).toContain('# __PAM_POWERSHELL_PAYLOAD__');
     expect(script).toContain(
@@ -30,6 +31,8 @@ describe('TokenEnrollmentScriptService', () => {
     expect(script).toContain(`$EnrollmentSecret = '${'A'.repeat(43)}'`);
     expect(script).toContain("$DeviceSerial = '985947052'");
     expect(script).toContain('$DownloadedEnrollmentScript = $true');
+    expect(script).toContain('PAM-token-enrollment-last.log');
+    expect(script).toContain('Нажмите Enter для закрытия');
     expect(script).toContain('/claim');
     expect(script).toContain(
       'Remove-Variable -Name EnrollmentSecret -Scope Script -Force',
@@ -43,7 +46,10 @@ describe('TokenEnrollmentScriptService', () => {
     expect(script).toContain(
       'До первого успешного входа он не считается активной привязкой',
     );
+    expect(script).toContain('$completed.activationExpiresAt');
+    expect(script).toContain("ToString('yyyy-MM-dd HH:mm:ss zzz')");
     expect(script).not.toContain('$EnrollmentSecret = $null');
+    expect(script).not.toContain('$script:runtimeEnrollmentSecret = $null');
     expect(script).not.toContain('\uFEFF');
     expect(script).not.toContain('# __PAM_DOWNLOADED_CONFIGURATION__');
   });

@@ -33,6 +33,8 @@ interface ZipEntry {
   data: Buffer;
 }
 
+const EMBEDDED_ZIP_MARKER = '# __PAM_TRUSTED_WORKSTATION_ZIP__';
+
 @Injectable()
 export class TrustedDeviceEnrollmentPackageService {
   create(
@@ -61,6 +63,12 @@ export class TrustedDeviceEnrollmentPackageService {
         name: 'trusted-workstation-token-auth.ps1',
         data: this.readRequired(
           resolve(operationsRoot, 'trusted-workstation-token-auth.ps1'),
+        ),
+      },
+      {
+        name: 'token-setup-helper.ps1',
+        data: this.readRequired(
+          resolve(operationsRoot, 'token-setup-helper.ps1'),
         ),
       },
       {
@@ -129,11 +137,33 @@ export class TrustedDeviceEnrollmentPackageService {
         data: Buffer.from(`${signature.toString('base64')}\n`, 'ascii'),
       },
     ]);
+    const installer = this.wrapInCommandLauncher(zip);
     return {
-      buffer: zip,
-      sha256: this.sha256(zip),
-      filename: `trusted-workstation-${this.safeFilename(request.deviceName)}-${request.id.slice(0, 8)}-${ticket.enrollmentId.slice(0, 8)}.zip`,
+      buffer: installer,
+      sha256: this.sha256(installer),
+      filename: `trusted-workstation-${this.safeFilename(request.deviceName)}-${request.id.slice(0, 8)}-${ticket.enrollmentId.slice(0, 8)}.cmd`,
     };
+  }
+
+  private wrapInCommandLauncher(zip: Buffer): Buffer {
+    const launcher = [
+      '@echo off',
+      'setlocal EnableExtensions',
+      'chcp 65001 >nul',
+      'set "PSModulePath=%SystemRoot%\\system32\\WindowsPowerShell\\v1.0\\Modules;%ProgramFiles%\\WindowsPowerShell\\Modules;%PSModulePath%"',
+      'set "PAM_WORKSTATION_INSTALLER=%~f0"',
+      "powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -Command \"$ErrorActionPreference='Stop'; $source=$env:PAM_WORKSTATION_INSTALLER; $parent=Split-Path -Parent $source; $log=Join-Path $parent 'PAM-trusted-workstation-enrollment-last.log'; $temporary=Join-Path $env:TEMP ('pam-trusted-workstation-'+[guid]::NewGuid().ToString('N')); $archive=Join-Path $temporary 'package.zip'; $content=Join-Path $temporary 'package'; $code=1; Remove-Item -LiteralPath $log -Force -ErrorAction SilentlyContinue; try { [void](New-Item -ItemType Directory -Path $temporary -Force); [void](New-Item -ItemType Directory -Path $content -Force); $marker='# __PAM_TRUSTED_WORKSTATION_ZIP__'; $raw=[IO.File]::ReadAllText($source,[Text.Encoding]::UTF8); $markerIndex=$raw.LastIndexOf($marker,[StringComparison]::Ordinal); if($markerIndex -lt 0){throw 'Файл установки доверенного рабочего места повреждён: полезная нагрузка не найдена'}; $encoded=$raw.Substring($markerIndex+$marker.Length) -replace '\\s',''; [IO.File]::WriteAllBytes($archive,[Convert]::FromBase64String($encoded)); Add-Type -AssemblyName System.IO.Compression.FileSystem; [IO.Compression.ZipFile]::ExtractToDirectory($archive,$content); $enrollArguments=@('-NoLogo','-NoProfile','-ExecutionPolicy','Bypass','-File',(Join-Path $content 'Enroll-TrustedWorkstation.ps1')); if($env:PAM_WORKSTATION_VERIFY_ONLY -eq '1'){$enrollArguments += '-VerifyOnly'}; & powershell.exe @enrollArguments 2>&1 | Tee-Object -FilePath $log; $code=$LASTEXITCODE } catch { ($_ | Out-String) | Tee-Object -FilePath $log -Append | Write-Host; $code=1 } finally { Remove-Item -LiteralPath $temporary -Recurse -Force -ErrorAction SilentlyContinue }; if($code -eq 0){Remove-Item -LiteralPath $log -Force -ErrorAction SilentlyContinue; Write-Host 'Доверенное рабочее место успешно установлено.' -ForegroundColor Green}else{Write-Host ('Ошибка сохранена: '+$log) -ForegroundColor Yellow; Read-Host 'Нажмите Enter для закрытия' | Out-Null}; exit $code\"",
+      'set "PAM_EXIT_CODE=%ERRORLEVEL%"',
+      'if "%PAM_EXIT_CODE%"=="0" start "" /b powershell.exe -NoLogo -NoProfile -WindowStyle Hidden -Command "Start-Sleep -Seconds 1; Remove-Item -LiteralPath $env:PAM_WORKSTATION_INSTALLER -Force -ErrorAction SilentlyContinue" >nul 2>nul',
+      'exit /b %PAM_EXIT_CODE%',
+      EMBEDDED_ZIP_MARKER,
+    ].join('\r\n');
+    const encodedZip =
+      zip
+        .toString('base64')
+        .match(/.{1,76}/g)
+        ?.join('\r\n') ?? '';
+    return Buffer.from(`${launcher}\r\n${encodedZip}\r\n`, 'utf8');
   }
 
   private readRequired(path: string): Buffer {

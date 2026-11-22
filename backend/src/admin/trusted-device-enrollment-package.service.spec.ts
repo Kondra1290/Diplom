@@ -14,7 +14,7 @@ jest.mock('node:crypto', () => {
 });
 
 describe('TrustedDeviceEnrollmentPackageService', () => {
-  it('packages safe existing-key directives and a unique enrollment filename', () => {
+  it('renders one self-extracting installer with safe enrollment payload', () => {
     const service = new TrustedDeviceEnrollmentPackageService();
     jest
       .spyOn(service as unknown as { signingKey(): object }, 'signingKey')
@@ -39,7 +39,14 @@ describe('TrustedDeviceEnrollmentPackageService', () => {
         ).toString('base64'),
       },
     );
-    const archive = bundle.buffer.toString('utf8');
+    const installer = bundle.buffer.toString('utf8');
+    const payloadMarker = '# __PAM_TRUSTED_WORKSTATION_ZIP__';
+    const markerIndex = installer.lastIndexOf(payloadMarker);
+    expect(markerIndex).toBeGreaterThan(0);
+    const archive = Buffer.from(
+      installer.slice(markerIndex + payloadMarker.length).replace(/\s/g, ''),
+      'base64',
+    ).toString('utf8');
     const deviceReuseBranch = archive.match(
       /\$deviceKeyDirectives = if \(\$reuseExistingKey\) \{([\s\S]*?)\} else \{/,
     )?.[1];
@@ -55,14 +62,22 @@ describe('TrustedDeviceEnrollmentPackageService', () => {
     expect(localAgentReuseBranch).not.toContain('Exportable');
     expect(archive).toContain('foreach ($ownerPid in $listenerProcessIds)');
     expect(archive).toContain("'.enrollment-package-consumed.json'");
+    expect(archive).toContain('token-setup-helper.ps1');
+    expect(archive).toContain('PamSilentCspEnumerator');
     expect(archive).toContain(
       'This one-time enrollment package has already been used.',
     );
     expect(archive).toMatch(
       /Remove-OneTimeTicket\r?\n\s{2}Write-ConsumedMarker/,
     );
+    expect(installer).toMatch(/^@echo off\r\n/);
+    expect(installer).toContain('PAM_WORKSTATION_INSTALLER');
+    expect(installer).toContain('System.IO.Compression.FileSystem');
+    expect(installer).toContain('[IO.Compression.ZipFile]::ExtractToDirectory');
+    expect(installer).toContain('Enroll-TrustedWorkstation.ps1');
+    expect(installer).toContain('PAM-trusted-workstation-enrollment-last.log');
     expect(bundle.filename).toBe(
-      'trusted-workstation-WIN-VM-17654a86-a4971b7f.zip',
+      'trusted-workstation-WIN-VM-17654a86-a4971b7f.cmd',
     );
   });
 });

@@ -1,0 +1,26 @@
+$kind: http-request
+name: "[MUTATION] 06.1 Создать SQLi-тестовую заявку"
+url: "{{baseUrl}}/admin/trusted-devices/enrollment-requests"
+method: POST
+headers:
+  Content-Type: application/json
+  Accept: application/json
+  X-CSRF-Token: "{{csrfToken}}"
+body:
+  type: text
+  content: |-
+    {
+      "name": "SQLI stacked {{testRunId}}",
+      "platform": "WINDOWS",
+      "validityDays": 30,
+      "justification": "SQLI test: test'; SELECT pg_sleep(3)--",
+      "inventoryNumber": "SQLI-' OR '1'='1'--"
+    }
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Создана одна тестовая заявка без pg_sleep', () => { pm.expect(pm.response.code).to.be.oneOf([200, 201]); pm.expect(pm.response.responseTime).to.be.below(Number(pm.environment.get('maxResponseTimeMs') || 2500)); });
+      const body = pm.response.json(); if (body.id) pm.environment.set('sqlInjectionEnrollmentId', body.id);
+      pm.test('UUID заявки сохранён', () => pm.expect(pm.environment.get('sqlInjectionEnrollmentId')).to.match(/^[0-9a-f-]{36}$/i));
+    language: text/javascript
+order: 1000

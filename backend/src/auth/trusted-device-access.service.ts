@@ -356,19 +356,18 @@ export class TrustedDeviceAccessService implements OnModuleDestroy {
 
   async confirmTokenPresence(
     rawPresenceToken: string,
-    username: string,
-    userCertificateSerial: string,
     ipAddress?: string,
-  ): Promise<{ sessionId: string; expiresAt: Date }> {
+  ): Promise<{
+    sessionId: string;
+    expiresAt: Date;
+    presenceToken: string;
+  }> {
     if (!/^[A-Za-z0-9_-]{43}$/.test(rawPresenceToken)) {
       throw new UnauthorizedException(
-        'Секрет подтверждения присутствия токена недействителен',
+        'Маркер подтверждения присутствия токена недействителен',
       );
     }
-
-    const normalizedSerial = normalizeCertificateSerialNumber(
-      userCertificateSerial,
-    );
+    const nextPresenceToken = randomBytes(32).toString('base64url');
     const { session, firstConfirmation, presenceExpiresAt } =
       await this.dataSource.transaction(async (manager) => {
         const repository = manager.getRepository(TrustedDeviceSession);
@@ -385,10 +384,7 @@ export class TrustedDeviceAccessService implements OnModuleDestroy {
           !locked ||
           !locked.presenceRequired ||
           !locked.presenceExpiresAt ||
-          locked.presenceExpiresAt.getTime() <= Date.now() ||
-          locked.username.toLowerCase() !== username.toLowerCase() ||
-          normalizeCertificateSerialNumber(locked.userCertificateSerial) !==
-            normalizedSerial
+          locked.presenceExpiresAt.getTime() <= Date.now()
         ) {
           throw new UnauthorizedException(
             'Сессия подтверждения присутствия токена недействительна',
@@ -399,6 +395,7 @@ export class TrustedDeviceAccessService implements OnModuleDestroy {
         const isFirstConfirmation = locked.presenceLastConfirmedAt === null;
         const confirmedAt = new Date();
         locked.presenceLastConfirmedAt = confirmedAt;
+        locked.presenceTokenHash = this.hash(nextPresenceToken);
         const renewedPresenceExpiresAt = new Date(
           confirmedAt.getTime() + this.presenceLeaseMs(),
         );
@@ -424,12 +421,16 @@ export class TrustedDeviceAccessService implements OnModuleDestroy {
           objectName: session.userCertificateSerial,
           ipAddress,
           message:
-            'Аппаратный токен подтвердил присутствие для пользовательской сессии',
+            'Локальный агент доверенного рабочего места подтвердил присутствие аппаратного токена',
         })
         .catch(() => undefined);
     }
 
-    return { sessionId: session.id, expiresAt: presenceExpiresAt };
+    return {
+      sessionId: session.id,
+      expiresAt: presenceExpiresAt,
+      presenceToken: nextPresenceToken,
+    };
   }
 
   async authenticateSession(

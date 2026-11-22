@@ -13,7 +13,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Not, Repository } from 'typeorm';
+import { EntityManager, Not, Repository } from 'typeorm';
 
 import { AuditService } from '../audit/audit.service';
 import { normalizeCertificateSerialNumber } from '../auth/certificate-serial';
@@ -57,10 +57,21 @@ export class TrustedDeviceService {
 
   async list(): Promise<TrustedDeviceSummary[]> {
     return (
-      await this.devices.find({
-        where: { status: Not('DELETED') },
-        order: { registeredAt: 'DESC' },
-      })
+      await this.devices
+        .createQueryBuilder('device')
+        .where("device.status IN ('ACTIVE', 'SUSPENDED', 'REVOKED')")
+        .andWhere(
+          `NOT EXISTS (
+             SELECT 1
+               FROM trusted_device_enrollments enrollment
+               JOIN trusted_device_enrollment_requests request
+                 ON request.enrollment_id = enrollment.id
+              WHERE enrollment.device_id = device.id
+                AND request.status <> 'COMPLETED'
+           )`,
+        )
+        .orderBy('device.registeredAt', 'DESC')
+        .getMany()
     ).map((device) => this.toSummary(device));
   }
 
@@ -348,6 +359,94 @@ export class TrustedDeviceService {
     input: ActivateTrustedDeviceDto,
     context: AdministrationContext,
   ): Promise<TrustedDeviceSummary> {
+    const device = await this.verifyPendingProof(id, input);
+    device.status = 'ACTIVE';
+    device.activatedAt = new Date();
+    device.lastSeenAt = device.activatedAt;
+    device.proofChallengeHash = null;
+    device.proofExpiresAt = null;
+    const saved = await this.devices.save(device);
+
+    await this.auditService.record({
+      correlationId: randomUUID(),
+      eventTypeCode: 'TRUSTED_DEVICE_ACTIVATED',
+      resultCode: 'SUCCESS',
+      severityCode: 'INFO',
+      actionCode: 'manage_trusted_device',
+      objectTypeCode: 'TRUSTED_DEVICE',
+      actorUsername: context.actor.username,
+      actorRole: context.actor.role,
+      actorGroups: context.actor.groups,
+      objectName: saved.name,
+      ipAddress: context.ipAddress,
+      message: `Владение ключом устройства ${saved.id} подтверждено`,
+    });
+
+    return this.toSummary(saved);
+  }
+
+  async verifyEnrollmentProof(
+    id: string,
+    input: ActivateTrustedDeviceDto,
+  ): Promise<TrustedDeviceSummary> {
+    const device = await this.verifyPendingProof(id, input);
+    device.proofChallengeHash = null;
+    device.proofExpiresAt = null;
+    return this.toSummary(await this.devices.save(device));
+  }
+
+  async activateVerifiedEnrollment(
+    id: string,
+    context: AdministrationContext,
+    manager: EntityManager,
+  ): Promise<TrustedDeviceSummary> {
+    const repository = manager.getRepository(TrustedDevice);
+    const device = await repository
+      .createQueryBuilder('device')
+      .addSelect('device.proofChallengeHash')
+      .where('device.id = :id', { id })
+      .setLock('pessimistic_write')
+      .getOne();
+    if (!device) {
+      throw new NotFoundException('Доверенное устройство не найдено');
+    }
+    if (
+      device.status !== 'PENDING_PROOF' ||
+      device.proofChallengeHash !== null ||
+      device.proofExpiresAt !== null
+    ) {
+      throw new ConflictException(
+        'Установка доверенного рабочего места не подтверждена',
+      );
+    }
+    device.status = 'ACTIVE';
+    device.activatedAt = new Date();
+    device.lastSeenAt = device.activatedAt;
+    const saved = await repository.save(device);
+    await this.auditService.record(
+      {
+        correlationId: randomUUID(),
+        eventTypeCode: 'TRUSTED_DEVICE_ACTIVATED',
+        resultCode: 'SUCCESS',
+        severityCode: 'INFO',
+        actionCode: 'manage_trusted_device',
+        objectTypeCode: 'TRUSTED_DEVICE',
+        actorUsername: context.actor.username,
+        actorRole: context.actor.role,
+        actorGroups: context.actor.groups,
+        objectName: saved.name,
+        ipAddress: context.ipAddress,
+        message: `Установка доверенного рабочего места ${saved.id} завершена`,
+      },
+      manager,
+    );
+    return this.toSummary(saved);
+  }
+
+  private async verifyPendingProof(
+    id: string,
+    input: ActivateTrustedDeviceDto,
+  ): Promise<TrustedDevice> {
     const device = await this.devices
       .createQueryBuilder('device')
       .addSelect(['device.proofChallengeHash', 'device.certificatePem'])
@@ -388,29 +487,7 @@ export class TrustedDeviceService {
       );
     }
 
-    device.status = 'ACTIVE';
-    device.activatedAt = new Date();
-    device.lastSeenAt = device.activatedAt;
-    device.proofChallengeHash = null;
-    device.proofExpiresAt = null;
-    const saved = await this.devices.save(device);
-
-    await this.auditService.record({
-      correlationId: randomUUID(),
-      eventTypeCode: 'TRUSTED_DEVICE_ACTIVATED',
-      resultCode: 'SUCCESS',
-      severityCode: 'INFO',
-      actionCode: 'manage_trusted_device',
-      objectTypeCode: 'TRUSTED_DEVICE',
-      actorUsername: context.actor.username,
-      actorRole: context.actor.role,
-      actorGroups: context.actor.groups,
-      objectName: saved.name,
-      ipAddress: context.ipAddress,
-      message: `Владение ключом устройства ${saved.id} подтверждено`,
-    });
-
-    return this.toSummary(saved);
+    return device;
   }
 
   async renewProofChallenge(

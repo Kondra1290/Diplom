@@ -1,0 +1,19 @@
+$kind: http-request
+description: Передаёт URL-кодированное имя assets; SELECT pg_sleep(3)--. Ожидается 400 до выполнения SQL.
+url: "{{baseUrl}}/postgres/:sessionId/api/tables/:table/rows"
+method: GET
+headers:
+  Accept: application/json
+pathVariables:
+  sessionId: "{{postgresSessionId}}"
+  table: assets%3B%20SELECT%20pg_sleep%283%29--
+scripts:
+  - type: beforeRequest
+    code: if (!pm.environment.get('postgresSessionId')) { throw new Error('Активная PostgreSQL-сессия не найдена. Сначала выполните запрос 02.'); }
+    language: text/javascript
+  - type: afterResponse
+    code: |-
+      pm.test('Недопустимое имя таблицы отклонено', () => pm.response.to.have.status(400));
+      pm.test('pg_sleep(3) не выполнен', () => pm.expect(pm.response.responseTime).to.be.below(Number(pm.environment.get('maxResponseTimeMs') || 2500)));
+    language: text/javascript
+order: 4000

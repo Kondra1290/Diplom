@@ -142,7 +142,7 @@ describe('HardwareTokenValidationService', () => {
     );
   });
 
-  it('revokes FIRST_USE_PENDING when the three-minute activation window expired', async () => {
+  it('revokes FIRST_USE_PENDING when the activation window expired', async () => {
     const { service, managerRepository, auditService } = createService(
       { ...activeToken, status: 'FIRST_USE_PENDING' },
       new Date(Date.now() - 1),

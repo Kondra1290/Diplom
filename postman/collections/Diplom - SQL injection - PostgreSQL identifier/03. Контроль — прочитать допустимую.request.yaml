@@ -1,0 +1,18 @@
+$kind: http-request
+name: 03. Контроль — прочитать допустимую таблицу
+description: "Контрольный запрос подтверждает, что sessionId действителен. Код зависит от прав выданной роли: 200 при наличии доступа к demo.assets либо 403 при запрете чтения."
+url: "{{baseUrl}}/postgres/:sessionId/api/tables/:table/rows"
+method: GET
+headers:
+  Accept: application/json
+pathVariables:
+  sessionId: "{{postgresSessionId}}"
+  table: assets
+scripts:
+  - type: beforeRequest
+    code: if (!pm.environment.get('postgresSessionId')) { throw new Error('Активная PostgreSQL-сессия не найдена. Сначала выполните запрос 02.'); }
+    language: text/javascript
+  - type: afterResponse
+    code: pm.test('Контрольный запрос достиг PostgreSQL-сессии', () => pm.expect(pm.response.code).to.be.oneOf([200, 403]));
+    language: text/javascript
+order: 3000

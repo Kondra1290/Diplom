@@ -1,0 +1,12 @@
+$kind: http-request
+url: "{{baseUrl}}/audit?eventType=LOGIN' OR '1'='1'--"
+method: GET
+headers:
+  Accept: application/json
+queryParams:
+  eventType: LOGIN' OR '1'='1'--
+scripts:
+  - type: afterResponse
+    code: pm.test('eventType отклонён DTO-валидацией', () => pm.response.to.have.status(400));
+    language: text/javascript
+order: 3000

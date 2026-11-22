@@ -1,0 +1,13 @@
+$kind: http-request
+url: "{{baseUrl}}/audit?actorUsername=nonexistent-sqli-user&limit=200"
+method: GET
+headers:
+  Accept: application/json
+queryParams:
+  actorUsername: nonexistent-sqli-user
+  limit: "200"
+scripts:
+  - type: afterResponse
+    code: pm.test('Контрольный ответ пуст', () => { pm.response.to.have.status(200); const body = pm.response.json(); pm.expect(body).to.be.an('array'); pm.expect(body.length).to.eql(0); });
+    language: text/javascript
+order: 1000

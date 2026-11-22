@@ -1,0 +1,11 @@
+$kind: http-request
+description: Сохраняет CSRF-токен для отключённых по умолчанию изменяющих запросов.
+url: "{{baseUrl}}/csrf-token"
+method: GET
+headers:
+  Accept: application/json
+scripts:
+  - type: afterResponse
+    code: pm.test('CSRF-токен получен', () => { pm.response.to.have.status(200); const body = pm.response.json(); pm.expect(body.csrfToken).to.match(/^[A-Za-z0-9_-]{43}$/); pm.environment.set('csrfToken', body.csrfToken); });
+    language: text/javascript
+order: 2000

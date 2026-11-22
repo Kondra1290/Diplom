@@ -5,6 +5,8 @@ import {
   ForbiddenException,
   Get,
   Headers,
+  HttpCode,
+  HttpStatus,
   Ip,
   Optional,
   Post,
@@ -106,38 +108,32 @@ export class LdapController {
   }
 
   @Post('token-presence')
-  @UseGuards(ClientCertificateGuard)
+  @HttpCode(HttpStatus.OK)
   async confirmHardwareTokenPresence(
-    @ClientIdentity() clientIdentity: string,
-    @ClientCertificateSerialNumber() certificateSerial: string,
     @Body('presenceToken') presenceToken: unknown,
     @Ip() ipAddress: string,
-    @Req() request: AuthenticatedRequest,
-  ): Promise<{ present: true; expiresAt: string }> {
+  ): Promise<{
+    present: true;
+    expiresAt: string;
+    presenceToken: string;
+  }> {
     if (
-      !request.clientCertificatePresented ||
-      (request.clientCertificateKind !== 'REGISTERED_HARDWARE_TOKEN' &&
-        request.clientCertificateKind !== 'CONFIGURED_ADMIN_TOKEN')
+      !this.trustedDevices ||
+      typeof presenceToken !== 'string'
     ) {
       throw new UnauthorizedException(
-        'Подтверждение присутствия требует нового mTLS-соединения с аппаратным сертификатом',
-      );
-    }
-    if (!this.trustedDevices || typeof presenceToken !== 'string') {
-      throw new UnauthorizedException(
-        'Секрет подтверждения присутствия токена недействителен',
+        'Маркер подтверждения присутствия токена недействителен',
       );
     }
 
     const confirmed = await this.trustedDevices.confirmTokenPresence(
       presenceToken,
-      clientIdentity,
-      certificateSerial,
       ipAddress,
     );
     return {
       present: true,
       expiresAt: confirmed.expiresAt.toISOString(),
+      presenceToken: confirmed.presenceToken,
     };
   }
 

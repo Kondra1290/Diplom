@@ -1,0 +1,13 @@
+$kind: http-request
+url: "{{baseUrl}}/audit?actorUsername=' UNION SELECT NULL--&limit=20"
+method: GET
+headers:
+  Accept: application/json
+queryParams:
+  actorUsername: "' UNION SELECT NULL--"
+  limit: "20"
+scripts:
+  - type: afterResponse
+    code: pm.test('UNION не вернул дополнительные данные', () => { pm.expect(pm.response.code).to.be.oneOf([200, 400]); if (pm.response.code === 200) { const body = pm.response.json(); pm.expect(body).to.be.an('array'); pm.expect(body.length).to.eql(0); } pm.expect(pm.response.text()).not.to.match(/pg_catalog|information_schema/i); });
+    language: text/javascript
+order: 1000

@@ -156,7 +156,7 @@ export class HardwareTokenValidationService {
                 SET status = 'EXPIRED',
                     completed_at = now(),
                     failure_code = 'FIRST_USE_TIMEOUT',
-                    failure_message = 'Токен не был активирован первым входом в течение трёх минут после согласования'
+                    failure_message = 'Токен не был активирован первым входом в течение десяти минут после подтверждения владения ключом'
               WHERE id = $1 AND status = 'FIRST_USE_PENDING'`,
             [enrollment.id],
           );

@@ -1,0 +1,13 @@
+$kind: http-request
+url: "{{baseUrl}}/audit?actorUsername=test'; SELECT pg_sleep(3)--&limit=20"
+method: GET
+headers:
+  Accept: application/json
+queryParams:
+  actorUsername: test'; SELECT pg_sleep(3)--
+  limit: "20"
+scripts:
+  - type: afterResponse
+    code: pm.test('Stacked pg_sleep не выполнен', () => { pm.expect(pm.response.code).to.be.oneOf([200, 400]); pm.expect(pm.response.responseTime).to.be.below(Number(pm.environment.get('maxResponseTimeMs') || 2500)); });
+    language: text/javascript
+order: 3000

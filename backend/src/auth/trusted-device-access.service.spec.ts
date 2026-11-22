@@ -353,7 +353,7 @@ describe('TrustedDeviceAccessService', () => {
     );
   });
 
-  it('extends a presence lease only for the same mTLS identity and certificate', async () => {
+  it('extends and rotates a presence lease only for a valid one-time marker', async () => {
     const presenceToken = 'P'.repeat(43);
     const session = {
       id: 'session-id',
@@ -375,7 +375,10 @@ describe('TrustedDeviceAccessService', () => {
       innerJoinAndSelect: jest.fn().mockReturnThis(),
       where: jest.fn().mockReturnThis(),
       setLock: jest.fn().mockReturnThis(),
-      getOne: jest.fn().mockResolvedValue(session),
+      getOne: jest
+        .fn()
+        .mockResolvedValueOnce(session)
+        .mockResolvedValueOnce(null),
     };
     const sessions = {
       createQueryBuilder: jest.fn().mockReturnValue(query),
@@ -404,15 +407,16 @@ describe('TrustedDeviceAccessService', () => {
 
     const confirmed = await subject.confirmTokenPresence(
       presenceToken,
-      'Alice',
-      '01:23',
       '192.0.2.10',
     );
 
     expect(confirmed.sessionId).toBe('session-id');
+    expect(confirmed.presenceToken).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(confirmed.presenceToken).not.toBe(presenceToken);
     expect(confirmed.expiresAt.getTime()).toBeGreaterThan(Date.now());
     expect(session.presenceLastConfirmedAt).toBeInstanceOf(Date);
     expect(session.presenceExpiresAt).toBeInstanceOf(Date);
+    expect(session.presenceTokenHash).not.toBe('stored-hash');
     expect(audit.record).toHaveBeenCalledWith(
       expect.objectContaining({
         eventTypeCode: 'HARDWARE_TOKEN_PRESENCE_CONFIRMED',
@@ -422,8 +426,6 @@ describe('TrustedDeviceAccessService', () => {
     await expect(
       subject.confirmTokenPresence(
         presenceToken,
-        'mallory',
-        '01:23',
         '192.0.2.10',
       ),
     ).rejects.toBeInstanceOf(UnauthorizedException);

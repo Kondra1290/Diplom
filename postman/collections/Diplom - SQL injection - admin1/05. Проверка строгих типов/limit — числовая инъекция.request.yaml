@@ -1,0 +1,12 @@
+$kind: http-request
+url: "{{baseUrl}}/audit?limit=1 OR 1=1"
+method: GET
+headers:
+  Accept: application/json
+queryParams:
+  limit: 1 OR 1=1
+scripts:
+  - type: afterResponse
+    code: pm.test('limit отклонён до SQL', () => pm.response.to.have.status(400));
+    language: text/javascript
+order: 1000

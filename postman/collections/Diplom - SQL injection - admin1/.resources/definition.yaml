@@ -1,0 +1,15 @@
+$kind: collection
+description: Проверки SQL-инъекций административного API. Безопасные GET-запросы выполняются всегда. Запросы с префиксом [MUTATION] и [CLEANUP] выполняются только при allowMutations=true. Коллекция не содержит сертификат или закрытый ключ.
+scripts:
+  - type: http:beforeRequest
+    code: |-
+      if (!pm.environment.get('baseUrl')) { throw new Error('Выберите окружение Diplom - SQL injection - admin1'); }
+      if (!pm.environment.get('testRunId') || pm.environment.get('testRunId') === 'AUTO') { pm.environment.set('testRunId', Date.now().toString()); }
+      const guarded = /^\[(MUTATION|CLEANUP)\]/.test(pm.info.requestName);
+      if (guarded && pm.environment.get('allowMutations') !== 'true') { pm.execution.skipRequest(); }
+    language: text/javascript
+  - type: http:afterResponse
+    code: |-
+      pm.test('Нет HTTP 500', () => { pm.expect(pm.response.code).to.be.below(500); });
+      pm.test('Нет раскрытия ошибки PostgreSQL', () => { pm.expect(pm.response.text()).not.to.match(/syntax error|postgresql|queryfailederror|stack trace|unterminated quoted string/i); });
+    language: text/javascript

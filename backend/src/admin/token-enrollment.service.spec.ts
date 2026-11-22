@@ -115,7 +115,7 @@ describe('TokenEnrollmentService exclusive authentication binding', () => {
     ).rejects.toThrow('Для пользователя уже действует программный сертификат');
   });
 
-  it('starts a three-minute first-use window when the approver accepts the request', async () => {
+  it('allows fifteen minutes to complete enrollment after approval', async () => {
     const { service, requests } = createService();
     const decidedAt = Date.now();
     const row = {
@@ -149,9 +149,9 @@ describe('TokenEnrollmentService exclusive authentication binding', () => {
     expect(row.activationExpiresAt).toBeInstanceOf(Date);
     expect(
       row.activationExpiresAt!.getTime() - decidedAt,
-    ).toBeGreaterThanOrEqual(179_000);
+    ).toBeGreaterThanOrEqual(899_000);
     expect(row.activationExpiresAt!.getTime() - decidedAt).toBeLessThanOrEqual(
-      181_000,
+      901_000,
     );
   });
 });

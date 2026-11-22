@@ -57,6 +57,14 @@ describe('TokenEnrollmentAdminController', () => {
         response as never,
       ),
     ).resolves.toBe('# generated script');
+    expect(service.issueEnrollmentTicket).toHaveBeenCalledWith(
+      '11111111-1111-4111-8111-111111111111',
+      expect.objectContaining({
+        actor: expect.objectContaining({ username: 'admin1' }),
+        ipAddress: '127.0.0.1',
+      }),
+      '985947052',
+    );
     expect(enrollmentScripts.render).toHaveBeenCalledWith(
       expect.objectContaining({ enrollment: { username: 'ivanov' } }),
       '985947052',

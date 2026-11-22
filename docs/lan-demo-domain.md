@@ -125,10 +125,11 @@ getent ahostsv4 diplom.demo.test && curl --cacert ./server-ca.cer https://diplom
 Старый пакет, содержащий `192.168.56.1`, использовать на физическом LAN-клиенте
 не следует.
 
-На Windows-клиенте после согласования заявки распаковать новый ZIP и выполнить:
+На Windows-клиенте после согласования заявки перенести и запустить скачанный
+единый установочный файл:
 
-```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\Enroll-TrustedWorkstation.ps1"
+```text
+trusted-workstation-<имя>-<идентификаторы>.cmd
 ```
 
 После установки проверить локальный агент:

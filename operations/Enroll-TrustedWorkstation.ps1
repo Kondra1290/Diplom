@@ -3,6 +3,10 @@ param([switch]$VerifyOnly)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
+if (-not (Get-PSDrive -Name Cert -ErrorAction SilentlyContinue)) {
+  [void](New-PSDrive -Name Cert -PSProvider Certificate -Root '\')
+}
+
 $packageRoot = $PSScriptRoot
 $manifestPath = Join-Path $packageRoot 'manifest.json'
 $signaturePath = Join-Path $packageRoot 'manifest.sig'
@@ -10,8 +14,19 @@ $ticketPath = Join-Path $packageRoot 'enrollment-ticket.json'
 $consumedMarkerPath = Join-Path $packageRoot '.enrollment-package-consumed.json'
 $caPath = Join-Path $packageRoot 'server-ca.cer'
 $temporaryDirectory = Join-Path $env:TEMP "pam-device-package-$([Guid]::NewGuid().ToString('N'))"
+$enrollmentLogDirectory = Join-Path $env:LOCALAPPDATA 'PasswordManager'
+$enrollmentLogPath = Join-Path $enrollmentLogDirectory 'trusted-workstation-enrollment-last.log'
 $reportSecret = $null
 $ticket = $null
+$transcriptStarted = $false
+
+[void](New-Item -ItemType Directory -Path $enrollmentLogDirectory -Force)
+try {
+  Start-Transcript -LiteralPath $enrollmentLogPath -Force | Out-Null
+  $transcriptStarted = $true
+} catch {
+  Write-Warning "The enrollment transcript could not be started: $($_.Exception.Message)"
+}
 
 function Get-NormalizedThumbprint([string]$Value) {
   return ($Value -replace '[^0-9A-Fa-f]', '').ToUpperInvariant()
@@ -37,6 +52,62 @@ function Invoke-CertreqNew(
   }
 }
 
+function Assert-ReadyTpm {
+  $tpm = $null
+  $getTpmDiagnostic = ''
+  $getTpmCommand = Get-Command -Name 'Get-Tpm' -CommandType Cmdlet -ErrorAction SilentlyContinue |
+    Where-Object { $_.ModuleName -eq 'TrustedPlatformModule' } |
+    Select-Object -First 1
+
+  if ($getTpmCommand) {
+    try {
+      $tpm = & $getTpmCommand | Select-Object -First 1
+    } catch {
+      $getTpmDiagnostic = "Get-Tpm failed: $($_.Exception.Message)"
+    }
+  } else {
+    $getTpmDiagnostic = 'The TrustedPlatformModule Get-Tpm cmdlet is unavailable.'
+  }
+
+  if ($null -ne $tpm) {
+    $presentProperty = $tpm.PSObject.Properties['TpmPresent']
+    $readyProperty = $tpm.PSObject.Properties['TpmReady']
+    if ($null -ne $presentProperty -and $null -ne $readyProperty) {
+      if (-not [bool]$presentProperty.Value -or -not [bool]$readyProperty.Value) {
+        throw 'A ready TPM 2.0 is required for trusted-workstation enrollment.'
+      }
+      return
+    }
+    $getTpmDiagnostic = "Get-Tpm returned $($tpm.GetType().FullName) without TpmPresent/TpmReady."
+  }
+
+  # Some Windows/PowerShell builds expose an incompatible Get-Tpm result even
+  # though the TPM-backed CNG provider is usable. Probe that provider directly;
+  # the temporary non-exportable key is deleted before enrollment continues.
+  $probeName = "pam-tpm-probe-$([Guid]::NewGuid().ToString('N'))"
+  $probeKey = $null
+  try {
+    $creationParameters = [Security.Cryptography.CngKeyCreationParameters]::new()
+    $creationParameters.Provider = [Security.Cryptography.CngProvider]::new(
+      'Microsoft Platform Crypto Provider'
+    )
+    $creationParameters.KeyUsage = [Security.Cryptography.CngKeyUsages]::Signing
+    $creationParameters.ExportPolicy = [Security.Cryptography.CngExportPolicies]::None
+    $probeKey = [Security.Cryptography.CngKey]::Create(
+      [Security.Cryptography.CngAlgorithm]::Rsa,
+      $probeName,
+      $creationParameters
+    )
+  } catch {
+    throw "A ready TPM 2.0 could not be confirmed. $getTpmDiagnostic Microsoft Platform Crypto Provider failed: $($_.Exception.Message)"
+  } finally {
+    if ($probeKey) {
+      try { $probeKey.Delete() } finally { $probeKey.Dispose() }
+    }
+  }
+  Write-Warning "$getTpmDiagnostic TPM readiness was confirmed through Microsoft Platform Crypto Provider."
+}
+
 function Assert-PackageIntegrity {
   foreach ($required in @(
     'manifest.json',
@@ -44,7 +115,8 @@ function Assert-PackageIntegrity {
     'enrollment-ticket.json',
     'server-ca.cer',
     'trusted-workstation-agent.ps1',
-    'trusted-workstation-token-auth.ps1'
+    'trusted-workstation-token-auth.ps1',
+    'token-setup-helper.ps1'
   )) {
     if (-not (Test-Path -LiteralPath (Join-Path $packageRoot $required) -PathType Leaf)) {
       throw "Required enrollment package file is missing: $required"
@@ -101,6 +173,7 @@ function Assert-PackageIntegrity {
     'Enroll-TrustedWorkstation.ps1',
     'trusted-workstation-agent.ps1',
     'trusted-workstation-token-auth.ps1',
+    'token-setup-helper.ps1',
     'enrollment-ticket.json',
     'server-ca.cer'
   )
@@ -136,6 +209,7 @@ function Invoke-AgentApi([string]$Operation, [string]$Secret, [hashtable]$Body) 
   $ErrorActionPreference = 'Continue'
   try {
     $output = & $curlPath '--silent' '--show-error' '--ssl-revoke-best-effort' `
+      '--connect-timeout' '5' '--max-time' '30' `
       '--request' 'POST' `
       '--url' "$($ticket.agentApiUrl)/trusted-device-enrollment/jobs/$($ticket.enrollmentId)/$Operation" `
       '--header' "Authorization: Bearer $Secret" `
@@ -180,19 +254,23 @@ function Install-LocalAgent(
   [string]$CertificateThumbprint,
   [string]$ServerCertificateThumbprint
 ) {
+  Write-Output 'Installing the local trusted-workstation HTTPS agent.'
   $targetDirectory = Join-Path $env:LOCALAPPDATA 'PasswordManager'
   $targetScript = Join-Path $targetDirectory 'trusted-workstation-agent.ps1'
   $targetTokenHelper = Join-Path $targetDirectory 'trusted-workstation-token-auth.ps1'
+  $targetTokenSetupHelper = Join-Path $targetDirectory 'token-setup-helper.ps1'
   $configPath = Join-Path $targetDirectory 'trusted-workstation-agent.json'
   $stdoutLog = Join-Path $targetDirectory 'trusted-workstation-agent.stdout.log'
   $stderrLog = Join-Path $targetDirectory 'trusted-workstation-agent.stderr.log'
   [void](New-Item -ItemType Directory -Path $targetDirectory -Force)
   Copy-Item -LiteralPath (Join-Path $packageRoot 'trusted-workstation-agent.ps1') -Destination $targetScript -Force
   Copy-Item -LiteralPath (Join-Path $packageRoot 'trusted-workstation-token-auth.ps1') -Destination $targetTokenHelper -Force
+  Copy-Item -LiteralPath (Join-Path $packageRoot 'token-setup-helper.ps1') -Destination $targetTokenSetupHelper -Force
   [IO.File]::WriteAllText(
     $configPath,
     (@{
       deviceMtlsUrl = ([Uri][string]$ticket.deviceMtlsUrl).AbsoluteUri
+      enrollmentAgentUrl = ([Uri][string]$ticket.agentApiUrl).AbsoluteUri.TrimEnd('/')
       certificateThumbprint = Get-NormalizedThumbprint $CertificateThumbprint
       serverCertificateThumbprint = Get-NormalizedThumbprint $ServerCertificateThumbprint
       port = 3546
@@ -218,23 +296,48 @@ function Install-LocalAgent(
     Stop-Process -Id $ownerPid -Force -ErrorAction Stop
   }
 
+  Write-Output 'Starting the local trusted-workstation HTTPS agent.'
   $arguments = "-NoProfile -ExecutionPolicy Bypass -File `"$targetScript`" -ConfigPath `"$configPath`""
   $process = Start-Process -FilePath powershell.exe -WindowStyle Hidden -ArgumentList $arguments `
     -RedirectStandardOutput $stdoutLog -RedirectStandardError $stderrLog -PassThru
   $ready = $false
+  $healthDiagnostic = ''
+  $healthResponsePath = Join-Path $temporaryDirectory 'local-agent-health.json'
+  $curlPath = Join-Path $env:SystemRoot 'System32\curl.exe'
+  Write-Output 'Waiting for the local trusted-workstation agent health check.'
   for ($attempt = 0; $attempt -lt 40; $attempt++) {
     Start-Sleep -Milliseconds 250
     if ($process.HasExited) { break }
+    Remove-Item -LiteralPath $healthResponsePath -Force -ErrorAction SilentlyContinue
+    $previousPreference = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
     try {
-      $health = Invoke-RestMethod -Uri 'https://localhost:3546/health' -Method Get -TimeoutSec 2
-      if ($health.status -eq 'ok') { $ready = $true; break }
-    } catch {}
+      $healthOutput = & $curlPath '--silent' '--show-error' '--ssl-revoke-best-effort' `
+        '--connect-timeout' '1' '--max-time' '2' `
+        '--output' $healthResponsePath '--write-out' '%{http_code}' `
+        'https://localhost:3546/health' 2>&1
+      $healthExitCode = $LASTEXITCODE
+    } finally {
+      $ErrorActionPreference = $previousPreference
+    }
+    $healthStatusText = ($healthOutput | Out-String).Trim()
+    if ($healthExitCode -eq 0 -and $healthStatusText -eq '200' -and (Test-Path -LiteralPath $healthResponsePath)) {
+      try {
+        $health = [IO.File]::ReadAllText($healthResponsePath) | ConvertFrom-Json
+        if ($health.status -eq 'ok') { $ready = $true; break }
+      } catch {
+        $healthDiagnostic = $_.Exception.Message
+      }
+    } elseif (-not [string]::IsNullOrWhiteSpace($healthStatusText)) {
+      $healthDiagnostic = $healthStatusText
+    }
   }
   if (-not $ready) {
     if (-not $process.HasExited) { Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue }
     $diagnostic = if (Test-Path -LiteralPath $stderrLog) { [IO.File]::ReadAllText($stderrLog).Trim() } else { '' }
-    throw "The local trusted-workstation agent failed its health check. $diagnostic"
+    throw "The local trusted-workstation agent failed its health check. $diagnostic $healthDiagnostic"
   }
+  Write-Output 'The local trusted-workstation agent health check succeeded.'
 }
 
 function Remove-OneTimeTicket {
@@ -279,10 +382,7 @@ try {
   $reportSecret = [string]$ticket.enrollmentSecret
   [void](New-Item -ItemType Directory -Path $temporaryDirectory)
   Test-EnrollmentServer
-  $tpm = Get-Tpm
-  if (-not $tpm.TpmPresent -or -not $tpm.TpmReady) {
-    throw 'A ready TPM 2.0 is required for trusted-workstation enrollment.'
-  }
+  Assert-ReadyTpm
 
   $containerName = "pam-device-$($ticket.deviceId)"
   $infPath = Join-Path $temporaryDirectory 'device.inf'
@@ -426,9 +526,11 @@ OID=1.3.6.1.5.5.7.3.1
   }
   $reportSecret = [string]$completed.reportSecret
   if (-not $reportSecret) { throw 'The enrollment server did not issue an installation report secret.' }
+  Write-Output 'The server activated the trusted workstation. Completing the local-agent installation.'
   Install-LocalAgent `
     -CertificateThumbprint ([string]$installed.Thumbprint) `
     -ServerCertificateThumbprint ([string]$installedLocalAgentCertificate.Thumbprint)
+  Write-Output 'Reporting successful local installation to the enrollment server.'
   [void](Invoke-AgentApi 'installed' $reportSecret @{})
   Remove-OneTimeTicket
   Write-ConsumedMarker
@@ -448,5 +550,8 @@ OID=1.3.6.1.5.5.7.3.1
 } finally {
   if (Test-Path -LiteralPath $temporaryDirectory) {
     Remove-Item -LiteralPath $temporaryDirectory -Recurse -Force -ErrorAction SilentlyContinue
+  }
+  if ($transcriptStarted) {
+    try { Stop-Transcript | Out-Null } catch {}
   }
 }

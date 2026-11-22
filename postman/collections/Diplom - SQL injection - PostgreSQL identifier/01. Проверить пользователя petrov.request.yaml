@@ -1,0 +1,11 @@
+$kind: http-request
+description: Проверяет, что Postman использует тот же petrov-testing.pfx, к которому привязана активная сессия.
+url: "{{baseUrl}}/ldap/me"
+method: GET
+headers:
+  Accept: application/json
+scripts:
+  - type: afterResponse
+    code: pm.test('Сертификат petrov принят', () => { pm.response.to.have.status(200); const body = pm.response.json(); pm.expect(body.username).to.eql('petrov'); });
+    language: text/javascript
+order: 1000

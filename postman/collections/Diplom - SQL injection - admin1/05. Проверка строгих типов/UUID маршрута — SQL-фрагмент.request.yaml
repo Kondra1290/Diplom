@@ -1,0 +1,12 @@
+$kind: http-request
+url: "{{baseUrl}}/access/sessions/:sessionId/content"
+method: GET
+headers:
+  Accept: application/json
+pathVariables:
+  sessionId: 00000000-0000-0000-0000-000000000000%27%20OR%20%271%27=%271
+scripts:
+  - type: afterResponse
+    code: pm.test('Некорректный UUID отклонён ParseUUIDPipe', () => pm.response.to.have.status(400));
+    language: text/javascript
+order: 4000

@@ -90,10 +90,11 @@ export class TokenEnrollmentAdminController {
     @Res({ passthrough: true }) response: Response,
   ): Promise<string> {
     const actor = await this.requireAdministrator(clientIdentity);
-    const ticket = await this.service.issueEnrollmentTicket(id, {
-      actor,
-      ipAddress,
-    });
+    const ticket = await this.service.issueEnrollmentTicket(
+      id,
+      { actor, ipAddress },
+      input.deviceSerial,
+    );
     response.setHeader('Content-Type', 'application/x-msdos-program');
     response.setHeader(
       'Content-Disposition',

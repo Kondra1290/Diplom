@@ -1,5 +1,6 @@
 import { ConflictException } from '@nestjs/common';
 
+import { TrustedDeviceEnrollment } from './trusted-device-enrollment.entity';
 import { TrustedDeviceEnrollmentRequest } from './trusted-device-enrollment-request.entity';
 import { TrustedDeviceEnrollmentRequestService } from './trusted-device-enrollment-request.service';
 
@@ -40,7 +41,7 @@ describe('TrustedDeviceEnrollmentRequestService', () => {
       requestedBy,
       requestedAt: new Date(),
       decidedBy: null,
-      decidedAt: null,
+      decidedAt: status === 'PENDING' ? null : new Date(),
       decisionComment: null,
       enrollmentId: null,
       enrollment: null,
@@ -60,6 +61,25 @@ describe('TrustedDeviceEnrollmentRequestService', () => {
         .fn()
         .mockImplementation((value: object) => Promise.resolve(value)),
     };
+    const previousEnrollment = {
+      id: '550e8400-e29b-41d4-a716-446655440001',
+      status: 'READY',
+      completedAt: null,
+      runSecretHash: null,
+      reportSecretHash: null,
+      failureMessage: null,
+    } as TrustedDeviceEnrollment;
+    const enrollmentQuery = {
+      where: jest.fn().mockReturnThis(),
+      setLock: jest.fn().mockReturnThis(),
+      getOne: jest.fn().mockResolvedValue(previousEnrollment),
+    };
+    const transactionEnrollmentRepository = {
+      createQueryBuilder: jest.fn().mockReturnValue(enrollmentQuery),
+      save: jest
+        .fn()
+        .mockImplementation((value: object) => Promise.resolve(value)),
+    };
     const requests = {
       create: jest.fn().mockImplementation((value: object) => value),
       save: jest.fn().mockImplementation((value: object) =>
@@ -72,7 +92,13 @@ describe('TrustedDeviceEnrollmentRequestService', () => {
       find: jest.fn().mockResolvedValue([]),
     };
     const manager = {
-      getRepository: jest.fn().mockReturnValue(transactionRepository),
+      getRepository: jest
+        .fn()
+        .mockImplementation((entity: unknown) =>
+          entity === TrustedDeviceEnrollment
+            ? transactionEnrollmentRepository
+            : transactionRepository,
+        ),
       query: jest.fn().mockResolvedValue(undefined),
     };
     const dataSource = {
@@ -115,6 +141,7 @@ describe('TrustedDeviceEnrollmentRequestService', () => {
       enrollments,
       packages,
       audit,
+      previousEnrollment,
     };
   }
 
@@ -169,7 +196,7 @@ describe('TrustedDeviceEnrollmentRequestService', () => {
     ).rejects.toBeInstanceOf(ConflictException);
   });
 
-  it('creates a 15-minute ticket only when the approved creator downloads a package', async () => {
+  it('creates a ticket that expires five minutes after approval', async () => {
     const { service, request, enrollments, packages } =
       createService('APPROVED');
     await expect(
@@ -178,28 +205,73 @@ describe('TrustedDeviceEnrollmentRequestService', () => {
       expect.objectContaining({ filename: 'trusted-workstation.zip' }),
     );
     expect(enrollments.create).toHaveBeenCalledTimes(1);
+    expect(enrollments.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        expiresAt: new Date(request.decidedAt!.getTime() + 5 * 60_000),
+      }),
+      administrator,
+      expect.anything(),
+    );
     expect(packages.create).toHaveBeenCalledTimes(1);
     expect(request.status).toBe('PACKAGE_ISSUED');
     expect(request.packageSha256).toBe('A'.repeat(64));
   });
 
-  it.each(['FAILED', 'EXPIRED'] as const)(
-    'reissues a fresh package after %s without a second approval',
+  it('reissues a fresh package within five minutes of the first issue', async () => {
+    const { service, request, enrollments } = createService('FAILED');
+    const firstIssuedAt = new Date(Date.now() - 4 * 60_000);
+    request.decidedAt = firstIssuedAt;
+    request.packageIssuedAt = firstIssuedAt;
+    request.completedAt = new Date();
+    request.failureMessage = 'Previous package failed';
+
+    await expect(
+      service.issuePackage(request.id, administrator),
+    ).resolves.toEqual(
+      expect.objectContaining({ filename: 'trusted-workstation.zip' }),
+    );
+
+    expect(enrollments.create).toHaveBeenCalledTimes(1);
+    expect(request.status).toBe('PACKAGE_ISSUED');
+    expect(request.packageIssuedAt).toBe(firstIssuedAt);
+    expect(request.completedAt).toBeNull();
+    expect(request.failureMessage).toBeNull();
+  });
+
+  it('replaces an unstarted issued package within five minutes', async () => {
+    const { service, request, enrollments, previousEnrollment } =
+      createService('PACKAGE_ISSUED');
+    const firstIssuedAt = new Date(Date.now() - 60_000);
+    request.decidedAt = firstIssuedAt;
+    request.packageIssuedAt = firstIssuedAt;
+    request.enrollmentId = previousEnrollment.id;
+
+    await expect(
+      service.issuePackage(request.id, administrator),
+    ).resolves.toEqual(
+      expect.objectContaining({ filename: 'trusted-workstation.zip' }),
+    );
+
+    expect(enrollments.create).toHaveBeenCalledTimes(1);
+    expect(previousEnrollment.status).toBe('EXPIRED');
+    expect(previousEnrollment.failureMessage).toContain('повторно скачанным');
+    expect(request.packageIssuedAt).toBe(firstIssuedAt);
+  });
+
+  it.each(['APPROVED', 'PACKAGE_ISSUED', 'FAILED'] as const)(
+    'rejects registration after five minutes from approval for %s',
     async (status) => {
       const { service, request, enrollments } = createService(status);
-      request.completedAt = new Date();
-      request.failureMessage = 'Previous package failed';
+      request.decidedAt = new Date(Date.now() - 5 * 60_000 - 1);
+      request.packageIssuedAt = request.decidedAt;
+      if (status === 'PACKAGE_ISSUED') {
+        request.enrollmentId = '550e8400-e29b-41d4-a716-446655440001';
+      }
 
       await expect(
         service.issuePackage(request.id, administrator),
-      ).resolves.toEqual(
-        expect.objectContaining({ filename: 'trusted-workstation.zip' }),
-      );
-
-      expect(enrollments.create).toHaveBeenCalledTimes(1);
-      expect(request.status).toBe('PACKAGE_ISSUED');
-      expect(request.completedAt).toBeNull();
-      expect(request.failureMessage).toBeNull();
+      ).rejects.toThrow('Пятиминутный срок регистрации после согласования');
+      expect(enrollments.create).not.toHaveBeenCalled();
     },
   );
 });

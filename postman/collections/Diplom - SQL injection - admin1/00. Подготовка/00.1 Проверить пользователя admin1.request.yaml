@@ -1,0 +1,11 @@
+$kind: http-request
+description: Проверяет, что Postman использует admin1-testing.pfx и backend определил администратора.
+url: "{{baseUrl}}/ldap/me"
+method: GET
+headers:
+  Accept: application/json
+scripts:
+  - type: afterResponse
+    code: pm.test('Сертификат admin1 принят', () => { pm.response.to.have.status(200); const body = pm.response.json(); pm.expect(body.username).to.eql('admin1'); pm.expect(body.canManageSystem).to.eql(true); });
+    language: text/javascript
+order: 1000

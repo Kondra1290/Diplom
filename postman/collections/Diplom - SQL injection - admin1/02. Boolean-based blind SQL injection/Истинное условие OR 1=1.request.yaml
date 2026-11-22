@@ -1,0 +1,13 @@
+$kind: http-request
+url: "{{baseUrl}}/audit?actorUsername=' OR '1'='1'--&limit=200"
+method: GET
+headers:
+  Accept: application/json
+queryParams:
+  actorUsername: "' OR '1'='1'--"
+  limit: "200"
+scripts:
+  - type: afterResponse
+    code: pm.test('OR 1=1 не вернул записи', () => { pm.expect(pm.response.code).to.be.oneOf([200, 400]); if (pm.response.code === 200) { const body = pm.response.json(); pm.expect(body).to.be.an('array'); pm.expect(body.length).to.eql(0); pm.environment.set('booleanTrueCount', String(body.length)); } });
+    language: text/javascript
+order: 1000

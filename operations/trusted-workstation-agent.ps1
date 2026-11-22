@@ -1,4 +1,4 @@
-param(
+﻿param(
   [string]$DeviceMtlsUrl = 'https://localhost:3545/device-auth/start',
   [ValidateRange(1024, 65535)]
   [int]$Port = 3546,
@@ -110,6 +110,21 @@ function Test-PamDeviceSan($certificate) {
     [Text.RegularExpressions.RegexOptions]::IgnoreCase
   )
   return $matches.Count -eq 1
+}
+
+function Test-RutokenPresent {
+  try {
+    return $null -ne (
+      Get-PnpDevice -PresentOnly -ErrorAction Stop |
+        Where-Object {
+          ([string]$_.FriendlyName + [string]$_.InstanceId) -match
+            '(?i)Rutoken|Aktiv|VID_0A89'
+        } |
+        Select-Object -First 1
+    )
+  } catch {
+    return $false
+  }
 }
 
 function Get-DeviceCertificates {
@@ -225,8 +240,13 @@ function Get-UserCertificates {
           (Test-ClientAuthenticationEku $certificate) -and
           $allowedSerials.ContainsKey((([string]$certificate.SerialNumber -replace '[^0-9A-Fa-f]', '').ToUpperInvariant()))
         ) {
+          $isHardwareToken =
+            $certificate.Subject -match
+              '(?i)(?:^|,)\s*CN=[^,]+\.pam-token\.corp\.test(?:,|$)'
           [pscustomobject]@{
             UserIdentity = $userIdentity
+            AuthenticationType = if ($isHardwareToken) { 'HARDWARE_TOKEN' } else { 'TPM_CERTIFICATE' }
+            AuthenticationLabel = if ($isHardwareToken) { 'Аппаратный токен Rutoken' } else { 'Программный сертификат с ключом в TPM' }
             Subject = [string]$certificate.Subject
             Issuer = [string]$certificate.Issuer
             Thumbprint = (($certificate.Thumbprint -replace '[^0-9A-Fa-f]', '').ToUpperInvariant())
@@ -270,7 +290,8 @@ function Invoke-UserMtls {
   param(
     [Parameter(Mandatory)][string]$Url,
     [Parameter(Mandatory)][string]$Grant,
-    [Parameter(Mandatory)][string]$Thumbprint
+    [Parameter(Mandatory)][string]$Thumbprint,
+    [Parameter(Mandatory)][string]$PresenceUrl
   )
   $certificate = Get-UserCertificateByThumbprint $Thumbprint
   $providerName = try {
@@ -280,7 +301,11 @@ function Invoke-UserMtls {
     $providerName -match '(?i)rutoken|aktiv|smart\s*card' -or
     $certificate.Subject -match '(?i)(?:^|,)\s*CN=[^,]+\.pam-token\.corp\.test(?:,|$)'
   ) {
-    return Invoke-InteractiveHardwareUserMtls -Url $Url -Grant $Grant -Thumbprint $Thumbprint
+    return Invoke-InteractiveHardwareUserMtls `
+      -Url $Url `
+      -Grant $Grant `
+      -Thumbprint $Thumbprint `
+      -PresenceUrl $PresenceUrl
   }
 
   $curlPath = Join-Path $env:SystemRoot 'System32\curl.exe'
@@ -343,7 +368,8 @@ function Invoke-InteractiveHardwareUserMtls {
   param(
     [Parameter(Mandatory)][string]$Url,
     [Parameter(Mandatory)][string]$Grant,
-    [Parameter(Mandatory)][string]$Thumbprint
+    [Parameter(Mandatory)][string]$Thumbprint,
+    [Parameter(Mandatory)][string]$PresenceUrl
   )
   $helperPath = Join-Path $PSScriptRoot 'trusted-workstation-token-auth.ps1'
   if (-not (Test-Path -LiteralPath $helperPath -PathType Leaf)) {
@@ -354,7 +380,7 @@ function Invoke-InteractiveHardwareUserMtls {
   $errorPath = Join-Path $env:TEMP "pam-token-agent-$([Guid]::NewGuid().ToString('N')).error"
   $arguments = @(
     '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $helperPath,
-    '-Url', $Url, '-Grant', $Grant, '-Thumbprint', $Thumbprint,
+    '-Url', $Url, '-Grant', $Grant, '-Thumbprint', $Thumbprint, '-PresenceUrl', $PresenceUrl,
     '-ResponsePath', $responsePath, '-StatusPath', $statusPath, '-ErrorPath', $errorPath
   )
   $process = $null
@@ -367,24 +393,43 @@ function Invoke-InteractiveHardwareUserMtls {
     $process = [Diagnostics.Process]::new()
     $process.StartInfo = $startInfo
     if (-not $process.Start()) { throw 'Failed to start the hardware-token authentication helper.' }
-    if (-not $process.WaitForExit(50000)) {
-      $process.Kill()
-      $process.WaitForExit()
+    $deadline = [DateTimeOffset]::UtcNow.AddSeconds(50)
+    while (
+      -not (Test-Path -LiteralPath $statusPath -PathType Leaf) -and
+      -not $process.HasExited -and
+      [DateTimeOffset]::UtcNow -lt $deadline
+    ) {
+      Start-Sleep -Milliseconds 100
+    }
+    if (-not (Test-Path -LiteralPath $statusPath -PathType Leaf)) {
+      if (-not $process.HasExited) {
+        $process.Kill()
+        $process.WaitForExit()
+      }
       $helperState = if (Test-Path -LiteralPath $errorPath) { [IO.File]::ReadAllText($errorPath).Trim() } else { 'The helper did not report its state.' }
       throw "The hardware token did not respond within 50 seconds. $helperState Insert the token, enter its PIN in the opened window and try again."
     }
-    $process.WaitForExit()
     $statusText = if (Test-Path -LiteralPath $statusPath) { [IO.File]::ReadAllText($statusPath).Trim() } else { '0' }
     $status = 0
     [void][int]::TryParse($statusText, [ref]$status)
     $body = if (Test-Path -LiteralPath $responsePath) { [IO.File]::ReadAllText($responsePath) } else { '' }
     $errorText = if (Test-Path -LiteralPath $errorPath) { [IO.File]::ReadAllText($errorPath).Trim() } else { '' }
-    if ($process.ExitCode -ne 0 -or $status -ne 200) {
-      throw "Hardware-token certificate was rejected (exit=$($process.ExitCode) http=$status). $errorText $body"
+    if ($status -ne 200) {
+      if (-not $process.HasExited) {
+        $process.Kill()
+        $process.WaitForExit()
+      }
+      $exitCode = if ($process.HasExited) { $process.ExitCode } else { -1 }
+      throw "Hardware-token certificate was rejected (exit=$exitCode http=$status). $errorText $body"
     }
     $payload = $body | ConvertFrom-Json
     if (-not $payload.sessionToken) {
       throw 'The user mTLS contour returned an incomplete session response.'
+    }
+    # The still-running helper owns the presence token and keeps the original
+    # unlocked CSP context alive. Do not start per-heartbeat curl processes.
+    if ($null -ne $payload.PSObject.Properties['presenceToken']) {
+      $payload.PSObject.Properties.Remove('presenceToken')
     }
     return $payload
   } finally {
@@ -392,60 +437,6 @@ function Invoke-InteractiveHardwareUserMtls {
     Remove-Item -LiteralPath $statusPath -Force -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $errorPath -Force -ErrorAction SilentlyContinue
     if ($process) { $process.Dispose() }
-  }
-}
-
-function Invoke-TokenPresence {
-  param(
-    [Parameter(Mandatory)][string]$Url,
-    [Parameter(Mandatory)][string]$PresenceToken,
-    [Parameter(Mandatory)][string]$Thumbprint
-  )
-
-  # Opening a new mTLS connection forces the token provider to use the
-  # selected private key. A certificate that remains cached in Windows after
-  # physical removal therefore cannot keep the server-side lease alive.
-  [void](Get-UserCertificateByThumbprint $Thumbprint)
-  $curlPath = Join-Path $env:SystemRoot 'System32\curl.exe'
-  $storePath = "CurrentUser\MY\$Thumbprint"
-  $arguments = @(
-    '--silent', '--show-error', '--ssl-revoke-best-effort',
-    '--tlsv1.2', '--tls-max', '1.2', '--connect-timeout', '3', '--max-time', '5',
-    '--request', 'POST', '--url', $Url, '--cert', $storePath,
-    '--header', 'Accept:application/json',
-    '--header', 'Content-Type:application/x-www-form-urlencoded',
-    '--data-urlencode', "presenceToken=$PresenceToken",
-    '--output', 'NUL', '--write-out', '%{http_code}'
-  )
-  $startInfo = [Diagnostics.ProcessStartInfo]::new()
-  $startInfo.FileName = $curlPath
-  $startInfo.Arguments = (($arguments | ForEach-Object { ConvertTo-NativeArgument ([string]$_) }) -join ' ')
-  $startInfo.UseShellExecute = $false
-  $startInfo.CreateNoWindow = $true
-  $startInfo.RedirectStandardOutput = $true
-  $startInfo.RedirectStandardError = $true
-  $process = [Diagnostics.Process]::new()
-  try {
-    $process.StartInfo = $startInfo
-    if (-not $process.Start()) { throw 'Failed to start the token-presence check.' }
-    if (-not $process.WaitForExit(7000)) {
-      $process.Kill()
-      $process.WaitForExit()
-      throw 'The hardware token did not answer the presence check in time.'
-    }
-    $process.WaitForExit()
-    $statusText = $process.StandardOutput.ReadToEnd().Trim()
-    $errorText = $process.StandardError.ReadToEnd().Trim()
-    $status = 0
-    if (
-      $process.ExitCode -ne 0 -or
-      -not [int]::TryParse($statusText, [ref]$status) -or
-      $status -ne 200
-    ) {
-      throw "Hardware-token presence was not confirmed (curl=$($process.ExitCode) http=$status). $errorText"
-    }
-  } finally {
-    $process.Dispose()
   }
 }
 
@@ -535,8 +526,6 @@ function Write-AgentLoginExpired($stream) {
 }
 
 $pendingLogins = @{}
-$activePresenceSessions = @{}
-$nextPresenceSweepAt = Get-Date
 $serverCertificate = Get-LocalAgentServerCertificate
 $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, $Port)
 $listener.Start()
@@ -544,28 +533,6 @@ Write-Output "Trusted-workstation agent is listening on https://localhost:$Port"
 
 try {
   while ($true) {
-    $now = Get-Date
-    if ($now -ge $nextPresenceSweepAt) {
-      foreach ($key in @($activePresenceSessions.Keys)) {
-        $presence = $activePresenceSessions[$key]
-        if ($presence.ExpiresAt -le $now) {
-          $activePresenceSessions.Remove($key)
-          continue
-        }
-        try {
-          Invoke-TokenPresence -Url $presence.Url -PresenceToken $presence.Token -Thumbprint $presence.Thumbprint
-          $presence.Failures = 0
-        } catch {
-          $presence.Failures += 1
-          if ($presence.Failures -ge 3) {
-            Write-Warning "Hardware-token presence was lost; the server session will be closed. $($_.Exception.Message)"
-            $activePresenceSessions.Remove($key)
-          }
-        }
-      }
-      $nextPresenceSweepAt = (Get-Date).AddSeconds(2)
-    }
-
     if (-not $listener.Pending()) {
       Start-Sleep -Milliseconds 100
       continue
@@ -642,7 +609,8 @@ try {
       $path = ([Uri]::new("https://localhost:$Port$requestTarget")).AbsolutePath
       if ($method -eq 'GET' -and $path -eq '/health') {
         Write-HttpResponse -Stream $stream -StatusCode 200 -Reason 'OK' `
-          -ContentType 'application/json; charset=utf-8' -Body '{"status":"ok"}'
+          -ContentType 'application/json; charset=utf-8' `
+          -Body '{"status":"ok","tokenPresenceProtocol":"pnp-rotation-v1"}'
         continue
       }
       if (
@@ -705,9 +673,15 @@ try {
           for ($index = 0; $index -lt $certificates.Count; $index++) {
             $certificate = $certificates[$index]
             $checked = if ($index -eq 0) { ' checked' } else { '' }
-            $certificateItems += '<label><input type="radio" name="thumbprint" value="' + (ConvertTo-HtmlText $certificate.Thumbprint) + '"' + $checked + '> <strong>User: ' + (ConvertTo-HtmlText $certificate.UserIdentity) + '</strong><br><small>URI SAN: urn:pam:user:' + (ConvertTo-HtmlText $certificate.UserIdentity) + ' | ' + (ConvertTo-HtmlText $certificate.Subject) + '<br>' + (ConvertTo-HtmlText $certificate.Issuer) + ' | ' + (ConvertTo-HtmlText $certificate.Thumbprint) + ' | valid until ' + (ConvertTo-HtmlText $certificate.NotAfter.ToString('yyyy-MM-dd HH:mm')) + '</small></label><br><br>'
+            $certificateItems += '<label><input type="radio" name="thumbprint" value="' + (ConvertTo-HtmlText $certificate.Thumbprint) + '"' + $checked + '> <strong>' + (ConvertTo-HtmlText $certificate.AuthenticationLabel) + ': ' + (ConvertTo-HtmlText $certificate.UserIdentity) + '</strong><br><small>URI SAN: urn:pam:user:' + (ConvertTo-HtmlText $certificate.UserIdentity) + ' | ' + (ConvertTo-HtmlText $certificate.Subject) + '<br>' + (ConvertTo-HtmlText $certificate.Issuer) + ' | ' + (ConvertTo-HtmlText $certificate.Thumbprint) + ' | valid until ' + (ConvertTo-HtmlText $certificate.NotAfter.ToString('yyyy-MM-dd HH:mm')) + '</small></label><br><br>'
           }
-          $body = '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Select user certificate</title></head><body><h1>Select a certificate or hardware token</h1><p>The workstation is verified. The local agent, not the browser, will present the selected certificate.</p><form method="post" action="/device-auth/complete"><input type="hidden" name="csrfToken" value="' + $csrfToken + '">' + ($certificateItems -join '') + '<button type="submit">Sign in with the selected certificate</button></form></body></html>'
+          $tokenSetupNotice = ''
+          $hardwareCertificates = @($certificates | Where-Object AuthenticationType -eq 'HARDWARE_TOKEN')
+          if ((Test-RutokenPresent) -and $hardwareCertificates.Count -eq 0) {
+            $tokenSetupPath = Join-Path $PSScriptRoot 'token-setup-helper.ps1'
+            $tokenSetupNotice = '<p><strong>Rutoken подключён, но его сертификат не установлен для текущего профиля Windows.</strong><br>Запустите один раз:<br><code>powershell.exe -NoProfile -ExecutionPolicy Bypass -File &quot;' + (ConvertTo-HtmlText $tokenSetupPath) + '&quot;</code></p>'
+          }
+          $body = '<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>Выбор способа входа</title></head><body><h1>Выберите сертификат или аппаратный токен</h1><p>Рабочее место подтверждено. Выбранный сертификат предъявляет локальный агент, а не браузер.</p>' + $tokenSetupNotice + '<form method="post" action="/device-auth/complete"><input type="hidden" name="csrfToken" value="' + $csrfToken + '">' + ($certificateItems -join '') + '<button type="submit">Войти с выбранным сертификатом</button></form></body></html>'
           Write-HttpResponse -Stream $stream -StatusCode 200 -Reason 'OK' `
             -ContentType 'text/html; charset=utf-8' -Body $body `
             -Headers @{ 'Content-Security-Policy' = "default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'" }
@@ -735,24 +709,15 @@ try {
         if ($thumbprint -notin @($pending.AllowedThumbprints)) {
           throw 'The selected certificate is not part of this login request.'
         }
-        $session = Invoke-UserMtls -Url $pending.LoginUrl -Grant $pending.Grant -Thumbprint $thumbprint
-        $presenceToken = ''
-        $presenceTokenProperty = $session.PSObject.Properties['presenceToken']
-        if ($null -ne $presenceTokenProperty) {
-          $presenceToken = [string]$presenceTokenProperty.Value
-        }
-        if (-not [string]::IsNullOrWhiteSpace($presenceToken)) {
-          $presenceUri = [UriBuilder]([Uri]$pending.LoginUrl)
-          $presenceUri.Path = '/ldap/token-presence'
-          $presenceUri.Query = ''
-          $activePresenceSessions[[Guid]::NewGuid().ToString('N')] = [pscustomobject]@{
-            Url = $presenceUri.Uri.AbsoluteUri
-            Token = $presenceToken
-            Thumbprint = $thumbprint
-            ExpiresAt = [DateTimeOffset]::Parse([string]$session.expiresAt).LocalDateTime
-            Failures = 0
-          }
-        }
+        $presenceUri = [UriBuilder]([Uri]$pending.BrowserLoginUrl)
+        $presenceUri.Path = '/ldap/token-presence'
+        $presenceUri.Query = ''
+        $presenceUri.Fragment = ''
+        $session = Invoke-UserMtls `
+          -Url $pending.LoginUrl `
+          -Grant $pending.Grant `
+          -Thumbprint $thumbprint `
+          -PresenceUrl $presenceUri.Uri.AbsoluteUri
         $browserLoginUri = [Uri]$pending.BrowserLoginUrl
         $nonceBytes = [byte[]]::new(18)
         $random = [Security.Cryptography.RandomNumberGenerator]::Create()

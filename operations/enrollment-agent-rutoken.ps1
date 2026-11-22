@@ -81,7 +81,7 @@ function Invoke-EnrollmentAgentApi {
     Uri = "$($ApiUrl.TrimEnd('/'))$Path"
     Headers = @{
       Accept = 'application/json'
-      Authorization = "Bearer $script:enrollmentSecret"
+      Authorization = "Bearer $script:runtimeEnrollmentSecret"
     }
   }
   if ($null -ne $Body) {
@@ -104,16 +104,103 @@ function Invoke-EnrollmentAgentApi {
 }
 
 function Get-RutokenContainerNames {
-  $containerOutput = (& certutil.exe -user -key -csp $ProviderName 2>&1 | Out-String)
-  if ($LASTEXITCODE -ne 0) {
-    throw "Could not enumerate key containers for '$ProviderName': $($containerOutput.Trim())"
+  # certutil.exe -key loads the provider's stale default-container entries and
+  # can show a blocking "connect Rutoken" dialog.  The enrollment flow only
+  # needs a silent before/after list of names, so use CryptoAPI directly.
+  if ($null -eq ('PamEnrollmentSilentCspEnumerator' -as [type])) {
+    Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Text;
+
+public static class PamEnrollmentSilentCspEnumerator
+{
+    private const uint ProviderTypeRsaFull = 1;
+    private const uint VerifyContext = 0xF0000000;
+    private const uint Silent = 0x00000040;
+    private const uint EnumerateContainers = 2;
+    private const uint First = 1;
+    private const uint Next = 2;
+    private const int NoMoreItems = 259;
+
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool CryptAcquireContextW(
+        out IntPtr provider,
+        string container,
+        string providerName,
+        uint providerType,
+        uint flags);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool CryptGetProvParam(
+        IntPtr provider,
+        uint parameter,
+        byte[] data,
+        ref uint dataLength,
+        uint flags);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool CryptReleaseContext(IntPtr provider, uint flags);
+
+    public static string[] Enumerate(string providerName)
+    {
+        IntPtr provider;
+        if (!CryptAcquireContextW(
+                out provider,
+                null,
+                providerName,
+                ProviderTypeRsaFull,
+                VerifyContext | Silent))
+        {
+            throw new Win32Exception(Marshal.GetLastWin32Error());
+        }
+
+        try
+        {
+            var names = new List<string>();
+            uint enumerationFlag = First;
+            while (true)
+            {
+                var buffer = new byte[4096];
+                uint length = (uint)buffer.Length;
+                if (!CryptGetProvParam(
+                        provider,
+                        EnumerateContainers,
+                        buffer,
+                        ref length,
+                        enumerationFlag))
+                {
+                    int error = Marshal.GetLastWin32Error();
+                    if (error == NoMoreItems)
+                    {
+                        break;
+                    }
+                    throw new Win32Exception(error);
+                }
+
+                int terminator = Array.IndexOf(buffer, (byte)0, 0, (int)length);
+                int nameLength = terminator >= 0 ? terminator : (int)length;
+                string name = Encoding.Default.GetString(buffer, 0, nameLength).Trim();
+                if (name.Length > 0)
+                {
+                    names.Add(name);
+                }
+                enumerationFlag = Next;
+            }
+            return names.ToArray();
+        }
+        finally
+        {
+            CryptReleaseContext(provider, 0);
+        }
+    }
+}
+'@
   }
-  return @(
-    [regex]::Matches(
-      $containerOutput,
-      '(?m)^\s{2}(?<name>[^\r\n\[]+?)(?:\s+\[[^\r\n]*\])?\r?\n\s{2}RSA\s*$'
-    ) | ForEach-Object { $_.Groups['name'].Value.Trim() }
-  )
+
+  return @([PamEnrollmentSilentCspEnumerator]::Enumerate($ProviderName))
 }
 
 try {
@@ -121,22 +208,22 @@ try {
     $secureTicket = Read-Host 'Одноразовый билет службы регистрации аппаратных токенов' -AsSecureString
     $ticketPointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secureTicket)
     try {
-      $script:enrollmentSecret = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($ticketPointer)
+      $script:runtimeEnrollmentSecret = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($ticketPointer)
     } finally {
       [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ticketPointer)
     }
   } else {
-    $script:enrollmentSecret = $EnrollmentSecret
+    $script:runtimeEnrollmentSecret = $EnrollmentSecret
   }
-  if ($script:enrollmentSecret -notmatch '^[A-Za-z0-9_-]{43}$') {
+  if ($script:runtimeEnrollmentSecret -notmatch '^[A-Za-z0-9_-]{43}$') {
     throw 'Одноразовый билет службы регистрации аппаратных токенов имеет неверный формат.'
   }
   $claimedRun = Invoke-EnrollmentAgentApi `
     -Method POST `
     -Path "/enrollment-agent/jobs/$RequestId/claim" `
     -Body @{}
-  $script:enrollmentSecret = [string]$claimedRun.executionSecret
-  if ($script:enrollmentSecret -notmatch '^[A-Za-z0-9_-]{43}$') {
+  $script:runtimeEnrollmentSecret = [string]$claimedRun.executionSecret
+  if ($script:runtimeEnrollmentSecret -notmatch '^[A-Za-z0-9_-]{43}$') {
     throw 'Сервер не вернул временный ключ выполнения регистрации.'
   }
   $job = $claimedRun.enrollment
@@ -372,14 +459,15 @@ OID=1.3.6.1.5.5.7.3.2
   Write-Output "Установленный сертификат: $($installed.FriendlyName)"
   Write-Output "Серийный номер сертификата: $($installed.SerialNumber)"
   Write-Output 'Токен зарезервирован и ожидает первого входа владельца. До первого успешного входа он не считается активной привязкой.'
-  if ($job.activationExpiresAt) {
-    Write-Output "Выполнить первый вход необходимо до: $($job.activationExpiresAt)"
+  if ($completed.activationExpiresAt) {
+    $activationDeadline = ([DateTimeOffset]$completed.activationExpiresAt).ToLocalTime()
+    Write-Output "Выполнить первый вход необходимо до: $($activationDeadline.ToString('yyyy-MM-dd HH:mm:ss zzz'))"
   }
   Write-Output 'Полностью перезапустите браузер и сразу войдите с новым сертификатом аппаратного токена.'
   Write-Output 'PIN-код и закрытый ключ не передавались серверу и не записывались в проект.'
 } catch {
   $registrationError = $_
-  if (-not $registrationCompleted -and $script:enrollmentSecret -match '^[A-Za-z0-9_-]{43}$') {
+  if (-not $registrationCompleted -and $script:runtimeEnrollmentSecret -match '^[A-Za-z0-9_-]{43}$') {
     try {
       Invoke-EnrollmentAgentApi `
         -Method POST `
@@ -413,9 +501,13 @@ OID=1.3.6.1.5.5.7.3.2
     & certutil.exe -user -csp $ProviderName -delkey $containerName 2>$null | Out-Null
   }
   if (Test-Path -LiteralPath $temporaryDirectory) {
-    Remove-Item -LiteralPath $temporaryDirectory -Recurse -Force
+    # Registration has already been committed at this point. A middleware
+    # process can briefly retain a handle to a CSR or certificate file; a
+    # best-effort cleanup failure must not turn a successful enrollment into a
+    # reported failure.
+    Remove-Item -LiteralPath $temporaryDirectory -Recurse -Force -ErrorAction SilentlyContinue
   }
-  $script:enrollmentSecret = $null
+  Remove-Variable -Name runtimeEnrollmentSecret -Scope Script -Force -ErrorAction SilentlyContinue
   Remove-Variable -Name EnrollmentSecret -Scope Script -Force -ErrorAction SilentlyContinue
   if ($DownloadedEnrollmentScript -and -not [string]::IsNullOrWhiteSpace($PSCommandPath)) {
     Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue

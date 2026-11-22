@@ -1,0 +1,19 @@
+$kind: http-request
+name: "[CLEANUP] 06.3 Отменить SQLi-тестовую заявку"
+url: "{{baseUrl}}/admin/trusted-devices/enrollment-requests/:enrollmentId/cancel"
+method: POST
+headers:
+  Accept: application/json
+  X-CSRF-Token: "{{csrfToken}}"
+pathVariables:
+  enrollmentId: "{{sqlInjectionEnrollmentId}}"
+scripts:
+  - type: beforeRequest
+    code: if (!pm.environment.get('sqlInjectionEnrollmentId')) { pm.execution.skipRequest(); }
+    language: text/javascript
+  - type: afterResponse
+    code: |-
+      pm.test('SQLi-тестовая заявка отменена', () => pm.expect(pm.response.code).to.be.oneOf([200, 201]));
+      pm.environment.unset('sqlInjectionEnrollmentId');
+    language: text/javascript
+order: 3000

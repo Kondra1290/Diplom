@@ -384,11 +384,19 @@ describe('LdapController administrator login', () => {
     ).resolves.toEqual({ present: true });
   });
 
-  it('confirms a session lease only through a freshly presented hardware certificate', async () => {
+  it('confirms a session lease with a rotating hardware-token marker', async () => {
+    expect(
+      Reflect.getMetadata(
+        '__httpCode__',
+        LdapController.prototype.confirmHardwareTokenPresence,
+      ),
+    ).toBe(200);
+    const nextPresenceToken = 'N'.repeat(43);
     const trustedDevices = {
       confirmTokenPresence: jest.fn().mockResolvedValue({
         sessionId: 'session-id',
         expiresAt: new Date('2030-01-01T00:00:00Z'),
+        presenceToken: nextPresenceToken,
       }),
     };
     const controller = new LdapController(
@@ -396,46 +404,31 @@ describe('LdapController administrator login', () => {
       undefined,
       trustedDevices as never,
     );
-    const request = {
-      clientCertificatePresented: true,
-      clientCertificateKind: 'REGISTERED_HARDWARE_TOKEN',
-    } as AuthenticatedRequest;
-
     await expect(
       controller.confirmHardwareTokenPresence(
-        'petrov',
-        'AA11',
         'P'.repeat(43),
         '192.0.2.10',
-        request,
       ),
     ).resolves.toEqual({
       present: true,
       expiresAt: '2030-01-01T00:00:00.000Z',
+      presenceToken: nextPresenceToken,
     });
     expect(trustedDevices.confirmTokenPresence).toHaveBeenCalledWith(
       'P'.repeat(43),
-      'petrov',
-      'AA11',
       '192.0.2.10',
     );
   });
 
-  it('does not accept a cookie-only request as hardware-token presence', async () => {
+  it('does not accept a presence request without a marker', async () => {
     const controller = new LdapController({} as LdapService, undefined, {
       confirmTokenPresence: jest.fn(),
     } as never);
 
     await expect(
       controller.confirmHardwareTokenPresence(
-        'petrov',
-        'AA11',
-        'P'.repeat(43),
+        undefined,
         '192.0.2.10',
-        {
-          clientCertificatePresented: false,
-          clientCertificateKind: 'REGISTERED_HARDWARE_TOKEN',
-        } as AuthenticatedRequest,
       ),
     ).rejects.toBeInstanceOf(UnauthorizedException);
   });

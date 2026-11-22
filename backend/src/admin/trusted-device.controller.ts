@@ -85,7 +85,7 @@ export class TrustedDeviceController {
     response.setHeader('X-Package-SHA256', bundle.sha256);
     response.setHeader('Cache-Control', 'no-store');
     return new StreamableFile(bundle.buffer, {
-      type: 'application/zip',
+      type: 'application/octet-stream',
       disposition: `attachment; filename="${bundle.filename}"`,
       length: bundle.buffer.length,
     });

@@ -202,9 +202,25 @@ const TRUSTED_DEVICE_ENROLLMENT_STATUS_LABELS: Record<
   CANCELLED: "Отменена",
   PACKAGE_ISSUED: "Пакет выдан — ожидается установка",
   COMPLETED: "Регистрация завершена",
-  EXPIRED: "Пакет истёк",
+  EXPIRED: "Срок регистрации истёк",
   FAILED: "Ошибка регистрации",
 };
+const TRUSTED_DEVICE_APPROVAL_TTL_MS = 5 * 60 * 1000;
+
+function canReissueTrustedDevicePackage(
+  item: TrustedDeviceEnrollmentRequest,
+): boolean {
+  if (
+    !item.decidedAt ||
+    !["APPROVED", "PACKAGE_ISSUED", "FAILED"].includes(item.status)
+  ) {
+    return false;
+  }
+  return (
+    new Date(item.decidedAt).getTime() + TRUSTED_DEVICE_APPROVAL_TTL_MS >
+    Date.now()
+  );
+}
 const TRUSTED_DEVICE_ASSURANCE_LABELS: Record<
   TrustedDevice["assuranceLevel"],
   string
@@ -611,7 +627,7 @@ export function TokenEnrollmentPanels({
           method: "POST",
           cache: "no-store",
           credentials: "include",
-          headers: { Accept: "application/zip" },
+          headers: { Accept: "application/octet-stream" },
         },
       );
       if (!response.ok) {
@@ -627,7 +643,7 @@ export function TokenEnrollmentPanels({
       const disposition = response.headers.get("Content-Disposition") ?? "";
       const filename =
         disposition.match(/filename="([^"]+)"/i)?.[1] ??
-        `trusted-workstation-${item.id.slice(0, 8)}.zip`;
+        `trusted-workstation-${item.id.slice(0, 8)}.cmd`;
       const checksum = response.headers.get("X-Package-SHA256") ?? "";
       const downloadUrl = URL.createObjectURL(await response.blob());
       const link = document.createElement("a");
@@ -638,7 +654,7 @@ export function TokenEnrollmentPanels({
       link.remove();
       URL.revokeObjectURL(downloadUrl);
       setMessage(
-        `Автономный пакет скачан. SHA-256: ${checksum || "см. запись заявки после обновления"}. Распакуйте ZIP на новой машине и выполните одну команду: powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\\Enroll-TrustedWorkstation.ps1"`,
+        `Единый установочный файл скачан. SHA-256: ${checksum || "см. запись заявки после обновления"}. Перенесите файл на новое рабочее место и запустите его. Распаковка, регистрация TPM, установка сертификатов, локального агента и помощника Рутокена выполняются автоматически.`,
       );
       await refresh(true);
     } catch (caught) {
@@ -863,9 +879,15 @@ export function TokenEnrollmentPanels({
                     )
                   }
                 >
-                  <option value="NEW">Новый токен</option>
-                  <option value="REENROLL">Перевыпуск</option>
-                  <option value="REPLACE">Замена</option>
+                  <option value="NEW">
+                    Новый токен (ранее не регистрировался)
+                  </option>
+                  <option value="REENROLL">
+                    Перевыпуск (тот же физический токен)
+                  </option>
+                  <option value="REPLACE">
+                    Замена (другой токен пользователя)
+                  </option>
                 </select>
               </label>
               <label>
@@ -1291,10 +1313,19 @@ export function TokenEnrollmentPanels({
                       <small>Сертификат: {item.validityDays} дн.</small>
                       {item.packageIssuedAt && (
                         <small>
-                          Пакет выдан:{" "}
+                          Пакет впервые выдан:{" "}
                           {new Date(item.packageIssuedAt).toLocaleString(
                             "ru-RU",
                           )}
+                        </small>
+                      )}
+                      {item.decidedAt && item.status !== "REJECTED" && (
+                        <small>
+                          Завершить регистрацию до:{" "}
+                          {new Date(
+                            new Date(item.decidedAt).getTime() +
+                              TRUSTED_DEVICE_APPROVAL_TTL_MS,
+                          ).toLocaleString("ru-RU")}
                         </small>
                       )}
                     </td>
@@ -1366,9 +1397,7 @@ export function TokenEnrollmentPanels({
                           Отменить заявку
                         </button>
                       ) : mode === "admin" &&
-                        ["APPROVED", "FAILED", "EXPIRED"].includes(
-                          item.status,
-                        ) &&
+                        canReissueTrustedDevicePackage(item) &&
                         item.requestedBy.toLowerCase() ===
                           currentUsername?.toLowerCase() ? (
                         <button
@@ -1380,7 +1409,9 @@ export function TokenEnrollmentPanels({
                         >
                           {item.status === "APPROVED"
                             ? "Скачать пакет регистрации"
-                            : "Повторить регистрацию и скачать новый пакет"}
+                            : item.status === "PACKAGE_ISSUED"
+                              ? "Скачать новый пакет повторно"
+                              : "Повторить регистрацию и скачать новый пакет"}
                         </button>
                       ) : (
                         "—"

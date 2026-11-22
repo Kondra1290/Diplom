@@ -42,7 +42,7 @@ export class TrustedDeviceEnrollmentService {
   ) {}
 
   async create(
-    input: { name: string; validityDays: number },
+    input: { name: string; validityDays: number; expiresAt: Date },
     context: AdministrationContext,
     manager?: EntityManager,
   ) {
@@ -56,7 +56,7 @@ export class TrustedDeviceEnrollmentService {
         status: 'READY',
         validityDays: input.validityDays,
         requestedBy: context.actor.username,
-        expiresAt: new Date(Date.now() + 15 * 60_000),
+        expiresAt: input.expiresAt,
         ticketSecretHash: this.hash(secret),
         ticketConsumedAt: null,
         runSecretHash: null,
@@ -161,16 +161,16 @@ export class TrustedDeviceEnrollmentService {
       );
     }
     const actor = await this.ldap.findIdentity(row.requestedBy);
-    const device = await this.devices.activate(row.deviceId, proof, {
-      actor,
-      ipAddress,
-    });
+    const device = await this.devices.verifyEnrollmentProof(
+      row.deviceId,
+      proof,
+    );
     const request = await this.enrollmentRequests.findOneBy({
       enrollmentId: row.id,
     });
     const reportSecret = request ? randomBytes(32).toString('base64url') : null;
-    row.status = 'COMPLETED';
-    row.completedAt = new Date();
+    row.status = 'INSTALLATION_PENDING';
+    row.completedAt = null;
     row.runSecretHash = null;
     row.reportSecretHash = reportSecret ? this.hash(reportSecret) : null;
     await this.enrollments.save(row);
@@ -184,7 +184,8 @@ export class TrustedDeviceEnrollmentService {
   ): Promise<{ status: 'COMPLETED' }> {
     const row = await this.loadSensitive(id);
     if (
-      row.status !== 'COMPLETED' ||
+      row.status !== 'INSTALLATION_PENDING' ||
+      row.expiresAt.getTime() <= Date.now() ||
       !row.reportSecretHash ||
       !this.matches(secret, row.reportSecretHash) ||
       row.claimedIp !== this.normalizeIp(ipAddress)
@@ -204,8 +205,16 @@ export class TrustedDeviceEnrollmentService {
     request.status = 'COMPLETED';
     request.completedAt = new Date();
     request.failureMessage = null;
+    row.status = 'COMPLETED';
+    row.completedAt = request.completedAt;
     row.reportSecretHash = null;
+    const actor = await this.ldap.findIdentity(row.requestedBy);
     await this.dataSource.transaction(async (manager) => {
+      await this.devices.activateVerifiedEnrollment(
+        row.deviceId,
+        { actor, ipAddress },
+        manager,
+      );
       await manager.getRepository(TrustedDeviceEnrollment).save(row);
       await manager.getRepository(TrustedDeviceEnrollmentRequest).save(request);
       await this.audit.record(
@@ -241,7 +250,7 @@ export class TrustedDeviceEnrollmentService {
         !!row.runSecretHash &&
         this.matches(secret, row.runSecretHash) &&
         row.claimedIp === normalizedIp) ||
-      (row.status === 'COMPLETED' &&
+      (row.status === 'INSTALLATION_PENDING' &&
         !!row.reportSecretHash &&
         this.matches(secret, row.reportSecretHash) &&
         row.claimedIp === normalizedIp);

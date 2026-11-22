@@ -1,0 +1,16 @@
+$kind: http-request
+description: Автоматически выбирает первую активную сессию, launchUrl которой начинается с /postgres/.
+url: "{{baseUrl}}/access/sessions"
+method: GET
+headers:
+  Accept: application/json
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Список сессий получен', () => { pm.response.to.have.status(200); pm.expect(pm.response.json()).to.be.an('array'); });
+      const body = pm.response.json();
+      const postgresSession = body.find(item => typeof item?.session?.launchUrl === 'string' && item.session.launchUrl.startsWith('/postgres/'));
+      if (postgresSession?.session?.sessionId) { pm.environment.set('postgresSessionId', postgresSession.session.sessionId); }
+      pm.test('Активная PostgreSQL-сессия найдена', () => { pm.expect(postgresSession, 'Сначала откройте PostgreSQL-сессию под petrov в браузере').to.exist; pm.expect(pm.environment.get('postgresSessionId')).to.match(/^[0-9a-f-]{36}$/i); });
+    language: text/javascript
+order: 2000
