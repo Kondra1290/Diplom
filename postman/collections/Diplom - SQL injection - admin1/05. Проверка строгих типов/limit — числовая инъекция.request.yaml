@@ -7,6 +7,10 @@ queryParams:
   limit: 1 OR 1=1
 scripts:
   - type: afterResponse
-    code: pm.test('limit отклонён до SQL', () => pm.response.to.have.status(400));
+    code: "pm.test('limit отклонён до SQL', () => pm.response.to.have.status(400));\r
+
+      \r
+
+      console.log(\"Response Body:\", pm.response.text());"
     language: text/javascript
 order: 1000

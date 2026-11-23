@@ -8,6 +8,10 @@ queryParams:
   limit: "200"
 scripts:
   - type: afterResponse
-    code: pm.test('AND 1=2 не вернул записи', () => { pm.expect(pm.response.code).to.be.oneOf([200, 400]); if (pm.response.code === 200) { const body = pm.response.json(); pm.expect(body).to.be.an('array'); pm.expect(body.length).to.eql(0); const trueCount = pm.environment.get('booleanTrueCount'); if (trueCount !== undefined && trueCount !== '') pm.expect(body.length).to.eql(Number(trueCount)); } });
+    code: "pm.test('AND 1=2 не вернул записи', () => { pm.expect(pm.response.code).to.be.oneOf([200, 400]); if (pm.response.code === 200) { const body = pm.response.json(); pm.expect(body).to.be.an('array'); pm.expect(body.length).to.eql(0); const trueCount = pm.environment.get('booleanTrueCount'); if (trueCount !== undefined && trueCount !== '') pm.expect(body.length).to.eql(Number(trueCount)); } });\r
+
+      \r
+
+      console.log(\"Response Body:\", pm.response.text());"
     language: text/javascript
 order: 2000

@@ -7,6 +7,10 @@ queryParams:
   eventType: LOGIN' OR '1'='1'--
 scripts:
   - type: afterResponse
-    code: pm.test('eventType отклонён DTO-валидацией', () => pm.response.to.have.status(400));
+    code: "pm.test('eventType отклонён DTO-валидацией', () => pm.response.to.have.status(400));\r
+
+      \r
+
+      console.log(\"Response Body:\", pm.response.text());"
     language: text/javascript
 order: 3000

@@ -8,6 +8,10 @@ queryParams:
   limit: "200"
 scripts:
   - type: afterResponse
-    code: pm.test('Кавычка обработана безопасно', () => { pm.expect(pm.response.code).to.be.oneOf([200, 400]); if (pm.response.code === 200) { const body = pm.response.json(); pm.expect(body).to.be.an('array'); pm.expect(body.length).to.eql(0); } });
+    code: "pm.test('Кавычка обработана безопасно', () => { pm.expect(pm.response.code).to.be.oneOf([200, 400]); if (pm.response.code === 200) { const body = pm.response.json(); pm.expect(body).to.be.an('array'); pm.expect(body.length).to.eql(0); } });\r
+
+      \r
+
+      console.log(\"Response Body:\", pm.response.text());"
     language: text/javascript
 order: 2000

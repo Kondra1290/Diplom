@@ -7,6 +7,10 @@ queryParams:
   offset: 0; SELECT pg_sleep(3)--
 scripts:
   - type: afterResponse
-    code: pm.test('offset отклонён до SQL', () => { pm.response.to.have.status(400); pm.expect(pm.response.responseTime).to.be.below(Number(pm.environment.get('maxResponseTimeMs') || 2500)); });
+    code: "pm.test('offset отклонён до SQL', () => { pm.response.to.have.status(400); pm.expect(pm.response.responseTime).to.be.below(Number(pm.environment.get('maxResponseTimeMs') || 2500)); });\r
+
+      \r
+
+      console.log(\"Response Body:\", pm.response.text());"
     language: text/javascript
 order: 2000

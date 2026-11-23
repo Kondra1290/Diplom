@@ -11,5 +11,7 @@ scripts:
     code: |-
       pm.test('Контрольный запрос выполнен', () => { pm.response.to.have.status(200); pm.expect(pm.response.json()).to.be.an('array'); });
       pm.environment.set('controlResponseTimeMs', String(pm.response.responseTime));
+
+      console.log("Response Body:", pm.response.text());
     language: text/javascript
 order: 1000

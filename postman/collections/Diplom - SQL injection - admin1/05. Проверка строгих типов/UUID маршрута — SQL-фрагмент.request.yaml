@@ -7,6 +7,10 @@ pathVariables:
   sessionId: 00000000-0000-0000-0000-000000000000%27%20OR%20%271%27=%271
 scripts:
   - type: afterResponse
-    code: pm.test('Некорректный UUID отклонён ParseUUIDPipe', () => pm.response.to.have.status(400));
+    code: "pm.test('Некорректный UUID отклонён ParseUUIDPipe', () => pm.response.to.have.status(400));\r
+
+      \r
+
+      console.log(\"Response Body:\", pm.response.text());"
     language: text/javascript
 order: 4000

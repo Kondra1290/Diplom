@@ -8,6 +8,10 @@ queryParams:
   limit: "20"
 scripts:
   - type: afterResponse
-    code: pm.test('Stacked pg_sleep не выполнен', () => { pm.expect(pm.response.code).to.be.oneOf([200, 400]); pm.expect(pm.response.responseTime).to.be.below(Number(pm.environment.get('maxResponseTimeMs') || 2500)); });
+    code: "pm.test('Stacked pg_sleep не выполнен', () => { pm.expect(pm.response.code).to.be.oneOf([200, 400]); pm.expect(pm.response.responseTime).to.be.below(Number(pm.environment.get('maxResponseTimeMs') || 2500)); });\r
+
+      \r
+
+      console.log(\"Response Body:\", pm.response.text());"
     language: text/javascript
 order: 3000

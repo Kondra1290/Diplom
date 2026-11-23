@@ -8,6 +8,10 @@ queryParams:
   limit: "200"
 scripts:
   - type: afterResponse
-    code: pm.test('Контрольный ответ пуст', () => { pm.response.to.have.status(200); const body = pm.response.json(); pm.expect(body).to.be.an('array'); pm.expect(body.length).to.eql(0); });
+    code: "pm.test('Контрольный ответ пуст', () => { pm.response.to.have.status(200); const body = pm.response.json(); pm.expect(body).to.be.an('array'); pm.expect(body.length).to.eql(0); });\r
+
+      \r
+
+      console.log(\"Response Body:\", pm.response.text());"
     language: text/javascript
 order: 1000
