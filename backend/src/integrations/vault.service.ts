@@ -68,7 +68,11 @@ export interface IssuedVaultClientCertificate {
 
 export interface CredentialSecret {
   username: string;
-  password: string;
+  password?: string;
+  privateKey?: string;
+  passphrase?: string;
+  publicKey?: string;
+  publicKeyFingerprint?: string;
 }
 
 @Injectable()

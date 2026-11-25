@@ -269,7 +269,6 @@ export function TokenEnrollmentPanels({
   const [validityDays, setValidityDays] = useState(365);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string>();
-  const [message, setMessage] = useState<string>();
   const [pendingTokenInstallerDownload, setPendingTokenInstallerDownload] =
     useState<PendingTokenInstallerDownload>();
   const [tokenDeviceSerial, setTokenDeviceSerial] = useState("");
@@ -412,17 +411,14 @@ export function TokenEnrollmentPanels({
   async function mutate(
     path: string,
     body?: object,
-    success?: string,
   ): Promise<boolean> {
     setLoading(true);
     setError(undefined);
-    setMessage(undefined);
     try {
       await request(path, {
         method: "POST",
         body: body ? JSON.stringify(body) : undefined,
       });
-      setMessage(success);
       await refresh(true);
       return true;
     } catch (caught) {
@@ -438,7 +434,6 @@ export function TokenEnrollmentPanels({
   async function cancelTokenAction(item: HardwareTokenActionRequest) {
     setLoading(true);
     setError(undefined);
-    setMessage(undefined);
     try {
       const cancelled = await request<HardwareTokenActionRequest>(
         `/admin/token-enrollments/token-actions/${item.id}/cancel`,
@@ -449,7 +444,6 @@ export function TokenEnrollmentPanels({
           candidate.id === cancelled.id ? cancelled : candidate,
         ),
       );
-      setMessage("Заявка отменена");
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Заявка не отменена");
     } finally {
@@ -463,7 +457,6 @@ export function TokenEnrollmentPanels({
   ) {
     setLoading(true);
     setError(undefined);
-    setMessage(undefined);
     try {
       const decided = await request<HardwareTokenActionRequest>(
         `/approver/token-enrollments/token-actions/${item.id}/${decision}`,
@@ -473,11 +466,6 @@ export function TokenEnrollmentPanels({
         current.map((candidate) =>
           candidate.id === decided.id ? decided : candidate,
         ),
-      );
-      setMessage(
-        decision === "approve"
-          ? `${TOKEN_ACTION_LABELS[item.action]} согласовано и выполнено`
-          : "Заявка отклонена",
       );
     } catch (caught) {
       setError(
@@ -498,7 +486,6 @@ export function TokenEnrollmentPanels({
     await mutate(
       `/admin/trusted-devices/${device.id}/request-deletion`,
       undefined,
-      "Заявка на удаление отправлена согласующему",
     );
     deviceDeletionPages.setPage(0);
   }
@@ -507,7 +494,6 @@ export function TokenEnrollmentPanels({
     await mutate(
       `/admin/trusted-devices/deletion-requests/${item.id}/cancel`,
       undefined,
-      "Заявка удаления отменена",
     );
   }
 
@@ -518,9 +504,6 @@ export function TokenEnrollmentPanels({
     await mutate(
       `/approver/trusted-devices/deletion-requests/${item.id}/${decision}`,
       {},
-      decision === "approve"
-        ? "Удаление согласовано и выполнено"
-        : "Заявка удаления отклонена",
     );
   }
 
@@ -530,7 +513,6 @@ export function TokenEnrollmentPanels({
     event.preventDefault();
     setLoading(true);
     setError(undefined);
-    setMessage(undefined);
     try {
       const created = await request<TrustedDeviceEnrollmentRequest>(
         "/admin/trusted-devices/enrollment-requests",
@@ -550,7 +532,6 @@ export function TokenEnrollmentPanels({
       setDeviceName("");
       setDeviceJustification("");
       setDeviceInventoryNumber("");
-      setMessage("Заявка на добавление рабочего места отправлена согласующему");
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Заявка не создана");
     } finally {
@@ -564,7 +545,6 @@ export function TokenEnrollmentPanels({
     await mutate(
       `/admin/trusted-devices/enrollment-requests/${item.id}/cancel`,
       undefined,
-      "Заявка добавления рабочего места отменена",
     );
   }
 
@@ -576,7 +556,6 @@ export function TokenEnrollmentPanels({
     const saved = await mutate(
       `/approver/trusted-devices/enrollment-requests/${item.id}/${decision}`,
       { comment: comment.trim() || undefined },
-      decision === "approve" ? "Добавление согласовано" : "Заявка отклонена",
     );
     if (!saved) return;
     setPendingDeviceEnrollmentDecision(undefined);
@@ -588,7 +567,6 @@ export function TokenEnrollmentPanels({
     decision: "approve" | "reject",
   ) {
     setError(undefined);
-    setMessage(undefined);
     setDeviceEnrollmentDecisionComment("");
     setPendingDeviceEnrollmentDecision({ item, decision });
   }
@@ -619,7 +597,6 @@ export function TokenEnrollmentPanels({
   ) {
     setLoading(true);
     setError(undefined);
-    setMessage(undefined);
     try {
       const response = await csrfFetch(
         `${apiUrl}/admin/trusted-devices/enrollment-requests/${item.id}/download-package`,
@@ -644,7 +621,6 @@ export function TokenEnrollmentPanels({
       const filename =
         disposition.match(/filename="([^"]+)"/i)?.[1] ??
         `trusted-workstation-${item.id.slice(0, 8)}.cmd`;
-      const checksum = response.headers.get("X-Package-SHA256") ?? "";
       const downloadUrl = URL.createObjectURL(await response.blob());
       const link = document.createElement("a");
       link.href = downloadUrl;
@@ -653,9 +629,6 @@ export function TokenEnrollmentPanels({
       link.click();
       link.remove();
       URL.revokeObjectURL(downloadUrl);
-      setMessage(
-        `Единый установочный файл скачан. SHA-256: ${checksum || "см. запись заявки после обновления"}. Перенесите файл на новое рабочее место и запустите его. Распаковка, регистрация TPM, установка сертификатов, локального агента и помощника Рутокена выполняются автоматически.`,
-      );
       await refresh(true);
     } catch (caught) {
       setError(
@@ -673,7 +646,6 @@ export function TokenEnrollmentPanels({
     if (!username) return;
     setLoading(true);
     setError(undefined);
-    setMessage(undefined);
     try {
       const created = await request<EnrollmentRequest>(
         "/admin/token-enrollments",
@@ -687,7 +659,6 @@ export function TokenEnrollmentPanels({
         ...current.filter((item) => item.id !== created.id),
       ]);
       requestPages.setPage(0);
-      setMessage("Заявка отправлена независимому согласующему.");
       await refresh(true);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Заявка не создана");
@@ -708,7 +679,6 @@ export function TokenEnrollmentPanels({
     }
     setLoading(true);
     setError(undefined);
-    setMessage(undefined);
     try {
       const response = await csrfFetch(
         `${apiUrl}/admin/token-enrollments/${item.id}/download-script`,
@@ -749,9 +719,6 @@ export function TokenEnrollmentPanels({
             : requestItem,
         ),
       );
-      setMessage(
-        `Одноразовый файл скачан. Вставьте указанный токен и выполните .\\Регистрация-токена-${item.username}.cmd. Дополнительные параметры не требуются; после первой попытки эта копия больше не действует.`,
-      );
       await refresh(true);
       setPendingTokenInstallerDownload(undefined);
       setTokenDeviceSerial("");
@@ -768,7 +735,6 @@ export function TokenEnrollmentPanels({
 
   function openTokenInstallerDownload(item: EnrollmentRequest) {
     setError(undefined);
-    setMessage(undefined);
     setTokenDeviceSerial("");
     setPendingTokenInstallerDownload({ item });
   }
@@ -833,11 +799,6 @@ export function TokenEnrollmentPanels({
           Обновить
         </button>
       </div>
-      {error && <p className="certificate-feedback error-text">{error}</p>}
-      {message && (
-        <p className="certificate-feedback success-text">{message}</p>
-      )}
-
       {view !== "trusted-devices" && (
         <>
           {mode === "admin" && (
@@ -961,7 +922,6 @@ export function TokenEnrollmentPanels({
                                   void mutate(
                                     `${endpoint}/${item.id}/approve`,
                                     {},
-                                    "Заявка одобрена",
                                   )
                                 }
                               >
@@ -975,7 +935,6 @@ export function TokenEnrollmentPanels({
                                   void mutate(
                                     `${endpoint}/${item.id}/reject`,
                                     {},
-                                    "Заявка отклонена",
                                   )
                                 }
                               >
@@ -1008,7 +967,6 @@ export function TokenEnrollmentPanels({
                                 void mutate(
                                   `${endpoint}/${item.id}/cancel`,
                                   {},
-                                  "Заявка отменена",
                                 )
                               }
                             >
@@ -1078,7 +1036,6 @@ export function TokenEnrollmentPanels({
                             void mutate(
                               `${endpoint}/${item.id}/cancel`,
                               {},
-                              "Регистрация отменена",
                             )
                           }
                         >
@@ -1710,8 +1667,7 @@ export function TokenEnrollmentPanels({
                 {historicalAndActiveTokens.length === 0 && (
                   <tr>
                     <td colSpan={4}>
-                      Аппаратные токены ещё не зарегистрированы; определить их
-                      владельца по данным PAM пока невозможно.
+                      Аппаратные токены ещё не зарегистрированы;
                     </td>
                   </tr>
                 )}

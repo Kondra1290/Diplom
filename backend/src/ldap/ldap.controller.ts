@@ -91,6 +91,21 @@ export class LdapController {
         request?.clientCertificateKind === 'CONFIGURED_ADMIN_TOKEN',
       acceptHeader?.includes('application/json') ?? false,
     );
+    await this.auditService?.record({
+      correlationId: randomUUID(),
+      sessionId: session.sessionId,
+      eventTypeCode: 'USER_LOGIN_SUCCEEDED',
+      resultCode: 'SUCCESS',
+      severityCode: 'INFO',
+      actionCode: 'authenticate_user',
+      objectTypeCode: 'LDAP_USER',
+      actorUsername: identity.username,
+      actorRole: identity.role,
+      actorGroups: identity.groups,
+      objectName: identity.username,
+      ipAddress,
+      message: 'Пользователь успешно вошёл в систему',
+    });
     const redirectPath = this.identityConsolePath(identity);
     if (acceptHeader?.includes('application/json')) {
       response.status(200).json({
@@ -187,20 +202,6 @@ export class LdapController {
   ) {
     try {
       const identity = await this.ldapService.findIdentity(clientIdentity);
-      await this.auditService?.record({
-        correlationId: randomUUID(),
-        eventTypeCode: 'USER_LOGIN_SUCCEEDED',
-        resultCode: 'SUCCESS',
-        severityCode: 'INFO',
-        actionCode: 'authenticate_user',
-        objectTypeCode: 'LDAP_USER',
-        actorUsername: identity.username,
-        actorRole: identity.role,
-        actorGroups: identity.groups,
-        objectName: identity.username,
-        ipAddress,
-        message: 'Пользователь успешно прошёл аутентификацию по сертификату',
-      });
       return identity;
     } catch (error: unknown) {
       await this.auditService

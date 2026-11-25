@@ -2228,9 +2228,6 @@ function App() {
           className="login-choice-panel"
           aria-labelledby="login-choice-title"
         >
-          <div className="login-choice-brand" aria-hidden="true">
-            PM
-          </div>
           <p className="eyebrow">Password Manager</p>
           <h1 id="login-choice-title">Выберите пользователя</h1>
           {loginSelectionError && (
@@ -2273,9 +2270,6 @@ function App() {
           className="login-choice-panel login-verification"
           aria-live="polite"
         >
-          <div className="login-choice-brand" aria-hidden="true">
-            PM
-          </div>
           <p className="eyebrow">Проверка сертификата</p>
           <h1>Проверяем пользователя {selectedLoginChoice.title}</h1>
         </section>
@@ -2289,9 +2283,6 @@ function App() {
       onMouseOver={isManagementConsole ? showFullTruncatedTableText : undefined}
     >
       <header className="header">
-        <div className="brand-mark" aria-hidden="true">
-          PM
-        </div>
         <div>
           {!isManagementConsole && <p className="eyebrow">Password Manager</p>}
           <h1>
@@ -2301,21 +2292,6 @@ function App() {
                 ? "Консоль согласования доступа"
                 : "Доступ к защищённым ресурсам"}
           </h1>
-        </div>
-        <div className="identity-status">
-          <span className="certificate-status">mTLS</span>
-          {identity && (
-            <span className="identity-name">
-              {identity.displayName} ·{" "}
-              {identity.canManageSystem
-                ? "system administrator"
-                : identity.canApproveAccess
-                  ? "access approver"
-                  : identity.role === "admin"
-                    ? "privileged resource user"
-                    : "user"}
-            </span>
-          )}
         </div>
       </header>
 

@@ -69,7 +69,7 @@ export const LOGIN_CHOICES: LoginChoice[] = [
     id: "ivanov",
     expectedUsernames: ["ivanov"],
     title: "ivanov",
-    role: "Привилегированный пользователь",
+    role: "Пользователь",
   },
   {
     id: "petrov",

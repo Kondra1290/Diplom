@@ -75,7 +75,6 @@ export function SoftwareCertificateApprovalsPanel({
   const [actions, setActions] = useState<ClientCertificateActionRequest[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string>();
-  const [message, setMessage] = useState<string>();
   const [pendingDecision, setPendingDecision] =
     useState<PendingCertificateDecision>();
   const [decisionComment, setDecisionComment] = useState("");
@@ -120,7 +119,6 @@ export function SoftwareCertificateApprovalsPanel({
   ) {
     setLoading(true);
     setError(undefined);
-    setMessage(undefined);
     try {
       await requestJson(
         apiUrl,
@@ -129,11 +127,6 @@ export function SoftwareCertificateApprovalsPanel({
           method: "POST",
           body: JSON.stringify({ comment: comment || undefined }),
         },
-      );
-      setMessage(
-        decision === "approve"
-          ? "Выпуск программного сертификата согласован"
-          : "Заявка отклонена",
       );
       await refresh(true);
       setPendingDecision(undefined);
@@ -154,7 +147,6 @@ export function SoftwareCertificateApprovalsPanel({
   ) {
     setLoading(true);
     setError(undefined);
-    setMessage(undefined);
     try {
       await requestJson(
         apiUrl,
@@ -163,11 +155,6 @@ export function SoftwareCertificateApprovalsPanel({
           method: "POST",
           body: JSON.stringify({ comment: comment || undefined }),
         },
-      );
-      setMessage(
-        decision === "approve"
-          ? "Изменение сертификата согласовано и выполнено"
-          : "Заявка изменения сертификата отклонена",
       );
       await refresh(true);
       setPendingDecision(undefined);
@@ -183,7 +170,6 @@ export function SoftwareCertificateApprovalsPanel({
 
   function openDecision(selection: PendingCertificateDecision): void {
     setError(undefined);
-    setMessage(undefined);
     setDecisionComment("");
     setPendingDecision(selection);
   }
@@ -231,11 +217,6 @@ export function SoftwareCertificateApprovalsPanel({
           Обновить
         </button>
       </div>
-
-      {error && <p className="certificate-feedback error-text">{error}</p>}
-      {message && (
-        <p className="certificate-feedback success-text">{message}</p>
-      )}
 
       <ScrollableTable
         ariaLabel="Заявки на выпуск программных сертификатов"

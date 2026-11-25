@@ -326,9 +326,9 @@ export class ResourceService implements OnModuleInit {
     });
 
     if (!policy?.credentialReferenceId) {
-      if (resource?.connectorType === 'postgres_broker') {
+      if (this.requiresPersonalCredential(resource?.connectorType)) {
         throw new ForbiddenException(
-          'Пользователю не назначена персональная учётная запись PostgreSQL',
+          'Пользователю не назначена персональная учётная запись ресурса',
         );
       }
       return undefined;
@@ -341,11 +341,22 @@ export class ResourceService implements OnModuleInit {
 
     if (
       reference &&
-      resource?.connectorType === 'postgres_broker' &&
+      (reference.connectorType !== resource?.connectorType ||
+        this.normalizeTarget(reference.targetUrl) !==
+          this.normalizeTarget(resource?.targetUrl ?? null))
+    ) {
+      throw new ForbiddenException(
+        'Назначенная учётная запись не относится к запрошенному ресурсу',
+      );
+    }
+
+    if (
+      reference &&
+      this.requiresPersonalCredential(resource?.connectorType) &&
       reference.ownerUsername?.trim().toLowerCase() !== normalizedUsername
     ) {
       throw new ForbiddenException(
-        'Пользователю назначена чужая учётная запись PostgreSQL',
+        'Пользователю назначена чужая учётная запись ресурса',
       );
     }
 
@@ -435,11 +446,11 @@ export class ResourceService implements OnModuleInit {
       }
 
       if (
-        resource.connectorType === 'postgres_broker' &&
+        this.requiresPersonalCredential(resource.connectorType) &&
         reference.ownerUsername?.trim().toLowerCase() !== normalizedUsername
       ) {
         throw new BadRequestException(
-          'Для PostgreSQL можно назначить только персональную учётную запись этого пользователя',
+          'Можно назначить только персональную учётную запись этого пользователя',
         );
       }
 
@@ -568,6 +579,13 @@ export class ResourceService implements OnModuleInit {
       return true;
     }
 
+    if (
+      this.requiresPersonalCredential(resource.connectorType) &&
+      reference.ownerUsername?.trim()
+    ) {
+      return true;
+    }
+
     if (resource.criticalResource) {
       return (
         reference.accountType === 'INTERACTIVE_ADMIN' ||
@@ -583,6 +601,12 @@ export class ResourceService implements OnModuleInit {
     }
 
     return true;
+  }
+
+  private requiresPersonalCredential(connectorType?: string): boolean {
+    return (
+      connectorType === 'postgres_broker' || connectorType === 'ssh_broker'
+    );
   }
 
   private normalizeUserAccessPolicy(

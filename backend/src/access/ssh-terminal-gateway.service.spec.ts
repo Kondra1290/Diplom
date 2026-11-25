@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events';
+import type { IncomingMessage } from 'node:http';
 
 import { WebSocket } from 'ws';
 
@@ -33,6 +34,8 @@ describe('SshTerminalGatewayService', () => {
     const service = new SshTerminalGatewayService(
       accessService as never,
       sshConnector as never,
+      {} as never,
+      {} as never,
     );
 
     await (
@@ -59,6 +62,99 @@ describe('SshTerminalGatewayService', () => {
       '01',
       session.id,
     );
+
+    service.onModuleDestroy();
+  });
+  it('authenticates the browser WebSocket with the trusted workstation session', async () => {
+    const trustedDevices = {
+      authenticateSession: jest.fn().mockResolvedValue({
+        username: 'ivanov',
+        userCertificateSerial: '01',
+      }),
+    };
+    const allowedCertificates = {
+      listAllowedSerials: jest.fn().mockResolvedValue(['01']),
+    };
+    const service = new SshTerminalGatewayService(
+      {} as never,
+      {} as never,
+      trustedDevices as never,
+      allowedCertificates as never,
+    );
+    const request = {
+      headers: { cookie: 'pam_device_session=' + 'S'.repeat(43) },
+      socket: { remoteAddress: '127.0.0.1' },
+    } as unknown as IncomingMessage;
+
+    await expect(
+      (
+        service as unknown as {
+          authenticateUpgradeRequest(
+            incomingRequest: IncomingMessage,
+            ticket: {
+              sessionId: string;
+              identity: string;
+              certificateSerialNumber: string;
+              expiresAt: number;
+            },
+          ): Promise<void>;
+        }
+      ).authenticateUpgradeRequest(request, {
+        sessionId: '59e66f5d-e101-4d35-b80f-3a5357f9bed3',
+        identity: 'ivanov',
+        certificateSerialNumber: '01',
+        expiresAt: Date.now() + 30_000,
+      }),
+    ).resolves.toBeUndefined();
+    expect(trustedDevices.authenticateSession).toHaveBeenCalledWith(
+      'S'.repeat(43),
+      '127.0.0.1',
+    );
+    expect(allowedCertificates.listAllowedSerials).toHaveBeenCalled();
+
+    service.onModuleDestroy();
+  });
+
+  it('rejects a trusted workstation session owned by another user', async () => {
+    const trustedDevices = {
+      authenticateSession: jest.fn().mockResolvedValue({
+        username: 'petrov',
+        userCertificateSerial: '02',
+      }),
+    };
+    const service = new SshTerminalGatewayService(
+      {} as never,
+      {} as never,
+      trustedDevices as never,
+      {
+        listAllowedSerials: jest.fn().mockResolvedValue(['01', '02']),
+      } as never,
+    );
+    const request = {
+      headers: { cookie: 'pam_device_session=' + 'S'.repeat(43) },
+      socket: { remoteAddress: '127.0.0.1' },
+    } as unknown as IncomingMessage;
+
+    await expect(
+      (
+        service as unknown as {
+          authenticateUpgradeRequest(
+            incomingRequest: IncomingMessage,
+            ticket: {
+              sessionId: string;
+              identity: string;
+              certificateSerialNumber: string;
+              expiresAt: number;
+            },
+          ): Promise<void>;
+        }
+      ).authenticateUpgradeRequest(request, {
+        sessionId: '59e66f5d-e101-4d35-b80f-3a5357f9bed3',
+        identity: 'ivanov',
+        certificateSerialNumber: '01',
+        expiresAt: Date.now() + 30_000,
+      }),
+    ).rejects.toThrow('Trusted workstation session does not match ticket');
 
     service.onModuleDestroy();
   });

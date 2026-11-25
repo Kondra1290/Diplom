@@ -149,7 +149,8 @@ export function ResourceAccessEditor({
   const assignedCodes = new Set(value.map((item) => item.resourceCode));
   const normalizedUsername = username.trim().toLowerCase();
   const serviceGroups = groupResourceServices(resources).map((group) =>
-    group.primaryResource.connectorType === "postgres_broker"
+    group.primaryResource.connectorType === "postgres_broker" ||
+    group.primaryResource.connectorType === "ssh_broker"
       ? {
           ...group,
           credentialReferences: group.credentialReferences.filter(
@@ -332,9 +333,6 @@ export function ResourceAccessEditor({
               (item) => item.code === assignment.resourceCode,
             ),
           );
-          const assignedCredential = service?.credentialReferences.find(
-            (reference) => reference.id === assignment.credentialReferenceId,
-          );
           const usesPersonalPostgresAccount =
             service?.primaryResource.connectorType === "postgres_broker";
           return (
@@ -365,15 +363,6 @@ export function ResourceAccessEditor({
                     }
                   />
                 </label>
-              )}
-              {usesPersonalPostgresAccount && (
-                <p>
-                  <small>
-                    Персональная учётная запись:{" "}
-                    {assignedCredential?.label ??
-                      `для пользователя ${normalizedUsername} не зарегистрирована`}
-                  </small>
-                </p>
               )}
               <div className="resource-access-actions">
                 <button

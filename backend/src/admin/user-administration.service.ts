@@ -58,6 +58,7 @@ export interface LdapUserAdministrationSummary {
   groups: string[];
   role: 'admin' | 'user';
   canManageSystem: boolean;
+  canApproveAccess: boolean;
   postgresAccess: 'none' | 'read_only' | 'read_write';
   resourceAccesses: ResourceAccessAssignment[];
 }
@@ -193,10 +194,9 @@ export class UserAdministrationService {
             displayName,
             surname,
             groups,
-            role: groups.includes(this.getPrivilegedResourceGroup())
-              ? 'admin'
-              : 'user',
+            role: groups.includes(this.getManagementGroup()) ? 'admin' : 'user',
             canManageSystem: groups.includes(this.getManagementGroup()),
+            canApproveAccess: groups.includes(this.getApprovalGroup()),
             postgresAccess: this.getPostgresAccess(groups),
             resourceAccesses: this.getResourceAccesses(
               groups,
@@ -396,10 +396,9 @@ export class UserAdministrationService {
             displayName: user.displayName,
             surname: user.surname,
             groups,
-            role: groups.includes(this.getPrivilegedResourceGroup())
-              ? 'admin'
-              : 'user',
+            role: groups.includes(this.getManagementGroup()) ? 'admin' : 'user',
             canManageSystem: groups.includes(this.getManagementGroup()),
+            canApproveAccess: groups.includes(this.getApprovalGroup()),
             postgresAccess: this.getPostgresAccess(groups),
             resourceAccesses: this.getResourceAccesses(
               groups,
@@ -647,8 +646,8 @@ export class UserAdministrationService {
       .map((entry) => this.toManagedUser(entry))
       .filter((entry): entry is ManagedUserEntry => entry !== undefined);
     const groups = await this.listGroups(client);
-    const privilegedResourceGroup = this.getPrivilegedResourceGroup();
     const managementGroup = this.getManagementGroup();
+    const approvalGroup = this.getApprovalGroup();
 
     const summaries = await Promise.all(
       users.map(async (user) => {
@@ -674,10 +673,9 @@ export class UserAdministrationService {
           displayName: user.displayName,
           surname: user.surname,
           groups: memberships,
-          role: memberships.includes(privilegedResourceGroup)
-            ? 'admin'
-            : 'user',
+          role: memberships.includes(managementGroup) ? 'admin' : 'user',
           canManageSystem: memberships.includes(managementGroup),
+          canApproveAccess: memberships.includes(approvalGroup),
           postgresAccess: this.getPostgresAccess(memberships),
           resourceAccesses: this.getResourceAccesses(
             memberships,
@@ -862,16 +860,30 @@ export class UserAdministrationService {
     value: string,
     operation: 'add' | 'delete',
   ): Promise<void> {
+    const emptyGroupPlaceholder = this.getEmptyGroupPlaceholder();
+    const actualMembers = group.membershipValues.filter(
+      (member) => member.toLowerCase() !== emptyGroupPlaceholder.toLowerCase(),
+    );
+    const removesLastRequiredMember =
+      operation === 'delete' &&
+      group.membershipAttribute !== 'memberUid' &&
+      actualMembers.length === 1 &&
+      actualMembers[0]?.toLowerCase() === value.toLowerCase();
+
     await client.modify(
       group.dn,
       new Change({
-        operation,
+        operation: removesLastRequiredMember ? 'replace' : operation,
         modification: new Attribute({
           type: group.membershipAttribute,
-          values: [value],
+          values: [removesLastRequiredMember ? emptyGroupPlaceholder : value],
         }),
       }),
     );
+  }
+
+  private getEmptyGroupPlaceholder(): string {
+    return this.configService.getOrThrow<string>('LDAP_BASE_DN');
   }
 
   private getMembershipValue(
@@ -1062,6 +1074,13 @@ export class UserAdministrationService {
 
   private getManagementGroup(): string {
     return this.configService.get<string>('LDAP_MANAGEMENT_GROUP', 'admins');
+  }
+
+  private getApprovalGroup(): string {
+    return this.configService.get<string>(
+      'LDAP_APPROVER_GROUP',
+      'access-approvers',
+    );
   }
 
   private async withManagementClient<T>(

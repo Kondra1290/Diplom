@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -32,7 +32,16 @@ describe('TokenEnrollmentScriptService', () => {
     expect(script).toContain("$DeviceSerial = '985947052'");
     expect(script).toContain('$DownloadedEnrollmentScript = $true');
     expect(script).toContain('PAM-token-enrollment-last.log');
-    expect(script).toContain('Нажмите Enter для закрытия');
+    expect(script).toContain(
+      'Регистрация аппаратного токена успешно завершена.',
+    );
+    expect(script).toContain('Регистрация аппаратного токена не выполнена:');
+    expect(script).toContain('PAM_INSTALLER_NONINTERACTIVE');
+    expect(script).not.toContain('Выполняется регистрация');
+    expect(script).not.toContain('Write-Host ([string]$_)');
+    expect(script).toContain('WScript.Shell');
+    expect(script).toContain("'Регистрация аппаратного токена'");
+    expect(script).not.toContain('pause >nul');
     expect(script).toContain('/claim');
     expect(script).toContain(
       'Remove-Variable -Name EnrollmentSecret -Scope Script -Force',
@@ -72,11 +81,51 @@ describe('TokenEnrollmentScriptService', () => {
       );
       const output = execFileSync('cmd.exe', ['/d', '/c', commandPath], {
         encoding: 'utf8',
+        env: { ...process.env, PAM_INSTALLER_NONINTERACTIVE: '1' },
       });
 
-      expect(output).toContain('launcher-ok');
+      expect(output.trim()).toBe(
+        'Регистрация аппаратного токена успешно завершена.',
+      );
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1500);
       expect(existsSync(commandPath)).toBe(false);
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it('shows one error message when the downloaded command fails', () => {
+    if (process.platform !== 'win32') return;
+
+    const service = new TokenEnrollmentScriptService();
+    const wrap = Reflect.get(service, 'wrapInCommandLauncher') as (
+      powerShell: string,
+    ) => string;
+    const directory = mkdtempSync(join(tmpdir(), 'pam-enrollment-launcher-'));
+    const commandPath = join(directory, 'Регистрация-токена-error.cmd');
+
+    try {
+      writeFileSync(
+        commandPath,
+        Reflect.apply(wrap, service, ["throw 'проверочная ошибка'"]),
+        'utf8',
+      );
+      const result = spawnSync('cmd.exe', ['/d', '/c', commandPath], {
+        encoding: 'utf8',
+        env: { ...process.env, PAM_INSTALLER_NONINTERACTIVE: '1' },
+      });
+      const lines = result.stdout
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean);
+
+      expect(result.status).toBe(1);
+      expect(result.stderr.trim()).toBe('');
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toContain(
+        'Регистрация аппаратного токена не выполнена:',
+      );
+      expect(lines[0]).toContain('проверочная ошибка');
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }

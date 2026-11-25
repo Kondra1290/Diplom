@@ -44,8 +44,11 @@ export class SshResourceConnectorService {
     const target = this.parseTarget(resource.targetUrl);
     const expectedFingerprint = this.expectedHostFingerprint(target.authority);
 
-    return credentials.withPlaintext(async (username, password) => {
-      if (!username || !password) {
+    return credentials.withSshAuthentication(async (authentication) => {
+      if (
+        !authentication.username ||
+        (!authentication.password && !authentication.privateKey)
+      ) {
         throw new ServiceUnavailableException(
           'SSH credentials are missing from Vault',
         );
@@ -83,8 +86,15 @@ export class SshResourceConnectorService {
         client.connect({
           host: target.hostname,
           port: target.port,
-          username,
-          password,
+          username: authentication.username,
+          ...(authentication.privateKey
+            ? {
+                privateKey: authentication.privateKey,
+                ...(authentication.passphrase
+                  ? { passphrase: authentication.passphrase }
+                  : {}),
+              }
+            : { password: authentication.password }),
           readyTimeout: 10_000,
           keepaliveInterval: 15_000,
           keepaliveCountMax: 2,
@@ -108,7 +118,7 @@ export class SshResourceConnectorService {
       return {
         kind: 'ssh-client',
         client,
-        username,
+        username: authentication.username,
         serverHost: target.hostname,
         serverPort: target.port,
       };

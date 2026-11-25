@@ -35,8 +35,6 @@ export function LdapUsersPanel({
   resources: adminResources,
   pages: userPages,
   isLoading: isUserActionLoading,
-  error: userAdminError,
-  message: userAdminMessage,
   openCreateUserModal,
   refreshUsers: refreshAdminUsers,
   setAccessDetailsUsername,
@@ -68,13 +66,6 @@ export function LdapUsersPanel({
           </button>
         </div>
       </div>
-
-      {userAdminError && (
-        <p className="certificate-feedback error-text">{userAdminError}</p>
-      )}
-      {userAdminMessage && (
-        <p className="certificate-feedback success-text">{userAdminMessage}</p>
-      )}
 
       <ScrollableTable
         className="user-table-wrap"
@@ -108,15 +99,15 @@ export function LdapUsersPanel({
                 <td>
                   <span
                     className={`result-tag ${
-                      user.canManageSystem || user.role === "admin"
+                      user.canManageSystem || user.canApproveAccess
                         ? "result-ALLOW"
                         : "result-SUCCESS"
                     }`}
                   >
                     {user.canManageSystem
                       ? "SYSTEM ADMIN"
-                      : user.role === "admin"
-                        ? "PRIVILEGED USER"
+                      : user.canApproveAccess
+                        ? "APPROVER"
                         : "USER"}
                   </span>
                 </td>

@@ -82,10 +82,10 @@ describe('ResourceAdministrationController', () => {
     expect(administrationService.list).not.toHaveBeenCalled();
   });
 
-  it('rejects a privileged resource user without system-management rights', async () => {
+  it('rejects a resource user without system-management rights', async () => {
     ldapService.findIdentity.mockResolvedValue({
       username: 'ivanov',
-      role: 'admin',
+      role: 'user',
       groups: ['privileged-resource-users'],
       canManageSystem: false,
     });
@@ -98,7 +98,7 @@ describe('ResourceAdministrationController', () => {
   it('analyzes a target URL for a system administrator', async () => {
     ldapService.findIdentity.mockResolvedValue({
       username: 'admin1',
-      role: 'user',
+      role: 'admin',
       groups: ['admins'],
       canManageSystem: true,
     });

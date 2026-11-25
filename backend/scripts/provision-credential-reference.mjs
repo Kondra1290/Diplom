@@ -42,6 +42,16 @@ function readOptions(name) {
 const label = readOption('--label').trim();
 const replaceExisting = process.argv.includes('--replace-existing');
 const connectorType = readOption('--connector-type').trim();
+const accountTypeIndex = process.argv.indexOf('--account-type');
+const accountType =
+  accountTypeIndex >= 0 && process.argv[accountTypeIndex + 1]
+    ? process.argv[accountTypeIndex + 1].trim()
+    : 'INTERACTIVE_ADMIN';
+const ownerOptionIndex = process.argv.indexOf('--owner-username');
+const ownerUsername =
+  ownerOptionIndex >= 0 && process.argv[ownerOptionIndex + 1]
+    ? process.argv[ownerOptionIndex + 1].trim().toLowerCase()
+    : null;
 const parsedTargetUrl = new URL(readOption('--target-url'));
 parsedTargetUrl.hash = '';
 
@@ -109,6 +119,28 @@ if (label.length < 2 || label.length > 255) {
   throw new Error('Credential label must contain between 2 and 255 characters');
 }
 
+if (
+  ownerUsername !== null &&
+  !/^[a-z0-9][a-z0-9._-]{0,63}$/.test(ownerUsername)
+) {
+  throw new Error('Owner username is invalid');
+}
+
+if (
+  ![
+    'INTERACTIVE_ADMIN',
+    'SERVICE_SIMPLE',
+    'SERVICE_DEPENDENT',
+    'EMERGENCY',
+  ].includes(accountType)
+) {
+  throw new Error('Account type is invalid');
+}
+
+if (connectorType === 'ssh_broker' && !ownerUsername) {
+  throw new Error('--owner-username is required for SSH credentials');
+}
+
 let id = randomUUID();
 const vaultMount = 'secret';
 let vaultPath = `resources/${id}`;
@@ -118,7 +150,7 @@ await client.connect();
 
 try {
   const existingResult = await client.query(
-    'SELECT id, vault_mount, vault_path, connector_type, target_url FROM credential_references WHERE label = $1',
+    'SELECT id, vault_mount, vault_path, connector_type, target_url, owner_username, account_type FROM credential_references WHERE label = $1',
     [label],
   );
   const existing = existingResult.rows[0];
@@ -132,7 +164,9 @@ try {
     if (
       existing.vault_mount !== vaultMount ||
       existing.connector_type !== connectorType ||
-      new URL(existing.target_url).toString() !== targetUrl
+      new URL(existing.target_url).toString() !== targetUrl ||
+      (existing.owner_username ?? null) !== ownerUsername ||
+      existing.account_type !== accountType
     ) {
       throw new Error(
         'The existing credential reference has a different target profile',
@@ -143,8 +177,17 @@ try {
     vaultPath = existing.vault_path;
   } else {
     await client.query(
-      'INSERT INTO credential_references (id, label, vault_mount, vault_path, connector_type, target_url, active) VALUES ($1, $2, $3, $4, $5, $6, false)',
-      [id, label, vaultMount, vaultPath, connectorType, targetUrl],
+      'INSERT INTO credential_references (id, label, vault_mount, vault_path, owner_username, connector_type, target_url, account_type, active) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, false)',
+      [
+        id,
+        label,
+        vaultMount,
+        vaultPath,
+        ownerUsername,
+        connectorType,
+        targetUrl,
+        accountType,
+      ],
     );
     inserted = true;
   }

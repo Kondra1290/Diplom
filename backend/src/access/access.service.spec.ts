@@ -296,7 +296,7 @@ describe('AccessService', () => {
       username: 'admin',
       displayName: 'Administrator',
       groups: ['privileged-resource-users'],
-      role: 'admin',
+      role: 'user',
     });
     opaService.isAllowed.mockResolvedValue(true);
     const rawSecret = {

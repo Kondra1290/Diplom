@@ -17,7 +17,7 @@ describe('LdapController administrator login', () => {
     }
   });
 
-  it('records a successful system login', async () => {
+  it('does not record an identity lookup as a new system login', async () => {
     const identity: LdapUserIdentity = {
       username: 'petrov',
       displayName: 'Petr Petrov',
@@ -35,13 +35,7 @@ describe('LdapController administrator login', () => {
     await expect(
       controller.getCurrentIdentity('petrov', '127.0.0.1'),
     ).resolves.toEqual(identity);
-    expect(auditService.record).toHaveBeenCalledWith(
-      expect.objectContaining({
-        eventTypeCode: 'USER_LOGIN_SUCCEEDED',
-        actorUsername: 'petrov',
-        resultCode: 'SUCCESS',
-      }),
-    );
+    expect(auditService.record).not.toHaveBeenCalled();
   });
 
   it('records a failed login when the certificate owner is absent from LDAP', async () => {
@@ -144,6 +138,61 @@ describe('LdapController administrator login', () => {
       }),
     );
     expect(response.redirect).toHaveBeenCalledWith(303, '/ldap/access-console');
+  });
+
+  it('records a successful login when the trusted-device session is created', async () => {
+    const identity: LdapUserIdentity = {
+      username: 'petrov',
+      displayName: 'Petr Petrov',
+      groups: ['employees'],
+      role: 'user',
+      canManageSystem: false,
+      canApproveAccess: false,
+    };
+    const ldapService = {
+      findIdentity: jest.fn().mockResolvedValue(identity),
+    } as unknown as LdapService;
+    const auditService = { record: jest.fn().mockResolvedValue(undefined) };
+    const expiresAt = new Date('2030-01-01T00:00:00Z');
+    const trustedDevices = {
+      consumeGrant: jest.fn().mockResolvedValue({
+        token: 'S'.repeat(43),
+        expiresAt,
+        deviceId: '550e8400-e29b-41d4-a716-446655440000',
+        deviceName: 'WORKSTATION-1',
+        sessionId: '550e8400-e29b-41d4-a716-446655440001',
+      }),
+    };
+    const response = {
+      clearCookie: jest.fn(),
+      cookie: jest.fn(),
+      setHeader: jest.fn(),
+      redirect: jest.fn(),
+    } as unknown as Response;
+    const controller = new LdapController(
+      ldapService,
+      auditService as never,
+      trustedDevices as never,
+    );
+
+    await controller.completeTrustedDeviceLogin(
+      'petrov',
+      '01:23',
+      'G'.repeat(43),
+      undefined,
+      '127.0.0.1',
+      response,
+    );
+
+    expect(auditService.record).toHaveBeenCalledTimes(1);
+    expect(auditService.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventTypeCode: 'USER_LOGIN_SUCCEEDED',
+        actorUsername: 'petrov',
+        resultCode: 'SUCCESS',
+        sessionId: '550e8400-e29b-41d4-a716-446655440001',
+      }),
+    );
   });
 
   it('returns explicit null presence fields for a software-certificate session', async () => {

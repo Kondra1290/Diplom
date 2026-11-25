@@ -76,6 +76,18 @@ describe('TrustedDeviceEnrollmentPackageService', () => {
     expect(installer).toContain('[IO.Compression.ZipFile]::ExtractToDirectory');
     expect(installer).toContain('Enroll-TrustedWorkstation.ps1');
     expect(installer).toContain('PAM-trusted-workstation-enrollment-last.log');
+    expect(installer).toContain(
+      'Добавление доверенного рабочего места успешно завершено.',
+    );
+    expect(installer).toContain(
+      'Добавление доверенного рабочего места не выполнено:',
+    );
+    expect(installer).toContain('PAM_INSTALLER_NONINTERACTIVE');
+    expect(installer).not.toContain('Выполняется добавление');
+    expect(installer).not.toContain('Write-Host ([string]$_)');
+    expect(installer).toContain('WScript.Shell');
+    expect(installer).toContain("'Добавление доверенного рабочего места'");
+    expect(installer).not.toContain('pause >nul');
     expect(bundle.filename).toBe(
       'trusted-workstation-WIN-VM-17654a86-a4971b7f.cmd',
     );

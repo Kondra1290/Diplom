@@ -172,7 +172,7 @@ describe('ResourceAdministrationService', () => {
         actor: {
           username: 'ivanov',
           displayName: 'Ivan Ivanov',
-          role: 'admin',
+          role: 'user',
           groups: ['privileged-resource-users'],
         },
         ipAddress: '127.0.0.1',
@@ -267,6 +267,63 @@ describe('ResourceAdministrationService', () => {
         ownerUsername: null,
       },
     ]);
+  });
+
+  it('exposes owner-bound SSH credentials for a critical SSH resource', async () => {
+    const defaultReference = {
+      id: credentialReferenceId,
+      label: 'Shared SSH account',
+      connectorType: 'ssh_broker',
+      targetUrl: 'ssh://192.168.56.11:22/',
+      active: true,
+      accountType: 'INTERACTIVE_ADMIN',
+      ownerUsername: null,
+    };
+    const personalReference = {
+      id: '22222222-2222-4222-8222-222222222222',
+      label: 'SSH account for petrov',
+      connectorType: 'ssh_broker',
+      targetUrl: 'ssh://192.168.56.11:22/',
+      active: true,
+      accountType: 'SERVICE_SIMPLE',
+      ownerUsername: 'petrov',
+    };
+    credentialRepository.find.mockResolvedValue([
+      defaultReference,
+      personalReference,
+    ]);
+    repository.find.mockResolvedValue([
+      {
+        code: 'ssh_broker',
+        name: 'SSH server',
+        description: null,
+        credentialReferenceId,
+        connectorType: 'ssh_broker',
+        connectorProfileCode: 'ssh-v1',
+        connectorConfig: {},
+        targetUrl: 'ssh://192.168.56.11:22/',
+        allowedAction: 'open_session',
+        sessionTtlSeconds: 300,
+        approvalRequired: true,
+        criticalResource: true,
+        approvalPolicyLocked: true,
+        approvalTtlSeconds: 60,
+        active: true,
+        createdAt: new Date('2026-11-24T00:00:00Z'),
+        updatedAt: new Date('2026-11-24T00:00:00Z'),
+      },
+    ]);
+
+    const [sshResource] = await service.list();
+
+    expect(sshResource?.code).toBe('ssh_broker');
+    expect(
+      sshResource?.credentialReferences.some(
+        (reference) =>
+          reference.id === personalReference.id &&
+          reference.ownerUsername === 'petrov',
+      ),
+    ).toBe(true);
   });
 
   it('detects a connector and exposes only accounts registered for the URL', async () => {
@@ -387,7 +444,7 @@ describe('ResourceAdministrationService', () => {
           actor: {
             username: 'ivanov',
             displayName: 'Ivan Ivanov',
-            role: 'admin',
+            role: 'user',
             groups: ['privileged-resource-users'],
           },
         },

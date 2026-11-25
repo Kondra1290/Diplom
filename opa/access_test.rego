@@ -87,7 +87,7 @@ test_admin_can_open_admin_panel_session if {
     allow with input as {
         "user": {
             "username": "ivanov",
-            "role": "admin",
+            "role": "user",
             "groups": ["employees", "privileged-resource-users"],
         },
         "resource": "admin-panel",
@@ -239,7 +239,7 @@ test_admin_without_grafana_group_is_denied if {
     not allow with input as {
         "user": {
             "username": "ivanov",
-            "role": "admin",
+            "role": "user",
             "groups": ["privileged-resource-users"],
         },
         "resource": "grafana",
@@ -256,7 +256,7 @@ test_system_management_user_cannot_open_assigned_resource if {
     not allow with input as {
         "user": {
             "username": "admin1",
-            "role": "user",
+            "role": "admin",
             "groups": ["admins", "employees", "grafana-users"],
         },
         "resource": "grafana",
@@ -281,7 +281,7 @@ test_postgres_editor_can_open_postgres_demo_during_allowed_time if {
 
 test_postgres_reader_can_open_postgres_demo_during_allowed_time if {
     allow with input as {
-        "user": {"username": "ivanov", "role": "admin", "groups": ["postgres-demo-readers"]},
+        "user": {"username": "ivanov", "role": "user", "groups": ["postgres-demo-readers"]},
         "resource": "postgres-demo",
         "action": "open_session",
         "request": {"ip_address": "192.168.56.1", "requested_at": "2026-08-11T10:00:00Z"},

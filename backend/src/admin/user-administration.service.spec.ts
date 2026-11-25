@@ -1,6 +1,7 @@
 import { ConfigService } from '@nestjs/config';
 import { Test } from '@nestjs/testing';
 import { ConflictException } from '@nestjs/common';
+import { Change } from 'ldapts';
 
 import { AccessSessionService } from '../access/access-session.service';
 import { AuditService } from '../audit/audit.service';
@@ -13,10 +14,12 @@ import { UserAdministrationService } from './user-administration.service';
 
 describe('UserAdministrationService', () => {
   const settings: Record<string, string> = {
+    LDAP_BASE_DN: 'dc=corp,dc=test',
     LDAP_USERS_DN: 'ou=People,dc=corp,dc=test',
     LDAP_GROUPS_DN: 'ou=Groups,dc=corp,dc=test',
     LDAP_PRIVILEGED_RESOURCE_GROUP: 'privileged-resource-users',
     LDAP_MANAGEMENT_GROUP: 'admins',
+    LDAP_APPROVER_GROUP: 'access-approvers',
     LDAP_EMPLOYEE_GROUP: 'employees',
     LDAP_GRAFANA_GROUP: 'grafana-users',
   };
@@ -172,6 +175,9 @@ describe('UserAdministrationService', () => {
       expect.objectContaining({
         username: 'ivanov',
         groups: ['employees'],
+        role: 'user',
+        canManageSystem: false,
+        canApproveAccess: false,
       }),
     ]);
     expect(ldapService.withReadClient).toHaveBeenCalledTimes(1);
@@ -215,7 +221,7 @@ describe('UserAdministrationService', () => {
           actor: {
             username: 'ivanov',
             displayName: 'Ivan Ivanov',
-            role: 'admin',
+            role: 'user',
             groups: ['privileged-resource-users'],
             canManageSystem: false,
           },
@@ -249,7 +255,81 @@ describe('UserAdministrationService', () => {
     );
   });
 
+  it('removes the last user from a required-member access group', async () => {
+    const privilegedGroup = {
+      dn: 'cn=privileged-resource-users,ou=Groups,dc=corp,dc=test',
+      cn: 'privileged-resource-users',
+      objectClass: ['top', 'groupOfNames'],
+      member: ['uid=ivanov,ou=People,dc=corp,dc=test'],
+    };
+    client.search.mockImplementation(
+      (_dn: string, options: { filter: unknown }) => {
+        const filter = String(options.filter);
+
+        if (filter.includes('(uid=ivanov)')) {
+          return Promise.resolve({
+            searchEntries: [
+              {
+                dn: 'uid=ivanov,ou=People,dc=corp,dc=test',
+                uid: 'ivanov',
+                cn: 'Ivan Ivanov',
+                displayName: 'Ivan Ivanov',
+                sn: 'Ivanov',
+              },
+            ],
+          });
+        }
+
+        if (filter.includes('(member=uid=ivanov')) {
+          return Promise.resolve({ searchEntries: [privilegedGroup] });
+        }
+
+        return Promise.resolve({ searchEntries: [] });
+      },
+    );
+
+    await expect(
+      service.updateAccess(
+        'ivanov',
+        { systemAdministrator: false, resourceAccesses: [] },
+        {
+          actor: {
+            username: 'admin1',
+            displayName: 'Admin User',
+            role: 'admin',
+            groups: ['admins'],
+            canManageSystem: true,
+          },
+          ipAddress: '127.0.0.1',
+        },
+      ),
+    ).resolves.toMatchObject({
+      username: 'ivanov',
+      groups: [],
+      resourceAccesses: [],
+    });
+
+    const updateChanges = client.modify.mock.calls as Array<[string, Change]>;
+    expect(updateChanges[0]?.[1]).toMatchObject({
+      operation: 'replace',
+      modification: {
+        type: 'member',
+        values: ['dc=corp,dc=test'],
+      },
+    });
+    expect(resourceService.replaceUserAccessPolicies).toHaveBeenCalledWith(
+      'ivanov',
+      [],
+      expect.any(Array),
+      'admin1',
+    );
+  });
+
   it('closes sessions, removes memberships and deletes the LDAP entry', async () => {
+    const singleMemberGroup = {
+      ...employeeGroup,
+      member: ['uid=petrov,ou=People,dc=corp,dc=test'],
+    };
     client.search.mockImplementation(
       (_dn: string, options: { filter: unknown }) => {
         const filter = String(options.filter);
@@ -269,7 +349,7 @@ describe('UserAdministrationService', () => {
         }
 
         if (filter.includes('(member=uid=petrov')) {
-          return Promise.resolve({ searchEntries: [employeeGroup] });
+          return Promise.resolve({ searchEntries: [singleMemberGroup] });
         }
 
         return Promise.resolve({ searchEntries: [] });
@@ -281,7 +361,7 @@ describe('UserAdministrationService', () => {
         actor: {
           username: 'ivanov',
           displayName: 'Ivan Ivanov',
-          role: 'admin',
+          role: 'user',
           groups: ['privileged-resource-users'],
           canManageSystem: false,
         },
@@ -293,6 +373,14 @@ describe('UserAdministrationService', () => {
       'petrov',
     );
     expect(client.modify).toHaveBeenCalledTimes(1);
+    const deletionChanges = client.modify.mock.calls as Array<[string, Change]>;
+    expect(deletionChanges[0]?.[1]).toMatchObject({
+      operation: 'replace',
+      modification: {
+        type: 'member',
+        values: ['dc=corp,dc=test'],
+      },
+    });
     expect(client.del).toHaveBeenCalledWith(
       'uid=petrov,ou=People,dc=corp,dc=test',
     );
@@ -315,7 +403,7 @@ describe('UserAdministrationService', () => {
         actor: {
           username: 'ivanov',
           displayName: 'Ivan Ivanov',
-          role: 'admin',
+          role: 'user',
           groups: ['privileged-resource-users'],
           canManageSystem: false,
         },
@@ -352,7 +440,7 @@ describe('UserAdministrationService', () => {
         actor: {
           username: 'admin1',
           displayName: 'Admin User',
-          role: 'user',
+          role: 'admin',
           groups: ['admins'],
           canManageSystem: true,
         },
@@ -410,7 +498,7 @@ describe('UserAdministrationService', () => {
           actor: {
             username: 'admin1',
             displayName: 'Admin User',
-            role: 'user',
+            role: 'admin',
             groups: ['admins'],
             canManageSystem: true,
           },
@@ -420,7 +508,9 @@ describe('UserAdministrationService', () => {
     ).resolves.toMatchObject({
       username: 'admin2',
       groups: ['admins'],
+      role: 'admin',
       canManageSystem: true,
+      canApproveAccess: false,
     });
 
     expect(client.modify).toHaveBeenCalledTimes(1);
@@ -442,7 +532,7 @@ describe('UserAdministrationService', () => {
           actor: {
             username: 'admin1',
             displayName: 'Admin User',
-            role: 'user',
+            role: 'admin',
             groups: ['admins'],
             canManageSystem: true,
           },
@@ -503,7 +593,7 @@ describe('UserAdministrationService', () => {
           actor: {
             username: 'admin1',
             displayName: 'Admin User',
-            role: 'user',
+            role: 'admin',
             groups: ['admins'],
             canManageSystem: true,
           },
@@ -589,7 +679,7 @@ describe('UserAdministrationService', () => {
           actor: {
             username: 'admin1',
             displayName: 'Admin User',
-            role: 'user',
+            role: 'admin',
             groups: ['admins'],
             canManageSystem: true,
           },
@@ -694,7 +784,7 @@ describe('UserAdministrationService', () => {
           actor: {
             username: 'admin1',
             displayName: 'Admin User',
-            role: 'user',
+            role: 'admin',
             groups: ['admins'],
             canManageSystem: true,
           },
@@ -742,7 +832,7 @@ describe('UserAdministrationService', () => {
           actor: {
             username: 'admin1',
             displayName: 'Admin User',
-            role: 'user',
+            role: 'admin',
             groups: ['admins'],
             canManageSystem: true,
           },

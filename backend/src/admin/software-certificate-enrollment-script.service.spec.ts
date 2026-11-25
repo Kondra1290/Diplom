@@ -27,21 +27,35 @@ describe('SoftwareCertificateEnrollmentScriptService', () => {
     });
 
     expect(commandFile).toContain('@echo off');
-    expect(commandFile).toContain('if not "%PAM_EXIT_CODE%"=="0" pause');
+    expect(commandFile).toContain(
+      'Регистрация программного сертификата успешно завершена.',
+    );
+    expect(commandFile).toContain(
+      'Регистрация программного сертификата не выполнена:',
+    );
+    expect(commandFile).toContain('PAM_INSTALLER_NONINTERACTIVE');
+    expect(commandFile).not.toContain('Выполняется регистрация');
+    expect(commandFile).not.toContain('Write-Host ([string]$_)');
+    expect(commandFile).toContain('WScript.Shell');
+    expect(commandFile).toContain("'Регистрация программного сертификата'");
+    expect(commandFile).not.toContain('pause >nul');
     expect(commandFile).toContain('# __PAM_SOFTWARE_CERTIFICATE_PAYLOAD__');
     expect(commandFile).toContain("$Username = 'petrov'");
     expect(commandFile).toContain(`$EnrollmentSecret = '${'A'.repeat(43)}'`);
     expect(commandFile).toContain("$DeviceCertificateSerial = '01AB23CD'");
     expect(commandFile).toContain('$ServerCaBase64 =');
     expect(commandFile).toContain('Microsoft Platform Crypto Provider');
+    expect(commandFile).toContain("@('-user','-new','-q',$infPath,$csrPath)");
+    expect(commandFile).toContain("@('-user','-accept','-q',$certificatePath)");
+    expect(commandFile).toContain("'-repairstore','My'");
     expect(commandFile).not.toContain('Get-Tpm');
     expect(commandFile).toContain(
       'Не удалось создать неэкспортируемый ключ через Microsoft Platform Crypto Provider',
     );
+    expect(commandFile).toContain('Ошибка-установки-сертификата-$Username.txt');
     expect(commandFile).toContain(
-      'Ошибка-установки-сертификата-$Username.txt',
+      "ContentType 'application/json; charset=utf-8'",
     );
-    expect(commandFile).toContain("ContentType 'application/json; charset=utf-8'");
     expect(commandFile).toContain('-DisableKeepAlive');
     expect(commandFile).toContain('"Этап: $currentStage"');
     expect(commandFile).toContain("format = 'PAM_TPM_DECLARATION_V1'");
@@ -84,6 +98,12 @@ describe('SoftwareCertificateEnrollmentScriptService', () => {
     expect(installer).toContain("'provider': 'tpm2-openssl'");
     expect(installer).toContain("'platform': 'LINUX'");
     expect(installer).toContain('openssl req -provider tpm2');
+    expect(installer).toContain(
+      'Регистрация программного сертификата успешно завершена.',
+    );
+    expect(installer).toContain(
+      'Регистрация программного сертификата не выполнена:',
+    );
     expect(installer).not.toContain('PRIVATE KEY');
     expect(installer).not.toContain(
       '# __PAM_SOFTWARE_CERTIFICATE_CONFIGURATION__',

@@ -276,6 +276,7 @@ export interface LdapUserAdministrationSummary {
   groups: string[];
   role: "admin" | "user";
   canManageSystem: boolean;
+  canApproveAccess: boolean;
   postgresAccess: "none" | "read_only" | "read_write";
   resourceAccesses: ResourceAccessAssignment[];
 }

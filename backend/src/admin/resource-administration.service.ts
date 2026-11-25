@@ -889,6 +889,13 @@ export class ResourceAdministrationService {
       return true;
     }
 
+    if (
+      this.requiresPersonalCredential(resource.connectorType) &&
+      reference.ownerUsername?.trim()
+    ) {
+      return true;
+    }
+
     if (resource.criticalResource) {
       return (
         reference.accountType === 'INTERACTIVE_ADMIN' ||
@@ -904,6 +911,12 @@ export class ResourceAdministrationService {
     }
 
     return true;
+  }
+
+  private requiresPersonalCredential(connectorType: string): boolean {
+    return (
+      connectorType === 'postgres_broker' || connectorType === 'ssh_broker'
+    );
   }
 
   private normalizeOptionalTarget(targetUrl: string | null): string {

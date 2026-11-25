@@ -2,7 +2,7 @@ import { BadRequestException, ForbiddenException } from '@nestjs/common';
 
 import { ResourceService } from './resource.service';
 
-describe('ResourceService personal PostgreSQL credentials', () => {
+describe('ResourceService personal credentials', () => {
   const resourceRepository = {
     findBy: jest.fn(),
     findOneBy: jest.fn(),
@@ -13,10 +13,14 @@ describe('ResourceService personal PostgreSQL credentials', () => {
   };
   const userAccessPolicyRepository = {
     find: jest.fn(),
+    findBy: jest.fn(),
     findOneBy: jest.fn(),
     create: jest.fn((value: object) => value),
     save: jest.fn(),
     delete: jest.fn(),
+    manager: {
+      transaction: jest.fn(),
+    },
   };
   const resourceHealthRepository = {
     find: jest.fn(),
@@ -35,9 +39,20 @@ describe('ResourceService personal PostgreSQL credentials', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    userAccessPolicyRepository.manager.transaction.mockImplementation(
+      (operation: (manager: { getRepository: () => unknown }) => unknown) =>
+        operation({ getRepository: () => userAccessPolicyRepository }),
+    );
+    userAccessPolicyRepository.find.mockResolvedValue([]);
+    userAccessPolicyRepository.findBy.mockResolvedValue([]);
+    userAccessPolicyRepository.save.mockImplementation((value: unknown) =>
+      Promise.resolve(value),
+    );
+    userAccessPolicyRepository.delete.mockResolvedValue({ affected: 0 });
     resourceRepository.findOneBy.mockResolvedValue({
       code: 'postgres-demo',
       connectorType: 'postgres_broker',
+      targetUrl: 'postgresql://127.0.0.1:5433/protected_resource_demo',
     });
   });
 
@@ -50,6 +65,8 @@ describe('ResourceService personal PostgreSQL credentials', () => {
     credentialReferenceRepository.findOneBy.mockResolvedValue({
       id: 'petrov-reference',
       ownerUsername: 'petrov',
+      connectorType: 'postgres_broker',
+      targetUrl: 'postgresql://127.0.0.1:5433/protected_resource_demo',
       active: true,
     });
 
@@ -67,6 +84,8 @@ describe('ResourceService personal PostgreSQL credentials', () => {
     credentialReferenceRepository.findOneBy.mockResolvedValue({
       id: 'ivanov-reference',
       ownerUsername: 'ivanov',
+      connectorType: 'postgres_broker',
+      targetUrl: 'postgresql://127.0.0.1:5433/protected_resource_demo',
       active: true,
     });
 
@@ -79,6 +98,7 @@ describe('ResourceService personal PostgreSQL credentials', () => {
     resourceRepository.findOneBy.mockResolvedValue({
       code: 'corporate-postgres',
       connectorType: 'postgres_broker',
+      targetUrl: 'postgresql://127.0.0.1:5433/protected_resource_demo',
     });
     userAccessPolicyRepository.findOneBy.mockResolvedValue({
       username: 'petrov',
@@ -130,5 +150,63 @@ describe('ResourceService personal PostgreSQL credentials', () => {
       ),
     ).rejects.toThrow(BadRequestException);
     expect(userAccessPolicyRepository.save).not.toHaveBeenCalled();
+  });
+
+  it('requires a personal SSH credential owned by the requesting user', async () => {
+    resourceRepository.findOneBy.mockResolvedValue({
+      code: 'linux-server',
+      connectorType: 'ssh_broker',
+      targetUrl: 'ssh://192.168.56.11:22/',
+    });
+    userAccessPolicyRepository.findOneBy.mockResolvedValue({
+      username: 'petrov',
+      resourceCode: 'linux-server',
+      credentialReferenceId: 'ivanov-ssh-reference',
+    });
+    credentialReferenceRepository.findOneBy.mockResolvedValue({
+      id: 'ivanov-ssh-reference',
+      ownerUsername: 'ivanov',
+      connectorType: 'ssh_broker',
+      targetUrl: 'ssh://192.168.56.11:22/',
+      active: true,
+    });
+
+    await expect(
+      service.findUserCredentialReference('petrov', 'linux-server'),
+    ).rejects.toThrow(ForbiddenException);
+  });
+
+  it('accepts an owner-bound credential for a critical SSH resource', async () => {
+    credentialReferenceRepository.findBy.mockResolvedValue([
+      {
+        id: 'petrov-ssh-reference',
+        ownerUsername: 'petrov',
+        connectorType: 'ssh_broker',
+        targetUrl: 'ssh://192.168.56.11:22/',
+        accountType: 'SERVICE_SIMPLE',
+        active: true,
+      },
+    ]);
+
+    await expect(
+      service.replaceUserAccessPolicies(
+        'petrov',
+        [
+          {
+            resourceCode: 'ssh_broker',
+            credentialReferenceId: 'petrov-ssh-reference',
+          },
+        ],
+        [
+          {
+            code: 'ssh_broker',
+            connectorType: 'ssh_broker',
+            targetUrl: 'ssh://192.168.56.11:22/',
+            credentialReferenceId: 'shared-ssh-reference',
+            criticalResource: true,
+          } as never,
+        ],
+      ),
+    ).resolves.toBeInstanceOf(Map);
   });
 });

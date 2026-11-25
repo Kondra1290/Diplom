@@ -28,10 +28,6 @@ function CertificateLoginPage() {
         className="login-choice-panel login-verification"
         aria-live="polite"
       >
-        <div className="login-choice-brand" aria-hidden="true">
-          PM
-        </div>
-        <p className="eyebrow">Устройство и сертификат пользователя</p>
         <h1>Вход в систему</h1>
         {sessionExpired && (
           <p className="login-session-notice" role="status">
@@ -39,10 +35,6 @@ function CertificateLoginPage() {
             и сертификат пользователя, чтобы продолжить работу.
           </p>
         )}
-        <p>
-          Локальный агент автоматически подтвердит сертификат этого рабочего
-          места. Затем выберите сертификат текущего пользователя или Рутокен.
-        </p>
         <button type="button" onClick={() => void beginLogin()}>
           Проверить устройство и войти
         </button>
@@ -55,9 +47,6 @@ function TokenRequiredPage() {
   return (
     <main className="login-choice-shell">
       <section className="login-choice-panel login-verification">
-        <div className="login-choice-brand" aria-hidden="true">
-          PM
-        </div>
         <p className="eyebrow">Аппаратная аутентификация</p>
         <h1>Рутокен отключён</h1>
         <p>

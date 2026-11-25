@@ -41,6 +41,30 @@ function New-RsaSignature {
   return [Convert]::ToBase64String($Key.SignData($Data,[Security.Cryptography.HashAlgorithmName]::SHA256,[Security.Cryptography.RSASignaturePadding]::Pkcs1))
 }
 
+function Invoke-CapturedNativeCommand {
+  param(
+    [Parameter(Mandatory=$true)][string]$FilePath,
+    [Parameter(Mandatory=$true)][string[]]$ArgumentList
+  )
+  $previousPreference = $ErrorActionPreference
+  $nativeOutput = @()
+  $exitCode = -1
+  try {
+    # Windows PowerShell can promote native stderr records to terminating
+    # errors while the installer uses Stop globally. Capture the diagnostics
+    # and decide from the native exit code instead.
+    $ErrorActionPreference = 'Continue'
+    $nativeOutput = @(& $FilePath @ArgumentList 2>&1)
+    $exitCode = $LASTEXITCODE
+  } finally {
+    $ErrorActionPreference = $previousPreference
+  }
+  return [pscustomobject]@{
+    ExitCode = $exitCode
+    Output = (($nativeOutput | ForEach-Object { [string]$_ }) -join ' ').Trim()
+  }
+}
+
 function Test-PamDeviceSan($certificate, [string]$ExpectedDeviceId) {
   $san = $certificate.Extensions |
     Where-Object { $_.Oid.Value -eq '2.5.29.17' } |
@@ -112,9 +136,10 @@ OID=1.3.6.1.5.5.7.3.2
 "@
   [IO.File]::WriteAllText($infPath,$inf,[Text.UTF8Encoding]::new($false))
   $currentStage = 'TPM_KEY_AND_CSR_CREATION'
-  & certreq.exe -new -q $infPath $csrPath | Out-Null
-  if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $csrPath)) {
-    throw 'Не удалось создать неэкспортируемый ключ через Microsoft Platform Crypto Provider. Проверьте наличие и готовность TPM 2.0.'
+  $csrRequest = Invoke-CapturedNativeCommand -FilePath 'certreq.exe' -ArgumentList @('-user','-new','-q',$infPath,$csrPath)
+  if ($csrRequest.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $csrPath)) {
+    $details = if ([string]::IsNullOrWhiteSpace($csrRequest.Output)) { 'certreq.exe не вернул диагностических данных.' } else { $csrRequest.Output }
+    throw "Не удалось создать неэкспортируемый ключ через Microsoft Platform Crypto Provider. Проверьте наличие и готовность TPM 2.0. certreq: $details"
   }
 
   $platformProvider = [Security.Cryptography.CngProvider]::new($platformProviderName)
@@ -150,13 +175,23 @@ OID=1.3.6.1.5.5.7.3.2
   Import-Certificate -FilePath $chainPath -CertStoreLocation Cert:\CurrentUser\Root | Out-Null
   [IO.File]::WriteAllText($certificatePath,[string]$issued.certificate,[Text.UTF8Encoding]::new($false))
   $currentStage = 'CERTIFICATE_INSTALLATION'
-  & certreq.exe -accept -user -q $certificatePath | Out-Null
-  if ($LASTEXITCODE -ne 0) { throw 'Windows не смог связать сертификат с созданным закрытым ключом.' }
-  $certificateInstalled = $true
-
   $serial = ([string]$issued.serialNumber -replace '[^0-9A-Fa-f]','').ToUpperInvariant()
+  $acceptRequest = Invoke-CapturedNativeCommand -FilePath 'certreq.exe' -ArgumentList @('-user','-accept','-q',$certificatePath)
   $installed = Get-ChildItem Cert:\CurrentUser\My | Where-Object { (($_.SerialNumber -replace '[^0-9A-Fa-f]','').ToUpperInvariant() -eq $serial) -and $_.HasPrivateKey } | Select-Object -First 1
-  if (-not $installed) { throw 'Установленный сертификат с закрытым ключом не найден в хранилище текущего пользователя.' }
+  if (-not $installed) {
+    # certreq occasionally installs the issued certificate without persisting
+    # the link to an explicitly named CNG/TPM container. Import it into the
+    # same user store and ask Windows to repair that association by public key.
+    $importedCertificate = Import-Certificate -FilePath $certificatePath -CertStoreLocation Cert:\CurrentUser\My
+    $repairRequest = Invoke-CapturedNativeCommand -FilePath 'certutil.exe' -ArgumentList @('-user','-f','-repairstore','My',$importedCertificate.Thumbprint)
+    $installed = Get-ChildItem Cert:\CurrentUser\My | Where-Object { (($_.SerialNumber -replace '[^0-9A-Fa-f]','').ToUpperInvariant() -eq $serial) -and $_.HasPrivateKey } | Select-Object -First 1
+    if (-not $installed) {
+      $acceptDetails = if ([string]::IsNullOrWhiteSpace($acceptRequest.Output)) { "код $($acceptRequest.ExitCode), без диагностических данных" } else { "код $($acceptRequest.ExitCode): $($acceptRequest.Output)" }
+      $repairDetails = if ([string]::IsNullOrWhiteSpace($repairRequest.Output)) { "код $($repairRequest.ExitCode), без диагностических данных" } else { "код $($repairRequest.ExitCode): $($repairRequest.Output)" }
+      throw "Windows не смог связать сертификат с созданным закрытым ключом. certreq: $acceptDetails; certutil: $repairDetails"
+    }
+  }
+  $certificateInstalled = $true
   $userKey = [Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($installed)
   try {
     if ($userKey -isnot [Security.Cryptography.RSACng] -or $userKey.Key.Provider.Provider -ne $platformProviderName) {

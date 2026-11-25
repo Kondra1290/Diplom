@@ -94,10 +94,6 @@ export class LdapService {
       const user = await this.findUser(client, identity);
       const username = this.readRequiredString(user, 'uid');
       const groups = await this.findGroups(client, user.dn, username);
-      const privilegedResourceGroup = this.configService.get<string>(
-        'LDAP_PRIVILEGED_RESOURCE_GROUP',
-        'privileged-resource-users',
-      );
       const managementGroup = this.configService.get<string>(
         'LDAP_MANAGEMENT_GROUP',
         'admins',
@@ -114,7 +110,7 @@ export class LdapService {
           this.readOptionalString(user, 'cn') ??
           identity,
         groups,
-        role: groups.includes(privilegedResourceGroup) ? 'admin' : 'user',
+        role: groups.includes(managementGroup) ? 'admin' : 'user',
         canManageSystem: groups.includes(managementGroup),
         canApproveAccess: groups.includes(approvalGroup),
       };

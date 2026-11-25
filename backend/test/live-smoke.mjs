@@ -83,7 +83,10 @@ const adminPanelAvailable = resources.data.some(
 );
 
 const targetResources =
-  identity.data.role === 'admin' && adminPanelAvailable ? ['admin-panel'] : [];
+  identity.data.groups.includes('privileged-resource-users') &&
+  adminPanelAvailable
+    ? ['admin-panel']
+    : [];
 const accessDecisions = [];
 
 if (!adminPanelAvailable) {

@@ -45,8 +45,6 @@ export function ResourceCatalogPanel({
   pages: resourcePages,
   isLoading: isResourceActionLoading,
   rotatingResourceCode,
-  error: resourceAdminError,
-  message: resourceAdminMessage,
   openResourceModal,
   openEditResourceModal,
   refreshResources: refreshAdminResources,
@@ -80,15 +78,6 @@ export function ResourceCatalogPanel({
           </button>
         </div>
       </div>
-
-      {resourceAdminError && (
-        <p className="certificate-feedback error-text">{resourceAdminError}</p>
-      )}
-      {resourceAdminMessage && (
-        <p className="certificate-feedback success-text">
-          {resourceAdminMessage}
-        </p>
-      )}
 
       <ScrollableTable
         className="audit-table-wrap"

@@ -86,10 +86,10 @@ describe('AuditController', () => {
     expect(auditService.findRecent).not.toHaveBeenCalled();
   });
 
-  it('rejects a privileged resource user without system-management rights', async () => {
+  it('rejects a resource user without system-management rights', async () => {
     ldapService.findIdentity.mockResolvedValue({
       username: 'ivanov',
-      role: 'admin',
+      role: 'user',
       groups: ['privileged-resource-users'],
       canManageSystem: false,
     });

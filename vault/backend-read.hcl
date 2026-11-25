@@ -67,3 +67,11 @@ path "auth/token/renew-self" {
 path "secret/data/resources/84ba0da8-02ab-4a7f-8acd-b6c0e9ede926" {
   capabilities = ["read"]
 }
+
+path "secret/data/resources/ceb307d4-4964-479e-a225-96cbaa800daa" {
+  capabilities = ["read"]
+}
+
+path "secret/data/resources/04268d24-c220-409f-bf04-2316ea104928" {
+  capabilities = ["read"]
+}

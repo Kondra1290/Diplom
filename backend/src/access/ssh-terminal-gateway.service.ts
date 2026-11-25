@@ -8,6 +8,12 @@ import { WebSocket, WebSocketServer } from 'ws';
 
 import { extractClientCertificateIdentity } from '../auth/client-certificate.guard';
 import { normalizeCertificateSerialNumber } from '../auth/certificate-serial';
+import {
+  readCookieValue,
+  TRUSTED_DEVICE_SESSION_COOKIE,
+  TrustedDeviceAccessService,
+} from '../auth/trusted-device-access.service';
+import { UserCertificateSelectionService } from '../auth/user-certificate-selection.service';
 import { AccessService, type ActiveSshSession } from './access.service';
 import { SshResourceConnectorService } from './ssh-resource-connector.service';
 
@@ -45,6 +51,8 @@ export class SshTerminalGatewayService implements OnModuleDestroy {
   constructor(
     private readonly accessService: AccessService,
     private readonly sshConnector: SshResourceConnectorService,
+    private readonly trustedDevices: TrustedDeviceAccessService,
+    private readonly allowedCertificates: UserCertificateSelectionService,
   ) {}
 
   attach(server: HttpServer): void {
@@ -142,23 +150,15 @@ export class SshTerminalGatewayService implements OnModuleDestroy {
       return;
     }
 
-    const tlsSocket = request.socket;
-    if (!(tlsSocket instanceof TLSSocket) || !tlsSocket.authorized) {
+    try {
+      await this.authenticateUpgradeRequest(request, ticket);
+    } catch {
       reject(401, 'Unauthorized');
       return;
     }
-    const certificate = tlsSocket.getPeerCertificate();
-    const identity = extractClientCertificateIdentity(certificate);
-    const serialNumber = normalizeCertificateSerialNumber(
-      certificate.serialNumber ?? '',
-    );
-    if (
-      identity !== ticket.identity ||
-      serialNumber !== ticket.certificateSerialNumber
-    ) {
-      reject(401, 'Unauthorized');
-      return;
-    }
+
+    const identity = ticket.identity;
+    const serialNumber = ticket.certificateSerialNumber;
 
     let session: ActiveSshSession;
     try {
@@ -187,6 +187,55 @@ export class SshTerminalGatewayService implements OnModuleDestroy {
     });
   }
 
+  private async authenticateUpgradeRequest(
+    request: IncomingMessage,
+    ticket: TerminalTicket,
+  ): Promise<void> {
+    const tlsSocket = request.socket;
+    if (tlsSocket instanceof TLSSocket && tlsSocket.authorized) {
+      const certificate = tlsSocket.getPeerCertificate();
+      const identity = extractClientCertificateIdentity(certificate);
+      const serialNumber = normalizeCertificateSerialNumber(
+        certificate.serialNumber ?? '',
+      );
+      if (
+        identity === ticket.identity &&
+        serialNumber === ticket.certificateSerialNumber
+      ) {
+        return;
+      }
+      throw new Error('Client certificate does not match terminal ticket');
+    }
+
+    const token = readCookieValue(
+      request.headers.cookie,
+      process.env.TRUSTED_DEVICE_SESSION_COOKIE ??
+        TRUSTED_DEVICE_SESSION_COOKIE,
+    );
+    if (!token) {
+      throw new Error('Trusted workstation session is missing');
+    }
+    const session = await this.trustedDevices.authenticateSession(
+      token,
+      request.socket.remoteAddress,
+    );
+    const serialNumber = normalizeCertificateSerialNumber(
+      session.userCertificateSerial,
+    );
+    if (
+      session.username.toLowerCase() !== ticket.identity.toLowerCase() ||
+      serialNumber !== ticket.certificateSerialNumber
+    ) {
+      throw new Error('Trusted workstation session does not match ticket');
+    }
+    if (
+      !(await this.allowedCertificates.listAllowedSerials()).includes(
+        serialNumber,
+      )
+    ) {
+      throw new Error('User certificate is no longer active');
+    }
+  }
   private async bindTerminal(
     webSocket: WebSocket,
     session: ActiveSshSession,

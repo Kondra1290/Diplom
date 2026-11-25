@@ -148,13 +148,11 @@ function formatBindingDate(value: string | null): string {
 function AuthenticationBindingsTable({
   title,
   rows,
-  error,
   onRefresh,
   renderAction,
 }: {
   title: string;
   rows: ClientAuthenticationBinding[];
-  error?: string;
   onRefresh: () => void;
   renderAction?: (binding: ClientAuthenticationBinding) => ReactNode;
 }) {
@@ -170,8 +168,6 @@ function AuthenticationBindingsTable({
           Обновить
         </button>
       </div>
-
-      {error && <p className="certificate-feedback error-text">{error}</p>}
 
       <ScrollableTable
         ariaLabel={title}
@@ -249,13 +245,9 @@ export function ClientAuthenticationPanel({
   apiUrl: API_URL,
   currentUsername,
   users: adminUsers,
-  usersError,
-  refreshUsers,
   mode: clientAuthenticationAdministrationMode,
   setMode: setClientAuthenticationAdministrationMode,
   isLoading: isCertificateActionLoading,
-  error: certificateError,
-  message: certificateMessage,
   restoreCertificate,
   suspendCertificate,
   revokeCertificate,
@@ -264,16 +256,14 @@ export function ClientAuthenticationPanel({
     ClientAuthenticationBinding[]
   >([]);
   const [bindings, setBindings] = useState<ClientAuthenticationBinding[]>([]);
-  const [bindingsError, setBindingsError] = useState<string>();
+  const [, setBindingsError] = useState<string>();
   const [certificateActions, setCertificateActions] = useState<
     ClientCertificateActionRequest[]
   >([]);
   const [tokenActions, setTokenActions] = useState<
     HardwareTokenActionRequest[]
   >([]);
-  const [certificateActionRequestError, setCertificateActionRequestError] =
-    useState<string>();
-  const [certificateActionRequestMessage, setCertificateActionRequestMessage] =
+  const [, setCertificateActionRequestError] =
     useState<string>();
   const [certificateActionRequestLoading, setCertificateActionRequestLoading] =
     useState(false);
@@ -289,8 +279,7 @@ export function ClientAuthenticationPanel({
   const [automatedDeviceId, setAutomatedDeviceId] = useState("");
   const [automatedValidityDays, setAutomatedValidityDays] = useState(365);
   const [automatedLoading, setAutomatedLoading] = useState(false);
-  const [automatedMessage, setAutomatedMessage] = useState<string>();
-  const [automatedError, setAutomatedError] = useState<string>();
+  const [, setAutomatedError] = useState<string>();
   const softwareEnrollmentPages = usePaginatedRows(softwareEnrollments);
   const certificateActionPages = usePaginatedRows(certificateActions);
 
@@ -364,14 +353,12 @@ export function ClientAuthenticationPanel({
   async function cancelCertificateAction(item: ClientCertificateActionRequest) {
     setCertificateActionRequestLoading(true);
     setCertificateActionRequestError(undefined);
-    setCertificateActionRequestMessage(undefined);
     try {
       await requestJson(
         API_URL,
         `/admin/demo-client-certificates/action-requests/${encodeURIComponent(item.id)}/cancel`,
         { method: "POST", body: JSON.stringify({}) },
       );
-      setCertificateActionRequestMessage("Заявка отменена");
       await refreshCertificateActions(true);
     } catch (caught) {
       setCertificateActionRequestError(
@@ -400,19 +387,11 @@ export function ClientAuthenticationPanel({
     }
     setTokenActionRequestLoading(true);
     setCertificateActionRequestError(undefined);
-    setCertificateActionRequestMessage(undefined);
     try {
       await requestJson(
         API_URL,
         `/admin/token-enrollments/tokens/${encodeURIComponent(tokenIdFromBinding(binding))}/${action.toLowerCase()}`,
         { method: "POST", body: JSON.stringify({}) },
-      );
-      setCertificateActionRequestMessage(
-        action === "SUSPEND"
-          ? "Заявка на приостановление токена отправлена согласующему"
-          : action === "RESTORE"
-            ? "Заявка на восстановление токена отправлена согласующему"
-            : "Заявка на отзыв токена отправлена согласующему",
       );
       await Promise.all([
         refreshCertificateActions(true),
@@ -430,14 +409,12 @@ export function ClientAuthenticationPanel({
   async function cancelTokenAction(item: HardwareTokenActionRequest) {
     setTokenActionRequestLoading(true);
     setCertificateActionRequestError(undefined);
-    setCertificateActionRequestMessage(undefined);
     try {
       await requestJson(
         API_URL,
         `/admin/token-enrollments/token-actions/${encodeURIComponent(item.id)}/cancel`,
         { method: "POST", body: JSON.stringify({}) },
       );
-      setCertificateActionRequestMessage("Заявка изменения токена отменена");
       await refreshCertificateActions(true);
     } catch (caught) {
       setCertificateActionRequestError(
@@ -607,7 +584,6 @@ export function ClientAuthenticationPanel({
   async function requestAutomatedCertificateEnrollment() {
     setAutomatedLoading(true);
     setAutomatedError(undefined);
-    setAutomatedMessage(undefined);
     try {
       await requestJson(API_URL, "/admin/software-certificate-enrollments", {
         method: "POST",
@@ -617,9 +593,6 @@ export function ClientAuthenticationPanel({
           validityDays: automatedValidityDays,
         }),
       });
-      setAutomatedMessage(
-        "Заявка создана и отправлена отдельному согласующему. Скачать установщик можно только после одобрения.",
-      );
       await refreshAutomatedEnrollment(true);
     } catch (caught) {
       setAutomatedError(
@@ -637,15 +610,11 @@ export function ClientAuthenticationPanel({
   ) {
     setAutomatedLoading(true);
     setAutomatedError(undefined);
-    setAutomatedMessage(undefined);
     try {
       await requestJson(
         API_URL,
         `/admin/software-certificate-enrollments/${encodeURIComponent(enrollment.id)}/cancel`,
         { method: "POST", body: JSON.stringify({}) },
-      );
-      setAutomatedMessage(
-        `Заявка на выпуск сертификата для ${enrollment.username} отменена.`,
       );
       await refreshAutomatedEnrollment(true);
     } catch (caught) {
@@ -662,7 +631,6 @@ export function ClientAuthenticationPanel({
   ) {
     setAutomatedLoading(true);
     setAutomatedError(undefined);
-    setAutomatedMessage(undefined);
     try {
       const response = await csrfFetch(
         `${API_URL}/admin/software-certificate-enrollments/${encodeURIComponent(enrollment.id)}/download-script`,
@@ -686,7 +654,6 @@ export function ClientAuthenticationPanel({
             : payload.message || `HTTP ${response.status}`,
         );
       }
-      const checksum = response.headers.get("X-Package-SHA256") ?? "";
       const installerPlatform =
         response.headers.get("X-Installer-Platform") ??
         enrollment.trustedDevicePlatform;
@@ -699,9 +666,6 @@ export function ClientAuthenticationPanel({
       link.click();
       link.remove();
       URL.revokeObjectURL(url);
-      setAutomatedMessage(
-        `Автономный одноразовый TPM-установщик для ${installerPlatform === "LINUX" ? "Linux" : "Windows"} скачан. SHA-256: ${checksum || "вычислите контрольную сумму перед передачей"}. Передайте файл на выбранное рабочее место по защищённому каналу и сверьте SHA-256. Закрытый ключ будет создан внутри TPM и не будет передан серверу.`,
-      );
       await refreshAutomatedEnrollment(true);
     } catch (caught) {
       setAutomatedError(
@@ -735,30 +699,6 @@ export function ClientAuthenticationPanel({
           </select>
         </label>
       </div>
-
-      {usersError ? (
-        <div className="certificate-feedback error-text">
-          <p>Не удалось загрузить список пользователей: {usersError}</p>
-          <button
-            className="secondary"
-            type="button"
-            onClick={() => void refreshUsers()}
-          >
-            Повторить загрузку пользователей
-          </button>
-        </div>
-      ) : adminUsers.length === 0 ? (
-        <div className="certificate-feedback">
-          <p>Список пользователей пуст или ещё не загружен.</p>
-          <button
-            className="secondary"
-            type="button"
-            onClick={() => void refreshUsers()}
-          >
-            Загрузить пользователей
-          </button>
-        </div>
-      ) : null}
 
       {clientAuthenticationAdministrationMode === "HARDWARE_TOKEN" ? (
         <TokenEnrollmentPanels
@@ -863,17 +803,6 @@ export function ClientAuthenticationPanel({
                 Нет активного доверенного Windows- или Linux-устройства с TPM.
               </p>
             )}
-            {automatedError && (
-              <p className="certificate-feedback error-text">
-                {automatedError}
-              </p>
-            )}
-            {automatedMessage && (
-              <p className="certificate-feedback success-text">
-                {automatedMessage}
-              </p>
-            )}
-
             <ScrollableTable
               className="audit-table-wrap"
               ariaLabel="Автоматизированные установки программных сертификатов"
@@ -1060,21 +989,9 @@ export function ClientAuthenticationPanel({
         </div>
       )}
 
-      {(certificateError || certificateActionRequestError) && (
-        <p className="certificate-feedback error-text">
-          {certificateError ?? certificateActionRequestError}
-        </p>
-      )}
-      {(certificateMessage || certificateActionRequestMessage) && (
-        <p className="certificate-feedback success-text">
-          {certificateMessage ?? certificateActionRequestMessage}
-        </p>
-      )}
-
       <AuthenticationBindingsTable
         title="Актуальные сертификаты и токены пользователей"
         rows={currentBindings}
-        error={bindingsError}
         onRefresh={() => void refreshBindings(false)}
         renderAction={renderCurrentBindingAction}
       />

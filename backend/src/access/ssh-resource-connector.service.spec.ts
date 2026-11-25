@@ -18,8 +18,10 @@ describe('SshResourceConnectorService', () => {
     connectorType: 'ssh_broker',
     targetUrl: 'ssh://192.168.56.11:22/',
   } as Resource;
-  const withPlaintext = jest.fn();
-  const credentials = { withPlaintext } as unknown as SensitiveCredential;
+  const withSshAuthentication = jest.fn();
+  const credentials = {
+    withSshAuthentication,
+  } as unknown as SensitiveCredential;
 
   beforeEach(() => jest.clearAllMocks());
 
@@ -41,7 +43,7 @@ describe('SshResourceConnectorService', () => {
     await expect(
       service.createSession(resource, 'petrov', [], credentials),
     ).rejects.toThrow('SSH target is absent from ACCESS_TARGET_ALLOWLIST');
-    expect(withPlaintext).not.toHaveBeenCalled();
+    expect(withSshAuthentication).not.toHaveBeenCalled();
   });
 
   it('requires a pinned SSH host key before reading credentials', async () => {
@@ -56,7 +58,7 @@ describe('SshResourceConnectorService', () => {
     ).rejects.toThrow(
       'SSH host key fingerprint is not configured for 192.168.56.11:22',
     );
-    expect(withPlaintext).not.toHaveBeenCalled();
+    expect(withSshAuthentication).not.toHaveBeenCalled();
   });
 
   it('keeps SSH errors handled while a failed handshake is torn down', async () => {
@@ -72,9 +74,13 @@ describe('SshResourceConnectorService', () => {
     client.destroy = jest.fn();
     jest.mocked(Client).mockImplementation(() => client as never);
     const failingCredentials = {
-      withPlaintext: <T>(
-        operation: (username: string, password: string) => Promise<T>,
-      ): Promise<T> => operation('ssh-user', 'ssh-password'),
+      withSshAuthentication: <T>(
+        operation: (authentication: {
+          username: string;
+          password: string;
+        }) => Promise<T>,
+      ): Promise<T> =>
+        operation({ username: 'ssh-user', password: 'ssh-password' }),
     } as SensitiveCredential;
     const service = new SshResourceConnectorService({
       get: jest.fn((name: string) => {
@@ -95,5 +101,44 @@ describe('SshResourceConnectorService', () => {
     expect(() =>
       client.emit('error', new Error('late socket error')),
     ).not.toThrow();
+  });
+
+  it('passes a private key from Vault to ssh2 without a password', async () => {
+    const client = new EventEmitter() as EventEmitter & {
+      connect: jest.Mock;
+      destroy: jest.Mock;
+    };
+    client.connect = jest.fn(() => queueMicrotask(() => client.emit('ready')));
+    client.destroy = jest.fn();
+    jest.mocked(Client).mockImplementation(() => client as never);
+    const privateKey = Buffer.from('private-key-data');
+    const keyCredentials = {
+      withSshAuthentication: <T>(
+        operation: (authentication: {
+          username: string;
+          privateKey: Buffer;
+        }) => Promise<T>,
+      ): Promise<T> => operation({ username: 'petrov', privateKey }),
+    } as SensitiveCredential;
+    const service = new SshResourceConnectorService({
+      get: jest.fn((name: string) => {
+        if (name === 'ACCESS_TARGET_ALLOWLIST') return '192.168.56.11:22';
+        if (name === 'SSH_HOST_KEY_ALLOWLIST') {
+          return '192.168.56.11:22=SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+        }
+        return '';
+      }),
+    } as unknown as ConfigService);
+
+    await expect(
+      service.createSession(resource, 'petrov', [], keyCredentials),
+    ).resolves.toMatchObject({ username: 'petrov' });
+
+    expect(client.connect).toHaveBeenCalledWith(
+      expect.objectContaining({
+        username: 'petrov',
+        privateKey,
+      }),
+    );
   });
 });

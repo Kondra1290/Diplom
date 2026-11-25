@@ -4,7 +4,12 @@
 set -euo pipefail
 umask 077
 
-temporary_directory="$(mktemp -d "${TMPDIR:-/tmp}/pam-user-certificate.XXXXXXXX")"
+diagnostic_log="${TMPDIR:-/tmp}/PAM-software-certificate-enrollment-last.log"
+exec 3>&1
+: > "$diagnostic_log"
+exec >"$diagnostic_log" 2>&1
+
+temporary_directory=""
 session_secret="$EnrollmentSecret"
 completed=0
 final_directory="${XDG_DATA_HOME:-$HOME/.local/share}/password-manager/user-certificates/$Username"
@@ -12,12 +17,32 @@ staging_directory="$final_directory.pending-$RequestId"
 device_config="${PAM_TRUSTED_WORKSTATION_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/password-manager/trusted-workstation.json}"
 
 cleanup() {
-  rm -rf -- "$temporary_directory"
+  if [[ -n "$temporary_directory" ]]; then
+    rm -rf -- "$temporary_directory"
+  fi
   if [[ "$completed" != "1" ]]; then
     rm -rf -- "$staging_directory"
   fi
 }
-trap cleanup EXIT
+
+finish() {
+  local status="$?"
+  local error_text
+  trap - EXIT
+  cleanup
+  if [[ "$status" == "0" ]]; then
+    rm -f -- "$diagnostic_log"
+    printf 'Регистрация программного сертификата успешно завершена.\n' >&3
+  else
+    error_text="$(grep -v '^[[:space:]]*$' "$diagnostic_log" | tail -n 1 || true)"
+    error_text="$(printf '%s' "${error_text:-Неизвестная ошибка}" | tr '\r\n\t' '   ' | sed 's/[[:space:]][[:space:]]*/ /g')"
+    printf 'Регистрация программного сертификата не выполнена: %s Журнал: %s\n' "$error_text" "$diagnostic_log" >&3
+  fi
+  exit "$status"
+}
+trap finish EXIT
+
+temporary_directory="$(mktemp -d "${TMPDIR:-/tmp}/pam-user-certificate.XXXXXXXX")"
 
 require_command() {
   command -v "$1" >/dev/null 2>&1 || { printf 'Не найдена обязательная команда: %s\n' "$1" >&2; exit 1; }
@@ -151,8 +176,6 @@ if [[ -e "$final_directory" ]]; then
 fi
 mv -- "$staging_directory" "$final_directory"
 completed=1
-printf 'TPM-сертификат пользователя %s установлен. Серийный номер: %s\n' "$Username" "$serial_number"
-printf 'Закрытый ключ находится в TPM; файлы сертификата: %s\n' "$final_directory"
 
 installer_path="$(readlink -f -- "$0" 2>/dev/null || true)"
 if [[ -n "$installer_path" && -f "$installer_path" ]]; then

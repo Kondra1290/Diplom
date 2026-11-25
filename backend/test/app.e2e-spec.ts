@@ -162,7 +162,7 @@ describe('Password Manager mTLS API (e2e)', () => {
     );
   });
 
-  it('resolves the privileged resource user from the certificate CN', async () => {
+  it('resolves a resource user from the certificate CN', async () => {
     const response = await apiRequest<IdentityResponse>(
       '/ldap/me',
       clients.ivanov,
@@ -172,7 +172,7 @@ describe('Password Manager mTLS API (e2e)', () => {
     expect(response.headers['cache-control']).toContain('no-store');
     expect(response.body).toMatchObject({
       username: 'ivanov',
-      role: 'admin',
+      role: 'user',
     });
     expect(response.body.groups).toContain('privileged-resource-users');
   });
